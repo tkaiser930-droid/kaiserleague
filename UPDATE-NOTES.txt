@@ -304,7 +304,7 @@ Batch rider selection update (2026-12-03)
 - Historical score matching still supports legacy records whose IDs changed, using exact rider-name matching as the fallback.
 - Added regression coverage for Isack Hadjar / Yuki Tsunoda identity collisions and updated the application cache/build identifier.
 
-Projected draft scoring timelines (kf-draft-projection-timelines-20261203a)
+Projected draft scoring timelines (kf-2026-projection-eastwest-20261203b)
 - Added a timeline selector to Projected Draft Pick: Last 1 Year, Last 2 Years, Last 5 Years and All Time.
 - One-, two- and five-year windows use calendar seasons ending with the active league season. A five-year view never reaches back beyond the last five calendar seasons, even if an athlete has a ten-season career.
 - Missing seasons are not counted as zero. An athlete who has results in only two of the five selected seasons is averaged over the scored event rounds from those two seasons and remains included in the five-year rankings.
@@ -312,3 +312,20 @@ Projected draft scoring timelines (kf-draft-projection-timelines-20261203a)
 - The All Time option includes every available active and archived season. The public projection API retains All Time as its default for compatibility; the Draft page defaults to Last 5 Years.
 - Added integration tests for all four timelines, a two-of-five-season rider, and a ten-year-career rider whose 2022 result is excluded from the 2023–2027 five-year window but retained in All Time.
 - Updated the application cache/build identifier so browsers and the server load the timeline-enabled version together.
+
+
+Projection season correction and 250 East/West Showdown imports (kf-projection-2026-eastwest-20261203b)
+- Projected draft history now ends at the current calendar year (capped by the active league year), so a 2027 future league workspace cannot become the last-one-year scoring projection while the calendar year is 2026.
+- Changed Projected Draft Pick's default timeline to Last 2 Years.
+- For scheduled 250 East/West Supercross events, import the 250 East West Showdown Main Event, 250 East Heat, 250 West Heat and 250 Combined Qualifying.
+- East and West fastest qualifiers are independently selected from the combined classification's Session column (or its East/West marker), with one qualifier bonus applied to each rider.
+- 250 East and West heat winners are preselected from their respective heat results.
+- 450 standard Supercross imports retain their existing 450 Main Event, Heat 1, Heat 2 and Combined Qualifying flow.
+
+
+2026 projection-year and 250 East/West Showdown import updates (kf-2026-projection-eastwest-20261203b)
+- Projected draft timelines now end at the current calendar year in the league's America/Vancouver timezone, rather than using the active league workspace year. This keeps 2027 out of projections while the current calendar year is 2026.
+- Last 2 Years is the default projected draft timeline. The Last 1 Year, Last 5 Years, and All Time choices remain available.
+- For 250 East/West Supercross events, the official importer now selects the 250 East West Showdown Main Event result, fetches the dedicated 250 East Heat and 250 West Heat results, and finds each division's fastest qualifier from the 250 Combined Qualifying table's Session field.
+- East and West fastest qualifiers and heat winners are kept as separate records for scoring review. The existing 450 Main Event, Heat 1, Heat 2, and Combined Qualifying workflow is unchanged.
+- Regression tests cover the 2026 projection cutoff, the Last 2 Years default, 250 East/West qualifiers and heat winners, and unchanged 450 scoring imports.

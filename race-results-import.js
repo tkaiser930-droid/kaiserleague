@@ -253,6 +253,7 @@ function normalizeRows(rawRows, sourceTitle, options = {}) {
   const countryIndex = findColumn(headers, [/^country$/, /^nationality$/]);
   const regionIndex = findColumn(headers, [/^state$/, /^province$/, /^region$/, /^stateprovince$/, /^subregion$/]);
   const bestLapIndex = findColumn(headers, [/^bestlap/, /^fastestlap/]);
+  const sessionIndex = findColumn(headers, [/^session$/, /^sessionname$/, /^qualifyingsession$/]);
   const divisionIndex = findColumn(headers, [/^(class|division|category|raceclass|seriesclass)$/]);
   const requestedDivision = options.series === "SMX" ? divisionKey(options.division) : "";
   const normalized = [];
@@ -265,7 +266,14 @@ function normalizeRows(rawRows, sourceTitle, options = {}) {
     const rawPosition = String(cells[positionIndex] || "").trim();
     const status = options.series === "F1" && /^NC$/i.test(rawPosition) ? "NC" : "";
     const position = parsePosition(rawPosition);
-    const parsedRider = splitRiderNameAndHometown(cells[nameIndex]);
+    const rawRiderName = String(cells[nameIndex] || "");
+    const riderMarker = rawRiderName.match(/\^?\s*[\[(]\s*(East|West)\s*[\])]\s*$/i);
+    const sessionLabel = sessionIndex >= 0 ? String(cells[sessionIndex] || "").trim() : "";
+    const sessionMarker = sessionLabel.match(/\b(East|West)\b/i);
+    const divisionRegion = riderMarker?.[1] ? riderMarker[1][0].toUpperCase() + riderMarker[1].slice(1).toLowerCase()
+      : sessionMarker?.[1] ? sessionMarker[1][0].toUpperCase() + sessionMarker[1].slice(1).toLowerCase() : "";
+    const nameWithoutRegionMarker = riderMarker ? rawRiderName.slice(0, riderMarker.index).trim() : rawRiderName;
+    const parsedRider = splitRiderNameAndHometown(nameWithoutRegionMarker);
     const riderName = normalizeSeriesRiderName(parsedRider.name, options.series);
     // Formula 1's official classifications display non-classified drivers as
     // NC after the numbered finishers. Keep those rows in source order and
@@ -289,6 +297,8 @@ function normalizeRows(rawRows, sourceTitle, options = {}) {
       nationality: countryIndex >= 0 ? String(cells[countryIndex] || "").trim() : "",
       nationalityRegion: regionIndex >= 0 ? String(cells[regionIndex] || "").trim() : "",
       division: divisionIndex >= 0 ? String(cells[divisionIndex] || "").trim() : "",
+      divisionRegion,
+      session: sessionLabel,
       bestLap: bestLapIndex >= 0 ? String(cells[bestLapIndex] || "").trim() : ""
     });
   }
@@ -2250,6 +2260,10 @@ function smxSessionLabelFromUrl(value) {
   const path = decodeURIComponent(url.pathname).toLowerCase().replace(/\/+$/, "");
   let match = path.match(/\/(250|450)-moto-(1|2)$/);
   if (match) return `${match[1]} Moto #${match[2]}`;
+  match = path.match(/\/(250)-east-west-showdown(?:-main-event)?$/);
+  if (match) return `${match[1]} East West Showdown Main Event`;
+  match = path.match(/\/(250)-(east|west)-heat$/);
+  if (match) return `${match[1]} ${match[2][0].toUpperCase()}${match[2].slice(1)} Heat`;
   match = path.match(/\/(250|450)-main-event$/);
   if (match) return `${match[1]} Main Event`;
   match = path.match(/\/(250|450)-heat-(1|2)$/);
@@ -2277,7 +2291,7 @@ function isModernSmxEventLink(value) {
 function modernSmxEventRootFromSessionUrl(value) {
   let url; try { url = new URL(value); } catch { return null; }
   if (!hostIsAllowed(url.hostname, "SMX") || !url.hostname.endsWith("supermotocross.com")) return null;
-  const match = url.pathname.match(/^(\/results\/\d{4}\/[^/]+)\/(?:250|450)-(?:main-event|heat-[12]|lcq|moto-[12])\/?$/i);
+  const match = url.pathname.match(/^(\/results\/\d{4}\/[^/]+)\/(?:250-east-west-showdown(?:-main-event)?|250-(?:east|west)-heat|(?:250|450)-(?:main-event|heat-[12]|lcq|moto-[12]))\/?$/i);
   if (!match) return null;
   url.pathname = `${match[1]}/`; url.search = ""; url.hash = "";
   return url;
@@ -2398,8 +2412,10 @@ function sessionLinkMatches(link, context) {
   const type = String(context.eventType || "SMX").toLowerCase();
   const phase = String(context.phase || "").toLowerCase();
   const tripleCrown = String(context.supercrossFormat || "").toLowerCase() === "triple crown";
+  const eastWest250 = targetDivision === "250" && normalizeHeader(context.eventTypeDetail) === "eastwest";
   if (type === "motocross") return label.includes("moto") && label.includes(phase.includes("2") ? "2" : "1");
   if (type === "supercross" && tripleCrown) return label.includes("overall");
+  if (type === "supercross" && eastWest250) return label.includes("eastwestshowdown");
   if (type === "supercross") return label.includes("mainevent");
   return label.includes("overall");
 }
@@ -2425,18 +2441,40 @@ async function resolveSmxEventPage(eventUrl, context) {
   if (standardSupercross) {
     const division = divisionKey(context.division);
     const findUnique = label => {
-      const matches = links.filter(link => normalizeHeader(smxSessionLabelFromUrl(link.href)) === normalizeHeader(label));
+      const wanted = normalizeHeader(label);
+      const matches = links.filter(link => {
+        const pathLabel = smxSessionLabelFromUrl(link.href);
+        const directLabel = normalizeHeader(`${pathLabel} ${link.text || ""} ${link.linkText || ""}`);
+        if (directLabel.includes(wanted)) return true;
+        // Only consult nearby text when the URL itself has no session label.
+        // A broad text slice around a modern link may include the adjacent
+        // Heat 1 / Heat 2 links and incorrectly make both look like a match.
+        return !pathLabel && normalizeHeader(link.contextText || "").includes(wanted);
+      });
       return matches.length === 1 ? matches[0].href : "";
     };
-    const heat1Url = findUnique(`${division} Heat #1`);
-    const heat2Url = findUnique(`${division} Heat #2`);
-    const combinedQualifyingUrl = findUnique(`${division} Combined Qualifying`);
-    resolved.auxiliaryUrls = { heat1Url, heat2Url, combinedQualifyingUrl };
-    resolved.auxiliaryLinkErrors = {
-      heat1: heat1Url ? "" : `The official event page did not expose one ${division} Heat #1 result link.`,
-      heat2: heat2Url ? "" : `The official event page did not expose one ${division} Heat #2 result link.`,
-      qualifying: combinedQualifyingUrl ? "" : `The official event page did not expose one ${division} Combined Qualifying link.`
-    };
+    const eastWest250 = division === "250" && normalizeHeader(context.eventTypeDetail) === "eastwest";
+    if (eastWest250) {
+      const eastHeatUrl = findUnique("250 East Heat");
+      const westHeatUrl = findUnique("250 West Heat");
+      const combinedQualifyingUrl = findUnique("250 Combined Qualifying");
+      resolved.auxiliaryUrls = { eastHeatUrl, westHeatUrl, combinedQualifyingUrl };
+      resolved.auxiliaryLinkErrors = {
+        eastHeat: eastHeatUrl ? "" : "The official event page did not expose one 250 East Heat result link.",
+        westHeat: westHeatUrl ? "" : "The official event page did not expose one 250 West Heat result link.",
+        qualifying: combinedQualifyingUrl ? "" : "The official event page did not expose one 250 Combined Qualifying link."
+      };
+    } else {
+      const heat1Url = findUnique(`${division} Heat #1`);
+      const heat2Url = findUnique(`${division} Heat #2`);
+      const combinedQualifyingUrl = findUnique(`${division} Combined Qualifying`);
+      resolved.auxiliaryUrls = { heat1Url, heat2Url, combinedQualifyingUrl };
+      resolved.auxiliaryLinkErrors = {
+        heat1: heat1Url ? "" : `The official event page did not expose one ${division} Heat #1 result link.`,
+        heat2: heat2Url ? "" : `The official event page did not expose one ${division} Heat #2 result link.`,
+        qualifying: combinedQualifyingUrl ? "" : `The official event page did not expose one ${division} Combined Qualifying link.`
+      };
+    }
   }
   return resolved;
 }
@@ -2627,7 +2665,7 @@ async function resolveF1ArchiveUrl(archiveUrl, context = {}) {
   return resolveF1EventSession(new URL(event.href), context);
 }
 
-async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvName, event, round, eventDate, eventLocation, eventType, phase, supercrossFormat } = {}) {
+async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvName, event, round, eventDate, eventLocation, eventType, eventTypeDetail, phase, supercrossFormat } = {}) {
   if (!OFFICIAL_HOSTS_BY_SERIES[series]) throw new Error("Choose a supported racing series before importing results.");
   const options = { series, division, phase };
   if (series === "SMX" && !divisionKey(division)) throw new Error("Choose either the 250 or 450 class before importing SMX results.");
@@ -2650,7 +2688,7 @@ async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvN
   }
 
   let resolved = null;
-  let context = { event, round, eventDate, eventLocation, division, eventType, phase, supercrossFormat };
+  let context = { event, round, eventDate, eventLocation, division, eventType, eventTypeDetail, phase, supercrossFormat };
   if (series === "F1") {
     context = { event, round, eventDate, eventType, phase: phase || "Grand Prix" };
     if (isF1ArchiveLandingUrl(url)) resolved = await resolveF1ArchiveUrl(url, context);
@@ -2752,23 +2790,27 @@ async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvN
   }
   let heatWinners = [];
   let heatWinnerErrors = [];
+  let fastestQualifiers = [];
   let smxFastestQualifierError = "";
   const standardSupercross = series === "SMX" && String(eventType || "").toLowerCase() === "supercross" && String(supercrossFormat || "").toLowerCase() !== "triple crown";
+  const eastWest250 = standardSupercross && divisionKey(division) === "250" && normalizeHeader(eventTypeDetail) === "eastwest";
   if (standardSupercross) {
     const auxiliary = resolved?.auxiliaryUrls || {};
     const linkErrors = resolved?.auxiliaryLinkErrors || {};
-    for (const heatNumber of [1, 2]) {
-      const key = `heat${heatNumber}`;
-      const sourceUrl = auxiliary[`${key}Url`];
-      if (!sourceUrl) { heatWinnerErrors.push(linkErrors[key] || `The official Heat #${heatNumber} link was unavailable.`); continue; }
+    const heatRequests = eastWest250
+      ? [{ key: "eastHeat", heatNumber: 1, heatLabel: "250 East Heat", divisionRegion: "East", sourceUrl: auxiliary.eastHeatUrl }, { key: "westHeat", heatNumber: 2, heatLabel: "250 West Heat", divisionRegion: "West", sourceUrl: auxiliary.westHeatUrl }]
+      : [1, 2].map(heatNumber => ({ key: `heat${heatNumber}`, heatNumber, heatLabel: `Heat ${heatNumber}`, sourceUrl: auxiliary[`heat${heatNumber}Url`] }));
+    for (const request of heatRequests) {
+      const { key, heatNumber, heatLabel, divisionRegion, sourceUrl } = request;
+      if (!sourceUrl) { heatWinnerErrors.push(linkErrors[key] || `The official ${heatLabel} result link was unavailable.`); continue; }
       try {
         const heatPage = await readOfficialPage(new URL(sourceUrl), "SMX");
         const heatResults = parseHtml(heatPage.body, heatPage.title, { series: "SMX", division, url: heatPage.finalUrl.href });
         const winner = heatResults.rows.find(row => Number(row.position) === 1) || heatResults.rows[0] || null;
-        if (!winner) throw new Error(`The ${division} Heat #${heatNumber} page did not contain a classified winner.`);
-        heatWinners.push({ ...winner, heatNumber, sourceUrl: heatPage.finalUrl.href });
+        if (!winner) throw new Error(`The ${heatLabel} page did not contain a classified winner.`);
+        heatWinners.push({ ...winner, heatNumber, heatLabel, ...(divisionRegion ? { divisionRegion } : {}), sourceUrl: heatPage.finalUrl.href });
       } catch (error) {
-        heatWinnerErrors.push(error.message || `Could not parse the official ${division} Heat #${heatNumber} winner.`);
+        heatWinnerErrors.push(error.message || `Could not parse the official ${heatLabel} winner.`);
       }
     }
     const qualifierUrl = auxiliary.combinedQualifyingUrl;
@@ -2778,10 +2820,23 @@ async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvN
       try {
         const qualifierPage = await readOfficialPage(new URL(qualifierUrl), "SMX");
         const qualifierResults = parseHtml(qualifierPage.body, qualifierPage.title, { series: "SMX", division, url: qualifierPage.finalUrl.href });
-        fastestQualifier = qualifierResults.rows.find(row => Number(row.position) === 1) || qualifierResults.rows[0] || null;
         fastestQualifierSessionTitle = "Combined Qualifying";
-        if (!fastestQualifier) throw new Error(`The official ${division} Combined Qualifying page did not contain a fastest qualifier row.`);
-        fastestQualifier.sourceUrl = qualifierPage.finalUrl.href;
+        if (eastWest250) {
+          const byRegion = ["East", "West"].map(region => {
+            const regionRows = qualifierResults.rows.filter(row => normalizeHeader(row.divisionRegion) === normalizeHeader(region));
+            const fastest = regionRows.sort((a, b) => parseMxgpLapTime(a.bestLap) - parseMxgpLapTime(b.bestLap) || a.position - b.position)[0]
+              || regionRows.sort((a, b) => a.position - b.position)[0] || null;
+            return fastest ? { ...fastest, divisionRegion: region, sourceUrl: qualifierPage.finalUrl.href } : null;
+          });
+          fastestQualifiers = byRegion.filter(Boolean);
+          const missingRegions = ["East", "West"].filter(region => !fastestQualifiers.some(row => row.divisionRegion === region));
+          if (missingRegions.length) smxFastestQualifierError = `The 250 Combined Qualifying classification did not identify a fastest rider for ${missingRegions.join(" and ")}. Confirm the official Session column includes East / West.`;
+          if (!fastestQualifiers.length) throw new Error("The 250 Combined Qualifying page did not identify East or West session leaders.");
+        } else {
+          fastestQualifier = qualifierResults.rows.find(row => Number(row.position) === 1) || qualifierResults.rows[0] || null;
+          if (!fastestQualifier) throw new Error(`The official ${division} Combined Qualifying page did not contain a fastest qualifier row.`);
+          fastestQualifier.sourceUrl = qualifierPage.finalUrl.href;
+        }
       } catch (error) {
         smxFastestQualifierError = error.message || `Could not read the official ${division} Combined Qualifying classification.`;
       }
@@ -2802,6 +2857,7 @@ async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvN
     selectionTrace: resolved?.selectionTrace || "",
     fastestLap,
     fastestQualifier,
+    fastestQualifiers,
     fastestQualifierSessionTitle,
     fastestQualifierError: fastestQualifierError || smxFastestQualifierError,
     heatWinners,

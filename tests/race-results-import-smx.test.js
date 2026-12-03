@@ -163,6 +163,82 @@ async function withMockFetch(map, callback) {
     assert.equal(result.heatWinners.length, 2);
   });
 
+  // East/West Showdown 250 imports use the dedicated showdown main, division heats,
+  // and the fastest rider from each region in the shared qualifying table.
+  const eastWestEventUrl = "https://www.supermotocross.com/results/2026/st-louis/";
+  const eastWestEventPage = `<!doctype html><html><head><title>St. Louis Results | SuperMotocross</title></head><body>
+    <h1>St. Louis</h1><h2>250</h2>
+    <a href="/results/2026/st-louis/250-east-west-showdown-main-event/">250 East West Showdown Main Event</a>
+    <a href="/results/2026/st-louis/250-east-heat/">250 East Heat</a>
+    <a href="/results/2026/st-louis/250-west-heat/">250 West Heat</a>
+    <a href="/results/2026/st-louis/combined/250/">250 Combined Qualifying</a>
+    <h2>450</h2>
+    <a href="/results/2026/st-louis/450-main-event/">450 Main Event</a>
+    <a href="/results/2026/st-louis/450-heat-1/">450 Heat #1</a>
+    <a href="/results/2026/st-louis/450-heat-2/">450 Heat #2</a>
+    <a href="/results/2026/st-louis/combined/450/">450 Combined Qualifying</a>
+  </body></html>`;
+  const eastWestMainUrl = "https://www.supermotocross.com/results/2026/st-louis/250-east-west-showdown-main-event/";
+  const eastHeatUrl = "https://www.supermotocross.com/results/2026/st-louis/250-east-heat/";
+  const westHeatUrl = "https://www.supermotocross.com/results/2026/st-louis/250-west-heat/";
+  const eastWestCombinedUrl = "https://www.supermotocross.com/results/2026/st-louis/combined/250/";
+  const eastWestMainPage = resultPage("250", [[1, 1, "SETH HAMMAKER", "0:54.100"], [2, 30, "JO SHIMODA", "0:54.500"]], "East West Showdown Main Event");
+  const eastHeatPage = resultPage("250", [[1, 10, "SETH HAMMAKER", "0:54.100"]], "East Heat");
+  const westHeatPage = resultPage("250", [[1, 1, "HAIDEN DEEGAN", "0:53.900"]], "West Heat");
+  const eastWestCombinedPage = `<!doctype html><html><head><title>250 Combined Qualifying Results – St. Louis</title></head><body>
+    <h2>250 SX Combined Qualifying Results</h2><table><thead><tr><th>Pos</th><th>#</th><th>Rider</th><th>Mfr</th><th>Best Lap</th><th>Session</th><th>Team</th></tr></thead><tbody>
+      <tr><td>1</td><td>1W</td><td>HAIDEN DEEGAN</td><td>Yamaha</td><td>0:53.799</td><td>West Qualifying 2</td><td>Star Yamaha</td></tr>
+      <tr><td>2</td><td>10</td><td>SETH HAMMAKER</td><td>Kawasaki</td><td>0:54.683</td><td>East Qualifying 1</td><td>Monster Energy Pro Circuit Kawasaki</td></tr>
+      <tr><td>3</td><td>30</td><td>JO SHIMODA</td><td>Honda</td><td>0:54.730</td><td>East Qualifying 1</td><td>Honda HRC</td></tr>
+      <tr><td>4</td><td>47</td><td>LEVI KITCHEN</td><td>Kawasaki</td><td>0:55.706</td><td>West Qualifying 2</td><td>Monster Energy Pro Circuit Kawasaki</td></tr>
+    </tbody></table></body></html>`;
+  const eastWest250Result = await withMockFetch({
+    [eastWestEventUrl]: eastWestEventPage,
+    [eastWestMainUrl]: eastWestMainPage,
+    [eastHeatUrl]: eastHeatPage,
+    [westHeatUrl]: westHeatPage,
+    [eastWestCombinedUrl]: eastWestCombinedPage
+  }, async calls => {
+    const result = await fetchOfficialResults({
+      url: eastWestEventUrl, series: "SMX", division: "250", eventType: "Supercross",
+      eventTypeDetail: "East/West", supercrossFormat: "Standard"
+    });
+    assert.deepEqual(calls, [eastWestEventUrl, eastWestMainUrl, eastHeatUrl, westHeatUrl, eastWestCombinedUrl]);
+    return result;
+  });
+  assert.equal(eastWest250Result.sessionTitle, "250 East West Showdown Main Event");
+  assert.deepEqual(eastWest250Result.heatWinners.map(winner => [winner.heatLabel, winner.divisionRegion, winner.name]), [
+    ["250 East Heat", "East", "SETH HAMMAKER"], ["250 West Heat", "West", "HAIDEN DEEGAN"]
+  ], "250 East and West heat winners are imported from their named division-specific sessions");
+  assert.deepEqual(eastWest250Result.fastestQualifiers.map(row => [row.divisionRegion, row.name, row.bestLap]), [
+    ["East", "SETH HAMMAKER", "0:54.683"], ["West", "HAIDEN DEEGAN", "0:53.799"]
+  ], "combined qualifying selects the fastest lap separately within East and West Session tags");
+  assert.equal(eastWest250Result.fastestQualifier, null, "East/West 250 does not collapse the two division qualifiers into one");
+  assert.equal(eastWest250Result.fastestQualifierError, "", "both regional qualifying leaders were identified");
+
+  // East/West event metadata does not change the existing 450 heat and qualifier workflow.
+  const main450Url = "https://www.supermotocross.com/results/2026/st-louis/450-main-event/";
+  const heat1450Url = "https://www.supermotocross.com/results/2026/st-louis/450-heat-1/";
+  const heat2450Url = "https://www.supermotocross.com/results/2026/st-louis/450-heat-2/";
+  const combined450Url = "https://www.supermotocross.com/results/2026/st-louis/combined/450/";
+  const unchanged450Map = {
+    [eastWestEventUrl]: eastWestEventPage,
+    [main450Url]: resultPage("450", [[1, 3, "ELI TOMAC", "1:14.100"]], "Main Event"),
+    [heat1450Url]: resultPage("450", [[1, 3, "ELI TOMAC", "1:14.100"]], "Heat #1"),
+    [heat2450Url]: resultPage("450", [[1, 21, "JASON ANDERSON", "1:14.300"]], "Heat #2"),
+    [combined450Url]: resultPage("450", [[1, 3, "ELI TOMAC", "0:51.012"]], "Combined Qualifying")
+  };
+  await withMockFetch(unchanged450Map, async calls => {
+    const result = await fetchOfficialResults({
+      url: eastWestEventUrl, series: "SMX", division: "450", eventType: "Supercross",
+      eventTypeDetail: "East/West", supercrossFormat: "Standard"
+    });
+    assert.deepEqual(calls, [eastWestEventUrl, main450Url, heat1450Url, heat2450Url, combined450Url]);
+    assert.deepEqual(result.heatWinners.map(winner => [winner.heatNumber, winner.name]), [[1, "ELI TOMAC"], [2, "JASON ANDERSON"]]);
+    assert.equal(result.fastestQualifier.name, "ELI TOMAC");
+    assert.deepEqual(result.fastestQualifiers, []);
+  });
+
   // Triple Crown Supercross must not try to award standard heat-winner or combined-qualifying bonuses.
   const sxTriplePage = `<!doctype html><html><head><title>San Diego Results</title></head><body><h1>San Diego</h1><h2>250</h2><a href="/results/2026/san-diego/250-main-event/">Main</a><a href="/results/2026/san-diego/overall/250/">Overall</a><a href="/results/2026/san-diego/250-heat-1/">Heat</a><a href="/results/2026/san-diego/250-heat-2/">Heat</a><a href="/results/2026/san-diego/combined/250/">Combined</a></body></html>`;
   const sxOverallUrl = "https://www.supermotocross.com/results/2026/san-diego/overall/250/";

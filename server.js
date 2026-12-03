@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-draft-projection-timelines-20261203a";
+const BUILD_ID = "kf-2026-projection-eastwest-20261203b";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -613,7 +613,13 @@ async function handleApi(req, res, url) {
     const room = url.searchParams.get("room") || "SMX";
     const roomClasses = DRAFT_PROJECTION_ROOMS[room];
     if (!roomClasses) return send(res, 400, { error: "Choose a valid draft room." });
-    // Timeline values are calendar-season windows ending in the active season.
+    // Projection history must never jump ahead into a future league workspace.
+    // Use the current calendar year (or an explicit test override), capped at
+    // the configured active season so a league cannot project from a future year.
+    const currentVancouverYear = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric" }).format(new Date()));
+    const requestedProjectionYear = Number(process.env.KF_PROJECTION_REFERENCE_YEAR || currentVancouverYear);
+    const projectionYear = Math.min(validYear(requestedProjectionYear) ? requestedProjectionYear : currentVancouverYear, activeYear);
+    // Timeline values are calendar-season windows ending in projectionYear.
     // Keep the API default at all-time for compatibility with existing clients.
     const timeline = String(url.searchParams.get("timeline") || "all").toLowerCase();
     if (!["1", "2", "5", "all"].includes(timeline)) {
@@ -624,12 +630,12 @@ async function handleApi(req, res, url) {
     const currentAthletes = Array.isArray(activeDatabase.state.kaiserFantasyAthletes)
       ? activeDatabase.state.kaiserFantasyAthletes : [];
     const years = [...new Set([
-      activeYear,
-      ...Object.keys(seasonIndex.seasons || {}).map(Number).filter(year => validYear(year) && year < activeYear)
+      projectionYear,
+      ...Object.keys(seasonIndex.seasons || {}).map(Number).filter(year => validYear(year) && year <= projectionYear)
     ])].sort((a, b) => b - a);
     const timelineYears = timeline === "all"
       ? years
-      : years.filter(year => year >= activeYear - Number(timeline) + 1 && year <= activeYear);
+      : years.filter(year => year >= projectionYear - Number(timeline) + 1 && year <= projectionYear);
     const databases = [];
     for (const year of timelineYears) {
       try { databases.push({ year, database: year === activeYear ? activeDatabase : await loadSeasonDatabase(year) }); }
@@ -690,7 +696,7 @@ async function handleApi(req, res, url) {
       || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
     const includedYears = databases.map(({ year }) => year).sort((a, b) => b - a);
     return send(res, 200, {
-      ok: true, room, activeYear, timeline,
+      ok: true, room, activeYear, projectionYear, timeline,
       timelineLabel: timeline === "all" ? "All Time" : `Last ${timeline} ${timeline === "1" ? "Year" : "Years"}`,
       includedYears,
       athletes: projections
@@ -817,7 +823,7 @@ async function handleApi(req, res, url) {
     const body = await readBody(req);
     const result = await fetchOfficialResults({
       url: body.url, series: body.series, division: body.division, csv: body.csv, csvName: body.csvName,
-      event: body.event, round: body.round, eventDate: body.eventDate, eventLocation: body.eventLocation, eventType: body.eventType,
+      event: body.event, round: body.round, eventDate: body.eventDate, eventLocation: body.eventLocation, eventType: body.eventType, eventTypeDetail: body.eventTypeDetail,
       phase: body.phase, supercrossFormat: body.supercrossFormat
     });
     return send(res, 200, result);
