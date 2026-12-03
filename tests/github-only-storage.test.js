@@ -62,6 +62,8 @@ async function testGithubBackupRoundTrip() {
   let pendingTreeContent = "";
   let storedContent = "";
   let storedSha = "";
+  let contentsReturnsLargeFileFormat = false;
+  let blobFallbackCalls = 0;
   let commitNumber = 0;
 
   const response = (status, value) => ({
@@ -87,15 +89,20 @@ async function testGithubBackupRoundTrip() {
     if (url.pathname === "/repos/test-owner/test-league/git/ref/heads/main" && method === "GET") {
       return branchExists ? response(200, { ref: "refs/heads/main", object: { sha: "branch-sha" } }) : response(404, { message: "Not Found" });
     }
-    if (url.pathname === "/repos/test-owner/test-league/contents/league-data/league-data.json" && method === "GET") {
+    if (url.pathname.startsWith("/repos/test-owner/test-league/contents/") && url.pathname.endsWith(".json") && method === "GET") {
       if (!storedContent) return response(404, { message: "Not Found" });
       return response(200, {
         type: "file",
-        encoding: "base64",
-        content: Buffer.from(storedContent, "utf8").toString("base64"),
+        encoding: contentsReturnsLargeFileFormat ? "none" : "base64",
+        content: contentsReturnsLargeFileFormat ? "" : Buffer.from(storedContent, "utf8").toString("base64"),
+        size: Buffer.byteLength(storedContent, "utf8"),
         sha: storedSha,
         commit: { sha: `commit-${commitNumber}`, html_url: "https://github.com/test-owner/test-league/commit/test", committer: { date: new Date(1_800_000_000_000).toISOString() } }
       });
+    }
+    if (url.pathname === `/repos/test-owner/test-league/git/blobs/${storedSha}` && method === "GET") {
+      blobFallbackCalls++;
+      return response(200, { encoding: "base64", content: Buffer.from(storedContent, "utf8").toString("base64"), sha: storedSha, size: Buffer.byteLength(storedContent, "utf8") });
     }
     if (url.pathname === "/repos/test-owner/test-league/git/trees" && method === "POST") {
       pendingTreeContent = body.tree?.[0]?.content || "";
@@ -147,6 +154,15 @@ async function testGithubBackupRoundTrip() {
     assert.equal(updateSave.initialCommit, undefined);
     assert.deepEqual((await github.getLatestLeagueData()).data, changed);
 
+    // GitHub returns encoding="none" and no inline content for large Contents API
+    // responses. The storage layer must retrieve the same JSON through the blob SHA.
+    contentsReturnsLargeFileFormat = true;
+    const largeFileRead = await github.getLatestLeagueData("league-data/seasons/2026.json");
+    assert.equal(largeFileRead.found, true);
+    assert.deepEqual(largeFileRead.data, changed);
+    assert.equal(blobFallbackCalls, 1, "an encoding=none season file must be read through the Git Blobs API");
+    contentsReturnsLargeFileFormat = false;
+
     const status = await github.getStatus();
     assert.equal(status.configured, true);
     assert.equal(status.automaticSave, true, "GITHUB_AUTO_BACKUP=false must not disable mandatory GitHub-only saves");
@@ -192,7 +208,7 @@ async function testGithubIsCanonicalOverStaleBrowserCache() {
   };
   const fetch = async (url, options = {}) => {
     if (String(url).startsWith("/api/github/status") && !options.method) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-2026-projection-eastwest-20261203b", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state") && !options.method) {
       return { ok: true, status: 200, json: async () => remote };
@@ -236,7 +252,7 @@ async function testSameYearRefreshAppliesRemoteCopy() {
   const fetch = async (url, options = {}) => {
     const textUrl = String(url);
     if (textUrl.startsWith("/api/github/status")) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-2026-projection-eastwest-20261203b", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (textUrl === "/api/state" || textUrl.startsWith("/api/state?year=2027")) {
       return {
@@ -323,7 +339,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   const fetch = async (url) => {
     requests++;
     if (requests === 1) return { ok: false, status: 503, json: async () => ({ error: "GitHub temporarily unavailable" }) };
-    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-2026-projection-eastwest-20261203b", activeYear: 2027, statusYear: 2027 }) };
+    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
     return { ok: true, status: 200, json: async () => remote };
   };
   const body = { prepend() {}, appendChild(node) { this.lastScript = node; } };
@@ -342,7 +358,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-2026-projection-eastwest-20261203b");
+  assert.equal(body.lastScript.src, "app.js?v=kf-github-large-season-file-read-20261203a");
 }
 
 function testNoServerSideDiskPersistence() {

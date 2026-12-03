@@ -195,12 +195,44 @@ function createGithubBackup(root) {
       if (err.status === 404) return { configured: true, found: false, data: null, savedAt: 0, sha: null, commit: null, path: dataPath, branch: branchInfo.branch, branchExists: true };
       throw err;
     }
-    if (file.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
-      throw new Error(`GitHub returned an unsupported format for ${dataPath}. The saved file must be a base64 JSON file.`);
+    if (!file || file.type !== "file") {
+      const receivedType = Array.isArray(file) ? "directory listing" : (file?.type || typeof file);
+      throw new Error(`GitHub did not return a file for ${dataPath} (received ${receivedType}). Check that the season path points to a JSON file.`);
     }
+
+    // GitHub's Contents API only includes inline base64 content for smaller files.
+    // Larger JSON season files can be returned with encoding="none" and an empty
+    // content field. In that case, read the same immutable blob by its SHA; the Git
+    // Blobs API returns base64 content and avoids treating a valid large season as
+    // an unsupported format.
+    let jsonText = "";
+    if (file.encoding === "base64" && typeof file.content === "string") {
+      jsonText = Buffer.from(file.content.replace(/\s/g, ""), "base64").toString("utf8");
+    } else if (file.encoding === "utf-8" && typeof file.content === "string") {
+      jsonText = file.content;
+    } else if (file.sha) {
+      let blob;
+      try {
+        blob = await api(repoApi(`/git/blobs/${encodeURIComponent(file.sha)}`));
+      } catch (error) {
+        const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
+        throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and its blob could not be read: ${error.message}`);
+      }
+      if (blob?.encoding === "base64" && typeof blob.content === "string") {
+        jsonText = Buffer.from(blob.content.replace(/\s/g, ""), "base64").toString("utf8");
+      } else if (blob?.encoding === "utf-8" && typeof blob.content === "string") {
+        jsonText = blob.content;
+      } else {
+        throw new Error(`GitHub returned an unsupported blob format for ${dataPath} (encoding: ${blob?.encoding || "missing"}). Expected base64 or UTF-8 JSON content.`);
+      }
+    } else {
+      const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
+      throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and the file response did not include a blob SHA for fallback retrieval.`);
+    }
+
     let data;
-    try { data = JSON.parse(Buffer.from(file.content.replace(/\n/g, ""), "base64").toString("utf8")); }
-    catch { throw new Error(`The GitHub JSON file at ${dataPath} is not valid JSON.`); }
+    try { data = JSON.parse(jsonText); }
+    catch { throw new Error(`The GitHub JSON file at ${dataPath} is not valid JSON. The file was retrieved, but its contents could not be parsed.`); }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error(`The GitHub JSON file at ${dataPath} does not contain a valid JSON object.`);
     }

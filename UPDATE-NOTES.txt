@@ -304,7 +304,7 @@ Batch rider selection update (2026-12-03)
 - Historical score matching still supports legacy records whose IDs changed, using exact rider-name matching as the fallback.
 - Added regression coverage for Isack Hadjar / Yuki Tsunoda identity collisions and updated the application cache/build identifier.
 
-Projected draft scoring timelines (kf-2026-projection-eastwest-20261203b)
+Projected draft scoring timelines (kf-github-large-season-file-read-20261203a)
 - Added a timeline selector to Projected Draft Pick: Last 1 Year, Last 2 Years, Last 5 Years and All Time.
 - One-, two- and five-year windows use calendar seasons ending with the active league season. A five-year view never reaches back beyond the last five calendar seasons, even if an athlete has a ten-season career.
 - Missing seasons are not counted as zero. An athlete who has results in only two of the five selected seasons is averaged over the scored event rounds from those two seasons and remains included in the five-year rankings.
@@ -323,9 +323,15 @@ Projection season correction and 250 East/West Showdown imports (kf-projection-2
 - 450 standard Supercross imports retain their existing 450 Main Event, Heat 1, Heat 2 and Combined Qualifying flow.
 
 
-2026 projection-year and 250 East/West Showdown import updates (kf-2026-projection-eastwest-20261203b)
+2026 projection-year and 250 East/West Showdown import updates (kf-github-large-season-file-read-20261203a)
 - Projected draft timelines now end at the current calendar year in the league's America/Vancouver timezone, rather than using the active league workspace year. This keeps 2027 out of projections while the current calendar year is 2026.
 - Last 2 Years is the default projected draft timeline. The Last 1 Year, Last 5 Years, and All Time choices remain available.
 - For 250 East/West Supercross events, the official importer now selects the 250 East West Showdown Main Event result, fetches the dedicated 250 East Heat and 250 West Heat results, and finds each division's fastest qualifier from the 250 Combined Qualifying table's Session field.
 - East and West fastest qualifiers and heat winners are kept as separate records for scoring review. The existing 450 Main Event, Heat 1, Heat 2, and Combined Qualifying workflow is unchanged.
 - Regression tests cover the 2026 projection cutoff, the Last 2 Years default, 250 East/West qualifiers and heat winners, and unchanged 450 scoring imports.
+
+
+Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
+- GitHub Contents API responses with encoding="none" (large JSON files without inline content) now fall back to the Git Blobs API using the returned blob SHA.
+- The decoded JSON is validated before a season is applied, so an unsupported inline representation no longer prevents larger historical/current season files from opening.
+- Added a regression test for a large season file returned with encoding="none" and verified it is read via the blob endpoint.
