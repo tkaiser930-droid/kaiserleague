@@ -71,13 +71,22 @@
     <section class="draft-tab-panel" id="draftTabPanel-projected" role="tabpanel" aria-labelledby="draftTabButton-projected" hidden>
       <section class="panel">
         <h2>Projected Draft Pick</h2>
-        <p class="muted" id="draftProjectionSummary">Athletes are ranked by average points per round for the selected draft room, using active and archived seasons. Each event round counts once regardless of the number of scored sessions.</p>
+        <p class="muted" id="draftProjectionSummary">Choose a scoring timeline. Averages include only seasons in that window where the athlete actually raced; missing seasons are not counted as zero. The five-year view uses only the last five calendar seasons, even for athletes with longer careers. Each event round counts once regardless of the number of scored sessions.</p>
+        <div class="draft-projection-controls">
+          <label for="draftProjectionTimeline">Scoring timeline</label>
+          <select id="draftProjectionTimeline" aria-label="Projected draft scoring timeline">
+            <option value="1">Last 1 Year</option>
+            <option value="2">Last 2 Years</option>
+            <option value="5" selected>Last 5 Years</option>
+            <option value="all">All Time</option>
+          </select>
+        </div>
         <p class="muted" id="draftProjectionStatus" role="status" aria-live="polite">Loading projected picks…</p>
         <div id="draftProjectionTable" class="table" aria-label="Projected draft pick rankings"></div>
       </section>
     </section>
   </main>
   <footer>Kaiser Family Fantasy SMX <span>Vancouver, BC · Pacific Time · data storage status shown above</span></footer>
-  <script src="bootstrap.js?v=kf-f1-driver-score-identity-20261203a"></script>
+  <script src="bootstrap.js?v=kf-draft-projection-timelines-20261203a"></script>
 </body>
 </html>

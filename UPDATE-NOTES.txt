@@ -303,3 +303,12 @@ Batch rider selection update (2026-12-03)
 - A shared, reused, or colliding rider ID can no longer attach Yuki Tsunoda's results to Isack Hadjar (or another differently named athlete).
 - Historical score matching still supports legacy records whose IDs changed, using exact rider-name matching as the fallback.
 - Added regression coverage for Isack Hadjar / Yuki Tsunoda identity collisions and updated the application cache/build identifier.
+
+Projected draft scoring timelines (kf-draft-projection-timelines-20261203a)
+- Added a timeline selector to Projected Draft Pick: Last 1 Year, Last 2 Years, Last 5 Years and All Time.
+- One-, two- and five-year windows use calendar seasons ending with the active league season. A five-year view never reaches back beyond the last five calendar seasons, even if an athlete has a ten-season career.
+- Missing seasons are not counted as zero. An athlete who has results in only two of the five selected seasons is averaged over the scored event rounds from those two seasons and remains included in the five-year rankings.
+- A scored event round counts once even when it contains multiple motos or scoring sessions. Points and unique rounds are combined across the selected seasons before calculating average points per round.
+- The All Time option includes every available active and archived season. The public projection API retains All Time as its default for compatibility; the Draft page defaults to Last 5 Years.
+- Added integration tests for all four timelines, a two-of-five-season rider, and a ten-year-career rider whose 2022 result is excluded from the 2023–2027 five-year window but retained in All Time.
+- Updated the application cache/build identifier so browsers and the server load the timeline-enabled version together.

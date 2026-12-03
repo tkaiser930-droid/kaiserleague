@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-f1-driver-score-identity-20261203a";
+const BUILD_ID = "kf-draft-projection-timelines-20261203a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -613,6 +613,12 @@ async function handleApi(req, res, url) {
     const room = url.searchParams.get("room") || "SMX";
     const roomClasses = DRAFT_PROJECTION_ROOMS[room];
     if (!roomClasses) return send(res, 400, { error: "Choose a valid draft room." });
+    // Timeline values are calendar-season windows ending in the active season.
+    // Keep the API default at all-time for compatibility with existing clients.
+    const timeline = String(url.searchParams.get("timeline") || "all").toLowerCase();
+    if (!["1", "2", "5", "all"].includes(timeline)) {
+      return send(res, 400, { error: "Choose a valid projection timeline: 1, 2, 5, or all." });
+    }
 
     const activeDatabase = await loadSeasonDatabase(activeYear);
     const currentAthletes = Array.isArray(activeDatabase.state.kaiserFantasyAthletes)
@@ -621,8 +627,11 @@ async function handleApi(req, res, url) {
       activeYear,
       ...Object.keys(seasonIndex.seasons || {}).map(Number).filter(year => validYear(year) && year < activeYear)
     ])].sort((a, b) => b - a);
+    const timelineYears = timeline === "all"
+      ? years
+      : years.filter(year => year >= activeYear - Number(timeline) + 1 && year <= activeYear);
     const databases = [];
-    for (const year of years) {
+    for (const year of timelineYears) {
       try { databases.push({ year, database: year === activeYear ? activeDatabase : await loadSeasonDatabase(year) }); }
       catch (error) { console.warn(`Could not read ${year} for public draft projections: ${error.message}`); }
     }
@@ -679,7 +688,13 @@ async function handleApi(req, res, url) {
       || Number(b.rounds) - Number(a.rounds)
       || Number(b.totalPoints) - Number(a.totalPoints)
       || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    return send(res, 200, { ok: true, room, activeYear, athletes: projections });
+    const includedYears = databases.map(({ year }) => year).sort((a, b) => b - a);
+    return send(res, 200, {
+      ok: true, room, activeYear, timeline,
+      timelineLabel: timeline === "all" ? "All Time" : `Last ${timeline} ${timeline === "1" ? "Year" : "Years"}`,
+      includedYears,
+      athletes: projections
+    });
   }
 
   if (url.pathname === "/api/public/athlete-history" && req.method === "GET") {
