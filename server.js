@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-batch-hometown-city-suffix-20261127a";
+const BUILD_ID = "kf-f1-driver-score-identity-20261203a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -361,12 +361,15 @@ function sameRiderIdentity(left, right) {
   return !!leftName && leftName === rightName && leftClass === rightClass;
 }
 function scoreMatchesRider(record, riderId, riderName, riderClass) {
+  const recordName = normalizedName(record.riderName || record.athleteName);
+  const requestedName = normalizedName(riderName);
+  // Never trust an ID match when the record explicitly names a different driver.
+  // This protects archived seasons where imported IDs may have collided or been reused.
+  if (recordName && requestedName && recordName !== requestedName) return false;
   if (riderId && String(record.riderId || "") === String(riderId)) return true;
-  // Rider IDs normally survive season copies. The name fallback also includes
-  // older season records where IDs were regenerated or the rider changed class.
-  // Current class is intentionally not a hard filter: career results follow the
-  // athlete across series/class changes while each result keeps its scored class.
-  return normalizedName(record.riderName || record.athleteName) === normalizedName(riderName);
+  // Fall back to the exact rider name for legacy records with regenerated IDs.
+  // Class is intentionally not a hard filter: career results follow class changes.
+  return !!requestedName && recordName === requestedName;
 }
 function scoreRoundKey(record) {
   const series = normalizedName(record.series || record.riderClass || record.division || "unknown");
@@ -393,8 +396,10 @@ function draftProjectionRoomForSeries(value) {
 function summarizeHistoricalRider(database, riderId, riderName, riderClass, year) {
   const state = database.state || {};
   const athletes = Array.isArray(state.kaiserFantasyAthletes) ? state.kaiserFantasyAthletes : [];
-  const athlete = athletes.find(item => (riderId && String(item.id || item.riderId) === String(riderId))
-    || (normalizedName(item.name || item.riderName) === normalizedName(riderName) && (!riderClass || normalizedName(item.primarySeries || item.class || item.riderClass) === normalizedName(riderClass)))) || null;
+  const requestedName = normalizedName(riderName);
+  const athlete = athletes.find(item => (riderId && String(item.id || item.riderId) === String(riderId)
+    && (!requestedName || normalizedName(item.name || item.riderName) === requestedName))
+    || (normalizedName(item.name || item.riderName) === requestedName && (!riderClass || normalizedName(item.primarySeries || item.class || item.riderClass) === normalizedName(riderClass)))) || null;
   const scores = Array.isArray(state.kaiserFantasyScores) ? state.kaiserFantasyScores : [];
   const scheduledEvents = Array.isArray(state.kaiserFantasySchedule) ? state.kaiserFantasySchedule : [];
   const eventById = new Map(scheduledEvents.map(event => [String(event.id || ""), event]));

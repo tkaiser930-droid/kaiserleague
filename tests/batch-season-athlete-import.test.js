@@ -14,6 +14,9 @@ assert(html.includes("Load Matched Positions into Scoring Table") && html.includ
 assert(app.includes("function batchResultDivision"), "batch athlete import resolves the active scoring class");
 assert(app.includes("function batchResultAthleteMatch"), "batch athlete import matches existing athletes before creating new profiles");
 assert(app.includes("function applyBatchSeasonAthletesFromResults"), "batch application creates new athletes and updates existing ones");
+assert(app.includes("data-batch-select-all") && app.includes("class=\"batch-result-select\""), "batch preview provides per-rider selection and a select-all control");
+assert(app.includes("const selectedRows=officialImportRows.map") && app.includes("for(const {row,index,analysis:plannedAnalysis} of selectedRows)"), "only selected eligible riders are created or updated");
+assert(html.includes("Eligible create/update rows start selected") && html.includes("Create / Update Selected Riders"), "commissioner UI explains the per-rider selection workflow");
 assert(app.includes("function batchSeasonImportScope()"), "batch changes are tied to the exact season and scoring scope used for the imported results");
 assert(app.includes("batchSeasonScopeSnapshot=batchSeasonImportScope()"), "the batch scope is captured when a result preview successfully loads");
 assert(app.includes("batchSeasonScopeSnapshot!==batchSeasonImportScope()"), "team research and athlete changes are blocked if the year, series, class, event, round or session changes after preview");
@@ -56,7 +59,14 @@ context.currentAthletes = [
 ];
 const helpers = app.slice(app.indexOf("function batchResultDivision("), app.indexOf("function renderBatchSeasonResultsTools("));
 assert(helpers.includes("function batchResultDivision") && helpers.includes("function batchResultAthleteMatch"), "batch matching helper source is available");
-vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch;`, context);
+vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch; globalThis.batchResultRowSelected=batchResultRowSelected;`, context);
+assert.equal(context.batchResultRowSelected({}, { state: "create" }), true, "eligible new riders start selected for the existing one-click batch workflow");
+assert.equal(context.batchResultRowSelected({}, { state: "update" }), true, "eligible existing riders start selected by default");
+assert.equal(context.batchResultRowSelected({}, { state: "conflict" }), false, "rows needing attention start unselected");
+const manuallyDeselected = { batchSelected: false };
+assert.equal(context.batchResultRowSelected(manuallyDeselected, { state: "update" }), false, "manual per-rider deselection persists across preview rerenders");
+const manuallySelected = { batchSelected: true };
+assert.equal(context.batchResultRowSelected(manuallySelected, { state: "create" }), true, "manual per-rider selection persists across preview rerenders");
 let result = context.batchResultAthleteMatch({ name: "Rider One", number: "8" });
 assert.equal(result.state, "update", "name-matched riders can be renumbered");
 assert.equal(result.oldNumber, "5");

@@ -289,3 +289,17 @@ Standalone hometown suffix parsing (kf-batch-hometown-city-suffix-20261127a)
 - Recognized single- and multi-word city suffixes are limited to a curated place-name list to avoid stripping ordinary rider surnames. Existing comma/state/province/country parsing remains in place.
 - The batch apply flow then uses its existing authenticated hometown research to look up country and region when those details are not present in the imported row.
 - Added regression coverage for plain CSV, linked HTML rider cells, and one-/multi-word standalone city suffixes.
+
+
+Batch rider selection update (2026-12-03)
+- Added a selection checkbox for each rider in the batch creation/update preview. Eligible create/update rows start checked to preserve the existing one-step workflow; rows requiring attention start unchecked and disabled until resolved.
+- Added a select-all / clear-all checkbox in the table header and a live selected-rider count.
+- The Create / Update action now applies only selected eligible riders; unselected riders remain unchanged. Hometown lookup and missing race-team research are also scoped to selected riders.
+- Added automated checks for default selection, manual selection/deselection persistence, and selected-only application.
+
+
+2026-12-03 — F1 athlete scoring identity correction
+- Athlete score aggregation and historical profile lookup now validate the stored rider name even when a legacy rider ID matches.
+- A shared, reused, or colliding rider ID can no longer attach Yuki Tsunoda's results to Isack Hadjar (or another differently named athlete).
+- Historical score matching still supports legacy records whose IDs changed, using exact rider-name matching as the fallback.
+- Added regression coverage for Isack Hadjar / Yuki Tsunoda identity collisions and updated the application cache/build identifier.

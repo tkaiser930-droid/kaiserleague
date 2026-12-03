@@ -19,7 +19,13 @@ const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random()
 function raceNumberValue(a){const raw=clean(a?.number??a?.riderNumber??"").replace(/^#+/,"").trim(),match=raw.match(/\d+/);return match?Number(match[0]):Number.POSITIVE_INFINITY}
 function compareRiderNumbers(a,b){const an=raceNumberValue(a),bn=raceNumberValue(b);if(an!==bn)return an<bn?-1:1;return clean(a?.number??a?.riderNumber??"").localeCompare(clean(b?.number??b?.riderNumber??""),undefined,{numeric:true,sensitivity:"base"})||cls(a).localeCompare(cls(b))||name(a).localeCompare(name(b))}
 const sortRiders=list=>list.slice().sort(compareRiderNumbers);
-function riderFromRecord(r){const found=athletes().find(a=>(r?.riderId&&id(a)===String(r.riderId))||(r?.riderName&&norm(name(a))===norm(r.riderName)&&(!r?.riderClass||norm(cls(a))===norm(r.riderClass))));return found||{name:r?.riderName||r?.athleteName||"Athlete",number:r?.riderNumber||"",class:r?.riderClass||r?.athleteClass||"",primarySeries:r?.riderClass||r?.athleteClass||"",secondarySeries:r?.riderSecondarySeries||[],manufacturer:r?.manufacturer||"",nationality:r?.nationality||"",nationalityRegion:r?.nationalityRegion||""}}
+function scoreRecordNameMatchesAthlete(record,athlete){
+ const recordName=norm(record?.riderName||record?.athleteName||""),athleteName=norm(name(athlete));
+ // IDs can be regenerated or accidentally collide between imported season files.
+ // A matching ID is never allowed to override an explicit, different rider name.
+ return !recordName||!athleteName||recordName===athleteName;
+}
+function riderFromRecord(r){const found=athletes().find(a=>((r?.riderId&&id(a)===String(r.riderId))&&scoreRecordNameMatchesAthlete(r,a))||(r?.riderName&&norm(name(a))===norm(r.riderName)&&(!r?.riderClass||norm(cls(a))===norm(r.riderClass))));return found||{name:r?.riderName||r?.athleteName||"Athlete",number:r?.riderNumber||"",class:r?.riderClass||r?.athleteClass||"",primarySeries:r?.riderClass||r?.athleteClass||"",secondarySeries:r?.riderSecondarySeries||[],manufacturer:r?.manufacturer||"",nationality:r?.nationality||"",nationalityRegion:r?.nationalityRegion||""}}
 function compareScoreRiders(a,b){return compareRiderNumbers(riderFromRecord(a),riderFromRecord(b))||new Date(b.recordedAt||0)-new Date(a.recordedAt||0)}
 function riderFromPick(p){
  const current=athletes(),byId=current.find(a=>p?.athleteId&&id(a)===String(p.athleteId));
@@ -499,7 +505,14 @@ function scoreSeriesBucket(record){
  return value;
 }
 function teamSeriesTotal(t,series){return scores().filter(s=>String(s.teamKey)===key(t)&&scoreSeriesBucket(s)===series).reduce((n,s)=>n+Number(s.points||0),0)}
-function athleteScoreRecords(a){return scores().filter(s=>{const byId=s.riderId&&String(s.riderId)===id(a);const byName=norm(s.riderName||s.athleteName)===norm(name(a))&&(!s.riderClass||norm(s.riderClass)===norm(cls(a)));return !!byId||byName})}
+function athleteScoreRecords(a){return scores().filter(s=>{
+ const recordName=norm(s.riderName||s.athleteName||""),athleteName=norm(name(a));
+ // Do not attach another driver's results merely because a legacy riderId collides.
+ if(recordName&&athleteName&&recordName!==athleteName)return false;
+ const byId=s.riderId&&String(s.riderId)===id(a);
+ const byName=!!recordName&&recordName===athleteName;
+ return !!byId||byName;
+})}
 function athleteSeasonPoints(a){return athleteScoreRecords(a).reduce((n,s)=>n+Number(s.points||0),0)}
 function counts(t){let c={};SERIES.forEach(s=>c[s]=0);roster(t).forEach(a=>{if(c[cls(a)]!==undefined)c[cls(a)]++});return c}
 function quota(t){const c=counts(t);return Object.entries(REQ).map(([s,n])=>`<div><strong>${c[s]}/${n}</strong>${s}</div>`).join("")}
@@ -1001,6 +1014,10 @@ function batchResultTeamValue(row){
  const match=batchResultAthleteMatch(row);
  return clean(match.athlete?.raceTeam||"");
 }
+function batchResultRowSelected(row,analysis){
+ if(typeof row.batchSelected!=="boolean")row.batchSelected=analysis.state==="create"||analysis.state==="update";
+ return row.batchSelected;
+}
 function renderBatchSeasonResultsTools(){
  const tools=$("batchSeasonResultsTools"),tableNode=$("batchSeasonResultsTable"),summary=$("batchSeasonResultsSummary"),researchNode=$("batchTeamResearchResults");
  if(!tools||!tableNode||!summary||!researchNode)return;
@@ -1008,25 +1025,33 @@ function renderBatchSeasonResultsTools(){
  if(!officialImportRows.length){tableNode.innerHTML="";summary.textContent="";researchNode.innerHTML="";return}
  const analyses=officialImportRows.map(row=>batchResultAthleteMatch(row));
  const creates=analyses.filter(item=>item.state==="create").length,updates=analyses.filter(item=>item.state==="update").length,conflicts=analyses.filter(item=>item.state==="conflict").length;
- summary.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} · ${creates} new athletes · ${updates} existing athletes to update · ${conflicts} rows need attention. Exact rider names identify athletes; changed plates update the correct series number. A plate number alone never matches a different rider.`;
- tableNode.innerHTML=table(["Number","Athlete","Hometown","Country / region","Planned action","Race team (editable)","Manufacturer (editable)","Online team research"],officialImportRows.map((row,index)=>{
-  const analysis=analyses[index],number=clean(row.batchNumber??row.number),riderName=clean(row.batchName??row.name),team=batchResultTeamValue(row),research=batchTeamResearchResults[index],manufacturer=batchResultManufacturer(row,analysis.athlete),location=batchRowLocation(row);
+ const selected=analyses.reduce((count,item,index)=>count+(batchResultRowSelected(officialImportRows[index],item)&&item.state!=="conflict"?1:0),0);
+ const eligible=creates+updates;
+ summary.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} · ${creates} new athletes · ${updates} existing athletes to update · ${selected} selected of ${eligible} eligible · ${conflicts} rows need attention. Only checked riders will be created or updated. Exact rider names identify athletes; changed plates update the correct series number. A plate number alone never matches a different rider.`;
+ tableNode.innerHTML=table([`<label class="batch-select-all"><input type="checkbox" data-batch-select-all aria-label="Select all eligible riders"> Select</label>`,"Number","Athlete","Hometown","Country / region","Planned action","Race team (editable)","Manufacturer (editable)","Online team research"],officialImportRows.map((row,index)=>{
+  const analysis=analyses[index],isSelected=batchResultRowSelected(row,analysis),number=clean(row.batchNumber??row.number),riderName=clean(row.batchName??row.name),team=batchResultTeamValue(row),research=batchTeamResearchResults[index],manufacturer=batchResultManufacturer(row,analysis.athlete),location=batchRowLocation(row);
   const candidates=(research?.teamCandidates||[]).map(candidate=>`<button class="inline batch-team-candidate" type="button" data-team-candidate-index="${index}" data-team-candidate="${esc(candidate)}">Use ${esc(candidate)}</button>`).join(" ");
   const sourceLinks=(research?.results||[]).slice(0,5).map(result=>`<a href="${esc(result.url)}" rel="noopener noreferrer" target="_blank">${esc(result.title||result.url)}</a><small>${esc(result.snippet||"")}</small>`).join("");
   const researchText=research?`${research.provider&&research.provider!=="Unavailable"?`<small>${esc(research.provider)} search</small>`:""}${candidates||""}${sourceLinks||`<small>${esc(research.error||"No search results returned. Use the search link below.")}</small>`}${research.searchUrl?`<a href="${esc(research.searchUrl)}" rel="noopener noreferrer" target="_blank">Open web search ↗</a>`:""}`:'<span class="muted">Not researched</span>';
   const locationLabel=location.nationality?countryRegionLabel(location.nationality,location.nationalityRegion):location.lookup?.error||"Country / region will be researched when applying";
   const locationSource=location.lookup?.sourceUrl?`<a href="${esc(location.lookup.sourceUrl)}" rel="noopener noreferrer" target="_blank">Location source</a>`:"";
-  return `<tr><td><input class="batch-result-number" data-batch-result-index="${index}" type="text" inputmode="numeric" value="${esc(number)}" aria-label="${esc(riderName)} racing number"></td><td><input class="batch-result-name" data-batch-result-index="${index}" type="text" value="${esc(riderName)}" aria-label="Athlete name"></td><td><input class="batch-result-hometown" data-batch-result-index="${index}" type="text" value="${esc(location.hometown)}" placeholder="City, state / province / country" aria-label="Hometown for ${esc(riderName)}"></td><td><small>${esc(locationLabel)}</small>${locationSource?`<br>${locationSource}`:""}</td><td class="${analysis.state==="conflict"?"official-import-unmatched":analysis.state==="create"?"official-import-blocked":"official-import-match"}">${esc(analysis.status)}</td><td><input class="batch-result-team" data-batch-result-index="${index}" type="text" value="${esc(team)}" placeholder="Keep current / enter team" aria-label="Race team for ${esc(riderName)}"></td><td><input class="batch-result-manufacturer" data-batch-result-index="${index}" type="text" value="${esc(manufacturer)}" placeholder="Manufacturer" aria-label="Manufacturer for ${esc(riderName)}"></td><td class="batch-team-research-cell">${researchText}</td></tr>`;
+  return `<tr><td><input class="batch-result-select" data-batch-result-index="${index}" type="checkbox" ${isSelected?"checked":""} ${analysis.state==="conflict"?"disabled":""} aria-label="Select ${esc(riderName)} to create or update"></td><td><input class="batch-result-number" data-batch-result-index="${index}" type="text" inputmode="numeric" value="${esc(number)}" aria-label="${esc(riderName)} racing number"></td><td><input class="batch-result-name" data-batch-result-index="${index}" type="text" value="${esc(riderName)}" aria-label="Athlete name"></td><td><input class="batch-result-hometown" data-batch-result-index="${index}" type="text" value="${esc(location.hometown)}" placeholder="City, state / province / country" aria-label="Hometown for ${esc(riderName)}"></td><td><small>${esc(locationLabel)}</small>${locationSource?`<br>${locationSource}`:""}</td><td class="${analysis.state==="conflict"?"official-import-unmatched":analysis.state==="create"?"official-import-blocked":"official-import-match"}">${esc(analysis.status)}</td><td><input class="batch-result-team" data-batch-result-index="${index}" type="text" value="${esc(team)}" placeholder="Keep current / enter team" aria-label="Race team for ${esc(riderName)}"></td><td><input class="batch-result-manufacturer" data-batch-result-index="${index}" type="text" value="${esc(manufacturer)}" placeholder="Manufacturer" aria-label="Manufacturer for ${esc(riderName)}"></td><td class="batch-team-research-cell">${researchText}</td></tr>`;
  }));
+ const selectAll=tableNode.querySelector("[data-batch-select-all]");
+ if(selectAll){const eligibleIndexes=analyses.map((item,index)=>item.state==="conflict"?-1:index).filter(index=>index>=0);const selectedEligible=eligibleIndexes.filter(index=>batchResultRowSelected(officialImportRows[index],analyses[index])).length;selectAll.checked=eligibleIndexes.length>0&&selectedEligible===eligibleIndexes.length;selectAll.indeterminate=selectedEligible>0&&selectedEligible<eligibleIndexes.length;selectAll.disabled=eligibleIndexes.length===0;selectAll.addEventListener("change",()=>{for(const index of eligibleIndexes)officialImportRows[index].batchSelected=selectAll.checked;renderBatchSeasonResultsTools();});}
  tableNode.querySelectorAll("[data-batch-result-index]").forEach(input=>input.addEventListener("change",()=>{
   const index=Number(input.dataset.batchResultIndex),row=officialImportRows[index];if(!row)return;
-  if(input.classList.contains("batch-result-number"))row.batchNumber=clean(input.value);
+  if(input.classList.contains("batch-result-select"))row.batchSelected=input.checked;
+  else if(input.classList.contains("batch-result-number"))row.batchNumber=clean(input.value);
   else if(input.classList.contains("batch-result-name"))row.batchName=clean(input.value);
   else if(input.classList.contains("batch-result-hometown")){row.batchHometown=clean(input.value);delete row.batchHometownLookup;}
   else if(input.classList.contains("batch-result-team"))row.batchTeam=clean(input.value);
   else if(input.classList.contains("batch-result-manufacturer"))row.batchManufacturer=canonicalImportedManufacturer(input.value);
   renderBatchSeasonResultsTools();
  }));
+ const applyButton=$("applyBatchSeasonAthletes");if(applyButton){applyButton.disabled=selected===0;applyButton.textContent=selected?`Create / Update ${selected} Selected Rider${selected===1?"":"s"}`:"Select Riders to Create / Update";}
+ const selectedResearchable=officialImportRows.some((row,index)=>batchResultRowSelected(row,analyses[index])&&analyses[index].state!=="conflict"&&!clean(row.batchTeam??row.team??analyses[index].athlete?.raceTeam));
+ const researchButton=$("researchBatchRaceTeams");if(researchButton)researchButton.disabled=!selectedResearchable;
  tableNode.querySelectorAll("[data-team-candidate-index]").forEach(button=>button.addEventListener("click",()=>{
   const index=Number(button.dataset.teamCandidateIndex),row=officialImportRows[index];if(!row)return;
   row.batchTeam=clean(button.dataset.teamCandidate);renderBatchSeasonResultsTools();
@@ -1037,11 +1062,14 @@ async function researchMissingBatchRaceTeams(){
  const button=$("researchBatchRaceTeams"),message=$("batchSeasonResultsMessage");
  if(!officialImportRows.length){message.textContent="Fetch or upload a result list first.";return}
  if(!batchSeasonScopeSnapshot||batchSeasonScopeSnapshot!==batchSeasonImportScope()){message.textContent="The selected season, series, class, event, round or scoring segment changed after preview. Fetch the results again before researching teams.";return}
- const series=$("scoreSeries")?.value||"SMX",division=$("scoreClass")?.value||"",riders=officialImportRows.map((row,index)=>({row,index})).filter(({row})=>{
-  const current=batchResultAthleteMatch(row).athlete;
-  return !clean(row.batchTeam??row.team??current?.raceTeam)&&(clean(row.batchName??row.name)||clean(row.batchNumber??row.number));
+ const series=$("scoreSeries")?.value||"SMX",division=$("scoreClass")?.value||"",riders=officialImportRows.map((row,index)=>({row,index,analysis:batchResultAthleteMatch(row)})).filter(({row,analysis})=>{
+  const selected=batchResultRowSelected(row,analysis),current=analysis.athlete;
+  return selected&&analysis.state!=="conflict"&&!clean(row.batchTeam??row.team??current?.raceTeam)&&(clean(row.batchName??row.name)||clean(row.batchNumber??row.number));
  });
- if(!riders.length){message.textContent="Every imported athlete already has a race team. You can still edit the Race team fields before applying.";return}
+ if(!riders.length){
+  const selectedEligible=officialImportRows.some(row=>{const analysis=batchResultAthleteMatch(row);return batchResultRowSelected(row,analysis)&&analysis.state!=="conflict";});
+  message.textContent=selectedEligible?"Every selected rider already has a race team. You can still edit the Race team fields before applying.":"Select one or more eligible riders before researching race teams.";return
+ }
  button.disabled=true;message.textContent=`Searching the web for race-team information for ${riders.length} rider${riders.length===1?"":"s"}…`;
  try{
   const response=await fetch("/api/commissioner/team-research",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({year:Number(selectedSeasonYear||activeSeasonYear()),series,division,knownTeams:athletes().map(athlete=>clean(athlete.raceTeam)).filter(Boolean),riders:riders.map(({row})=>({name:clean(row.batchName??row.name),number:clean(row.batchNumber??row.number),division:batchResultDivision(row)}))})});
@@ -1057,7 +1085,9 @@ async function researchMissingBatchRaceTeams(){
 async function applyBatchSeasonAthletesFromResults(){
  const message=$("batchSeasonResultsMessage");if(!officialImportRows.length){message.textContent="Fetch or upload a result list first.";return}
  if(!batchSeasonScopeSnapshot||batchSeasonScopeSnapshot!==batchSeasonImportScope()){message.textContent="The selected season, series, class, event, round or scoring segment changed after preview. Fetch the results again before creating or updating athletes.";return}
- const hometownRows=officialImportRows.map((row,index)=>({row,index,location:batchRowLocation(row)})).filter(item=>item.location.hometown&&(!item.location.nationality||!item.location.nationalityRegion));
+ const selectedRows=officialImportRows.map((row,index)=>({row,index,analysis:batchResultAthleteMatch(row)})).filter(({row,analysis})=>batchResultRowSelected(row,analysis)&&analysis.state!=="conflict");
+ if(!selectedRows.length){message.textContent="Select at least one eligible rider in the batch table before creating or updating athletes.";return}
+ const hometownRows=selectedRows.map(({row,index})=>({row,index,location:batchRowLocation(row)})).filter(item=>item.location.hometown&&(!item.location.nationality||!item.location.nationalityRegion));
  const uniqueHometowns=[...new Set(hometownRows.map(item=>item.location.hometown))];let hometownResearchCount=0,hometownLookupWarning="";
  if(uniqueHometowns.length){
   message.textContent=`Searching hometowns for country and region details (${uniqueHometowns.length} location${uniqueHometowns.length===1?"":"s"})…`;
@@ -1070,8 +1100,8 @@ async function applyBatchSeasonAthletesFromResults(){
  }
  const series=$("scoreSeries")?.value||"SMX",current=athletes().map(item=>({...item})),currentTeams=teams().map(team=>({...team,roster:roster(team).map(rider=>({...rider}))}));
  let created=0,updatedCount=0,skipped=0,locationUpdated=0;const changed=new Map();
- for(let index=0;index<officialImportRows.length;index++){
-  const row=officialImportRows[index],analysis=batchResultAthleteMatch(row),division=analysis.division||batchResultDivision(row);
+ for(const {row,index,analysis:plannedAnalysis} of selectedRows){
+  const analysis=plannedAnalysis,division=analysis.division||batchResultDivision(row);
   const riderName=clean(row.batchName??row.name),number=clean(row.batchNumber??row.number),teamName=clean(row.batchTeam!==undefined?row.batchTeam:(row.team||"")),manufacturer=batchResultManufacturer({...row,batchTeam:teamName},analysis.athlete),location=batchRowLocation(row);
   if(analysis.state==="conflict"||!division||!riderName){skipped++;continue}
   row.name=riderName;row.number=number;row.team=teamName||row.team;row.manufacturer=manufacturer||row.manufacturer;row.hometown=location.hometown;
@@ -1093,7 +1123,8 @@ async function applyBatchSeasonAthletesFromResults(){
  }
  const nextTeams=currentTeams.map(team=>({...team,roster:roster(team).map(rider=>changed.get(id(rider))?{...rider,...changed.get(id(rider))}:rider)}));
  if(created||updatedCount){saveAthletes(current);saveTeams(nextTeams);}
- message.textContent=`Batch complete for season ${selectedSeasonYear||activeSeasonYear()}: created ${created} athletes, updated ${updatedCount} existing athletes (including current roster copies), skipped ${skipped} rows. Series-specific numbers were set for ${clean($("scoreClass")?.value)||series}; manufacturers were normalized; hometowns populated country / region details for ${locationUpdated} riders (${hometownResearchCount} hometowns found online). Race-team data from the result list or confirmed research was applied. No scores were recorded yet.${hometownLookupWarning}`;
+ const notSelected=officialImportRows.length-selectedRows.length;
+ message.textContent=`Batch complete for season ${selectedSeasonYear||activeSeasonYear()}: created ${created} athletes, updated ${updatedCount} existing athletes (including current roster copies), skipped ${skipped} selected rows, left ${notSelected} unselected or unresolved rows unchanged. Series-specific numbers were set for ${clean($("scoreClass")?.value)||series}; manufacturers were normalized; hometowns populated country / region details for ${locationUpdated} riders (${hometownResearchCount} hometowns found online). Race-team data from the result list or confirmed research was applied. No scores were recorded yet.${hometownLookupWarning}`;
  rematchOfficialResults();renderBatchSeasonResultsTools();renderComm();refresh();
 }
 
