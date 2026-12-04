@@ -1,3 +1,10 @@
+2026-12-04 CSV bonus flag import correction:
+- Extended the official CSV importer to read `heat_win`, `fastest_qualifier`, and `fastest_lap` marker columns in addition to finishing position, rider number/name, manufacturer, team, and lap times. Checkmarks, X, Yes, True, and 1 are accepted as marked values.
+- CSV-marked heat winners are preselected for the existing Standard Supercross Heat Winner bonus; the marked fastest qualifier and fastest-lap riders are preselected for their existing bonuses when the selected scoring format supports them.
+- A `fastest_lap` checkmark is no longer mistaken for a Best Lap time. CSVs with actual Fastest Lap time values continue to feed the fastest-lap time comparison.
+- When the CSV has a generic `heat_win` column but no heat-number field, the importer does not fabricate a Heat 1 / Heat 2 assignment; it identifies each flagged rider as a CSV heat winner.
+- Added `tests/race-results-import-csv-bonuses.test.js` to cover the Daytona 2026 450 CSV schema and registered it in `npm run check` and `npm run test:results`. All available project checks pass; the MotoGP PDF integration test is skipped locally when `pdfjs-dist` is not installed.
+
 2026-11-23 athlete profile career results update:
 - Replaced the separate "Previously Scored Results" and empty "Archived Season Results" profile panels with one "Most Recent Scored Results" feed.
 - Every non-current season is now treated as an archived season; there is no separate historical-workspace state. Public athlete profiles combine the active season and every archived season, while full archived commissioner workspaces remain private.

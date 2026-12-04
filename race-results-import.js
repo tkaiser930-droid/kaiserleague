@@ -252,7 +252,15 @@ function normalizeRows(rawRows, sourceTitle, options = {}) {
   const hometownIndex = findColumn(headers, [/^hometown$/, /^hometowncity$/, /^homecity$/, /^birthplace$/, /^location$/, /^city$/]);
   const countryIndex = findColumn(headers, [/^country$/, /^nationality$/]);
   const regionIndex = findColumn(headers, [/^state$/, /^province$/, /^region$/, /^stateprovince$/, /^subregion$/]);
-  const bestLapIndex = findColumn(headers, [/^bestlap/, /^fastestlap/]);
+  let bestLapIndex = findColumn(headers, [/^bestlap/]);
+  if (bestLapIndex < 0) {
+    const fastestLapTimeIndex = findColumn(headers, [/^fastestlap$/]);
+    const hasLapTimes = fastestLapTimeIndex >= 0 && rawRows.slice(headerIndex + 1).some(cells => {
+      const value = String(cells?.[fastestLapTimeIndex] || "").trim();
+      return value && !csvFlagIsSet(value);
+    });
+    if (hasLapTimes) bestLapIndex = fastestLapTimeIndex;
+  }
   const sessionIndex = findColumn(headers, [/^session$/, /^sessionname$/, /^qualifyingsession$/]);
   const divisionIndex = findColumn(headers, [/^(class|division|category|raceclass|seriesclass)$/]);
   const requestedDivision = options.series === "SMX" ? divisionKey(options.division) : "";
@@ -346,8 +354,73 @@ function rowsFromCsv(csv) {
   return rows;
 }
 
+function csvFlagIsSet(value) {
+  const text = String(value ?? "").normalize("NFKC").trim().toLowerCase();
+  if (!text) return false;
+  return /^(?:✓|✔|☑|✅|x|yes|y|true|1|win|winner|won|fastest|first|1st|checked)$/i.test(text);
+}
+
+function csvHeatNumber(value) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/(?:^|\b)heat\s*#?([1-9]\d?)(?:\b|$)/i) || text.match(/^#?([1-9]\d?)$/);
+  return match ? Number(match[1]) : 0;
+}
+
 function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
-  return normalizeRows(rowsFromCsv(csv), sourceTitle, options);
+  const rawRows = rowsFromCsv(csv);
+  const result = normalizeRows(rawRows, sourceTitle, options);
+  let headerIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 30); i++) {
+    const cols = headerColumns(rawRows[i].map(cell => String(cell || "").trim()));
+    if (cols.position >= 0 && cols.name >= 0) { headerIndex = i; break; }
+  }
+  if (headerIndex < 0) return result;
+
+  const headers = rawRows[headerIndex].map(cell => String(cell || "").trim());
+  const heatFlagColumns = headers.map((header, index) => ({ header, index, normalized: normalizeHeader(header) }))
+    .filter(column => /^heat(?:[1-9]\d?)?(?:win|winner|victory)$/.test(column.normalized));
+  const heatNumberIndex = findColumn(headers, [/^heat$/, /^heatnumber$/, /^heatnum$/, /^heatno$/, /^heatname$/, /^heatsession$/]);
+  const fastestQualifierIndex = findColumn(headers, [/^(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
+  const fastestLapIndex = findColumn(headers, [/^(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
+  const rowsBySourceOrder = new Map(result.rows.map(row => [row.sourceOrder, row]));
+  const heatWinners = [];
+  const fastestQualifiers = [];
+  const fastestLaps = [];
+
+  for (let sourceOrder = 0; sourceOrder < rawRows.length - headerIndex - 1; sourceOrder++) {
+    const cells = rawRows[headerIndex + 1 + sourceOrder] || [];
+    const rider = rowsBySourceOrder.get(sourceOrder);
+    if (!rider) continue;
+
+    for (const column of heatFlagColumns) {
+      if (!csvFlagIsSet(cells[column.index])) continue;
+      const explicitColumnHeat = column.normalized.match(/^heat([1-9]\d?)(?:win|winner|victory)$/);
+      const heatNumber = Number(explicitColumnHeat?.[1]) || csvHeatNumber(heatNumberIndex >= 0 ? cells[heatNumberIndex] : "") || 0;
+      const heatLabel = heatNumber ? `Heat ${heatNumber}` : "CSV heat winner";
+      if (!heatWinners.some(winner => winner.heatNumber === heatNumber && winner.number === rider.number && normalizeHeader(winner.name) === normalizeHeader(rider.name))) {
+        heatWinners.push({ name: rider.name, number: rider.number, position: rider.position, heatNumber, heatLabel });
+      }
+    }
+
+    if (fastestQualifierIndex >= 0 && csvFlagIsSet(cells[fastestQualifierIndex])) {
+      fastestQualifiers.push({ name: rider.name, number: rider.number, position: rider.position });
+    }
+    if (fastestLapIndex >= 0 && csvFlagIsSet(cells[fastestLapIndex])) {
+      fastestLaps.push({ name: rider.name, number: rider.number, position: rider.position });
+    }
+  }
+
+  return {
+    ...result,
+    heatWinners,
+    heatWinnerErrors: [],
+    fastestQualifiers,
+    fastestQualifier: fastestQualifiers[0] || null,
+    fastestQualifierSessionTitle: fastestQualifiers.length ? "CSV upload" : "",
+    fastestQualifierError: "",
+    fastestLap: fastestLaps[0] || null,
+    fastestLaps
+  };
 }
 
 function extractHtmlTableRows(tableHtml) {

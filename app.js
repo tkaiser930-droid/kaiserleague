@@ -910,7 +910,7 @@ function officialSourceInfo(){return OFFICIAL_RESULT_SOURCES[$("scoreSeries")?.v
 function renderOfficialSourceHelp(){
  const series=$("scoreSeries")?.value||"SMX",source=officialSourceInfo(),link=$("officialResultsSourceLink"),help=$("officialResultsSourceHelp"),urlInput=$("officialResultsUrl");
  if(link){link.href=source.url;link.textContent="Open official results source ↗"}
- if(help)help.textContent=source.help+" CSV columns required: Position and Rider (or Driver); Number, Team and Best Lap are optional.";
+ if(help)help.textContent=source.help+" CSV columns required: Position and Rider (or Driver). Number, Team, Best Lap and the bonus flag columns Heat Win, Fastest Qualifier and Fastest Lap are optional; bonus flags accept checkmarks, X, Yes, True or 1.";
  if(urlInput)urlInput.placeholder=series==="F1"?"https://www.formula1.com/en/results or a direct F1 session result link":series==="SMX"?"https://www.supermotocross.com/results or a direct class/session result link":series==="Triple Crown Series"?"https://triplecrownseries.ca/results or a direct year/event page":series==="MXGP"?"https://results.mxgp.com/mxgp/standings.aspx (filters selected automatically)":series==="MXON"?"https://results.mxgp.com/reslists.aspx?… (direct selected classification URL)":"https://www.motogp.com/en/gp-results/";
  // Prefill each series with its official source, without overwriting a URL typed by the commissioner.
  if(urlInput){
@@ -1197,8 +1197,9 @@ function applyOfficialResults(){
  const fastestLapBonus=config.bonuses.find(([key])=>key==="fastestLap");
  const parseLapTime=value=>{const token=String(value||"").trim().replace(/[’]/g,"'").replace(/\s*\(\s*\d+\s*\)\s*$/,"");const match=token.match(/^(?:(\d{1,2})[:'](\d{1,2}(?:\.\d+)?)|(\d{1,3}(?:\.\d+)?))$/);if(!match)return Infinity;if(match[1]!==undefined)return Number(match[1])*60000+Number(match[2])*1000;return Number(match[3])*1000};
  let fastestLapPreselected=false;
- const hasSessionFastLapPdf=$("scoreSeries")?.value==="MotoGP"&&!!officialImportMeta?.fastestLap;
- if(fastestLapBonus&&!hasSessionFastLapPdf){const lapRows=importedRows.filter(row=>row.match?.athlete&&row.match.state==="matched"&&row.bestLap&&Number.isFinite(parseLapTime(row.bestLap))).sort((a,b)=>parseLapTime(a.bestLap)-parseLapTime(b.bestLap));const fastest=lapRows[0];if(fastest&&gridRows.has(fastest.position)){const check=gridRows.get(fastest.position).querySelector(`[data-bonus="${fastestLapBonus[0]}"]`);if(check){check.checked=true;updateScoreRow(gridRows.get(fastest.position));fastestLapPreselected=true}}}
+ const hasExplicitFastLap=!!officialImportMeta?.fastestLap;
+ const hasSessionFastLapPdf=$("scoreSeries")?.value==="MotoGP"&&hasExplicitFastLap;
+ if(fastestLapBonus&&!hasExplicitFastLap&&!hasSessionFastLapPdf){const lapRows=importedRows.filter(row=>row.match?.athlete&&row.match.state==="matched"&&row.bestLap&&Number.isFinite(parseLapTime(row.bestLap))).sort((a,b)=>parseLapTime(a.bestLap)-parseLapTime(b.bestLap));const fastest=lapRows[0];if(fastest&&gridRows.has(fastest.position)){const check=gridRows.get(fastest.position).querySelector(`[data-bonus="${fastestLapBonus[0]}"]`);if(check){check.checked=true;updateScoreRow(gridRows.get(fastest.position));fastestLapPreselected=true}}}
  // F1/MotoGP publish separate qualifying classifications; standard SMX Supercross uses the event's class-specific Combined Qualifying page.
  const selectedScoringSeries=$("scoreSeries")?.value;
  const standardSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType()==="Supercross"&&$("scoreSmxSupercrossFormat")?.value!=="Triple Crown";
@@ -1235,12 +1236,12 @@ function applyOfficialResults(){
  // return a dedicated official fastest-lap classification. For MotoGP this is
  // the Fast Lap Rider PDF linked at the bottom of the exact selected session.
  const shouldUseOfficialFastLap=selectedScoringSeries==="MotoGP"||(selectedScoringSeries==="F1"&&config.phase==="Grand Prix");
- if(shouldUseOfficialFastLap&&officialImportMeta?.fastestLap&&fastestLapBonus){
+ if(officialImportMeta?.fastestLap&&fastestLapBonus){
   const fastestMatch=matchOfficialResultAthlete(officialImportMeta.fastestLap);
   if(fastestMatch.athlete&&fastestMatch.state==="matched"){
    const fastestId=id(fastestMatch.athlete);
    let targetRow=[...gridRows.values()].find(row=>row.querySelector(".score-rider-select")?.value===fastestId);
-   if(!targetRow){
+   if(!targetRow&&shouldUseOfficialFastLap){
     const freeEntry=[...gridRows.entries()].sort((a,b)=>b[0]-a[0]).find(([place,row])=>{const select=row.querySelector(".score-rider-select");return select&&!select.value&&[...select.options].some(option=>option.value===fastestId)});
     if(freeEntry){const select=freeEntry[1].querySelector(".score-rider-select");select.value=fastestId;updateScoreRow(freeEntry[1]);targetRow=freeEntry[1]}
    }
