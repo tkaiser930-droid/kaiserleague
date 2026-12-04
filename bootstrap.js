@@ -7,21 +7,66 @@
   ];
   const TS_PREFIX = "__kf_saved_at__";
   const UNSYNCED_PREFIX = "__kf_unsynced__";
+  const SEASON_LOCAL_PREFIX = "__kf_season_local__";
+  const MIRROR_OWNER_PREFIX = "__kf_mirror_year__";
+  const LEGACY_LOCAL_BACKUP_KEY = "__kf_unassigned_legacy_browser_copy__";
   let mode = "browser";
   let pending = Promise.resolve();
   let lastError = null;
   let lastExportUsedBrowserCopy = false;
+  // A pending write belongs to one exact season and key. A key-only Set let a
+  // delayed 2026 response clear or overwrite the pending state for 2027.
   const dirtyKeys = new Set();
   let statusNode = null;
   let statusRevision = 0;
   let storageLabel = "GitHub season files";
   let activeYear = 2027;
   let seasonYear = 2027;
-  const parseLocal = key => {
-    try { const value = localStorage.getItem(key); return value === null ? null : JSON.parse(value); }
+  let seasonSwitchQueue = Promise.resolve();
+  const seasonToken = (year, key) => `${Number(year)}::${key}`;
+  const splitSeasonToken = token => {
+    const separator = String(token).indexOf("::");
+    return { year: Number(String(token).slice(0, separator)), key: String(token).slice(separator + 2) };
+  };
+  const seasonLocalKey = (year, key, suffix = "value") => `${SEASON_LOCAL_PREFIX}${Number(year)}__${suffix}__${key}`;
+  const parseStored = storageKey => {
+    try { const value = localStorage.getItem(storageKey); return value === null ? null : JSON.parse(value); }
     catch { return null; }
   };
-  const localTime = key => Number(localStorage.getItem(TS_PREFIX + key) || 0) || 0;
+  const parseScopedLocal = (key, year) => parseStored(seasonLocalKey(year, key));
+  const localTimeForYear = (key, year) => Number(localStorage.getItem(seasonLocalKey(year, key, "saved_at")) || 0) || 0;
+  const isUnsyncedForYear = (key, year) => localStorage.getItem(seasonLocalKey(year, key, "unsynced")) === "1";
+  const parseLocal = (key, year = seasonYear) => {
+    const scoped = parseScopedLocal(key, year);
+    if (scoped !== null) return scoped;
+    const mirrorYear = Number(localStorage.getItem(MIRROR_OWNER_PREFIX + key) || 0);
+    if (mirrorYear === Number(year)) return parseStored(key);
+    // Retain access to old browser-only copies while offline, but never treat
+    // untagged pre-season-cache data as safe to upload into the active year.
+    if (mode !== "server" && Number(year) === Number(seasonYear) && !mirrorYear) return parseStored(key);
+    return null;
+  };
+  const localTime = (key, year = seasonYear) => localTimeForYear(key, year) || (Number(localStorage.getItem(MIRROR_OWNER_PREFIX + key) || 0) === Number(year) || (mode !== "server" && Number(year) === Number(seasonYear) && !localStorage.getItem(MIRROR_OWNER_PREFIX + key)) ? Number(localStorage.getItem(TS_PREFIX + key) || 0) || 0 : 0);
+  function preserveUnassignedLegacyCopy() {
+    if (localStorage.getItem(LEGACY_LOCAL_BACKUP_KEY)) return;
+    const state = {}, timestamps = {}, unsynced = {};
+    for (const key of KEYS) {
+      const value = parseStored(key);
+      if (value !== null) state[key] = value;
+      timestamps[key] = Number(localStorage.getItem(TS_PREFIX + key) || 0) || 0;
+      if (localStorage.getItem(UNSYNCED_PREFIX + key) === "1") unsynced[key] = true;
+    }
+    if (Object.keys(state).length) {
+      try { localStorage.setItem(LEGACY_LOCAL_BACKUP_KEY, JSON.stringify({ savedAt: Date.now(), note: "Pre-season-isolation browser copy; season could not be determined safely, so it was not auto-imported.", state, timestamps, unsynced })); } catch {}
+    }
+  }
+  function mirrorSeasonLocal(key, value, updatedAt, pendingSync, year) {
+    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(TS_PREFIX + key, String(updatedAt || 0));
+    localStorage.setItem(MIRROR_OWNER_PREFIX + key, String(Number(year)));
+    if (pendingSync) localStorage.setItem(UNSYNCED_PREFIX + key, "1");
+    else localStorage.removeItem(UNSYNCED_PREFIX + key);
+  }
   function beginStatusCheck() { return ++statusRevision; }
   function isCurrentStatusCheck(ticket) { return ticket === statusRevision; }
   function setStatus(text, state, ticket) {
@@ -78,7 +123,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-github-large-season-file-read-20261203a\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-season-isolation-20261204a\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -133,7 +178,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-github-large-season-file-read-20261203a") {
+    if (status.build !== "kf-season-isolation-20261204a") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -141,7 +186,8 @@
     return status;
   }
   async function apiPut(key, value, updatedAt, targetYear = seasonYear) {
-    const result = await fetchJson(yearUrl("/api/state/" + encodeURIComponent(key), targetYear), {
+    const year = Number(targetYear);
+    const result = await fetchJson(yearUrl("/api/state/" + encodeURIComponent(key), year), {
       method: "PUT", headers: { "Content-Type": "application/json" },
       // Do not use fetch keepalive for league saves. Browsers cap the aggregate
       // body size of keepalive requests (typically 64 KiB); historical scoring arrays
@@ -149,55 +195,114 @@
       // Node API receives the request. Normal saves are awaited and retried instead.
       body: JSON.stringify({ value, updatedAt }), cache: "no-store", credentials: "same-origin"
     }, "GitHub save failed for " + key, 4);
+    const latestLocalTs = localTimeForYear(key, year);
+    const hasNewerLocalWrite = latestLocalTs > Number(updatedAt || 0);
     if (result.applied === false) {
-      const remote = await apiState(targetYear);
-      if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
-        loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || remote.savedAt || 0));
-      } else clearLocal(key);
-    } else localStorage.removeItem(UNSYNCED_PREFIX + key);
+      const remote = await apiState(year);
+      // A newer browser write may have arrived while this request or the
+      // conflict read was in flight. Check again after the awaited read.
+      if (localTimeForYear(key, year) <= Number(updatedAt || 0)) {
+        if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
+          loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || 0), false, year);
+        } else clearLocal(key, year);
+      }
+    } else if (!hasNewerLocalWrite && latestLocalTs === Number(updatedAt || 0) && JSON.stringify(parseScopedLocal(key, year)) === JSON.stringify(value)) {
+      localStorage.removeItem(seasonLocalKey(year, key));
+      localStorage.removeItem(seasonLocalKey(year, key, "saved_at"));
+      localStorage.removeItem(seasonLocalKey(year, key, "unsynced"));
+      // A response for a non-selected year must never clear the selected year's
+      // compatibility mirror or unsynced marker.
+      if (year === Number(seasonYear)) localStorage.removeItem(UNSYNCED_PREFIX + key);
+    }
     return result;
   }
-  function clearLocal(key) {
-    localStorage.removeItem(key);
-    localStorage.removeItem(TS_PREFIX + key);
-    localStorage.removeItem(UNSYNCED_PREFIX + key);
+  function clearLocal(key, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    localStorage.removeItem(seasonLocalKey(year, key));
+    localStorage.removeItem(seasonLocalKey(year, key, "saved_at"));
+    localStorage.removeItem(seasonLocalKey(year, key, "unsynced"));
+    dirtyKeys.delete(seasonToken(year, key));
+    if (year === Number(seasonYear)) {
+      localStorage.removeItem(key);
+      localStorage.removeItem(TS_PREFIX + key);
+      localStorage.removeItem(UNSYNCED_PREFIX + key);
+      localStorage.removeItem(MIRROR_OWNER_PREFIX + key);
+    }
   }
-  function loadLocal(key, value, updatedAt, pendingSync = false) {
-    localStorage.setItem(key, JSON.stringify(value));
-    localStorage.setItem(TS_PREFIX + key, String(updatedAt || 0));
-    if (pendingSync) localStorage.setItem(UNSYNCED_PREFIX + key, "1");
-    else localStorage.removeItem(UNSYNCED_PREFIX + key);
+  function loadLocal(key, value, updatedAt, pendingSync = false, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    if (pendingSync) {
+      // Keep a per-season copy only while a save is pending or awaiting recovery.
+      // Once GitHub confirms it, the large cached array is removed to conserve the
+      // browser's limited localStorage quota.
+      localStorage.setItem(seasonLocalKey(year, key), JSON.stringify(value));
+      localStorage.setItem(seasonLocalKey(year, key, "saved_at"), String(updatedAt || 0));
+      localStorage.setItem(seasonLocalKey(year, key, "unsynced"), "1");
+    } else {
+      localStorage.removeItem(seasonLocalKey(year, key));
+      localStorage.removeItem(seasonLocalKey(year, key, "saved_at"));
+      localStorage.removeItem(seasonLocalKey(year, key, "unsynced"));
+    }
+    if (year === Number(seasonYear)) mirrorSeasonLocal(key, value, updatedAt, pendingSync, year);
   }
-  function applyRemoteState(remote) {
+  function clearDirtyYear(year) {
+    for (const token of [...dirtyKeys]) if (splitSeasonToken(token).year === Number(year)) dirtyKeys.delete(token);
+  }
+  function applyRemoteState(remote, targetYear = seasonYear) {
+    const year = Number(targetYear);
     for (const key of KEYS) {
       if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
-        loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || remote.savedAt || 0));
-      } else clearLocal(key);
+        loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || remote.savedAt || 0), false, year);
+      } else clearLocal(key, year);
     }
-    dirtyKeys.clear();
-    lastError = null;
+    clearDirtyYear(year);
+    if (year === Number(seasonYear)) lastError = null;
+  }
+  async function recoverPendingSeasonWrites(year, remote) {
+    const target = Number(year);
+    let savedAny = false;
+    for (const key of KEYS) {
+      const localValue = parseScopedLocal(key, target);
+      if (localValue === null || !isUnsyncedForYear(key, target)) continue;
+      const localTs = localTimeForYear(key, target);
+      const remoteTs = Number(remote.keyUpdatedAt[key] || 0);
+      const hasRemote = Object.prototype.hasOwnProperty.call(remote.state, key);
+      if (!hasRemote || localTs >= remoteTs) {
+        await apiPut(key, localValue, localTs || Date.now(), target);
+        savedAny = true;
+      } else {
+        // GitHub already has a newer version for this exact season; discard only
+        // that season's stale offline copy and leave every other year untouched.
+        localStorage.removeItem(seasonLocalKey(target, key));
+        localStorage.removeItem(seasonLocalKey(target, key, "saved_at"));
+        localStorage.removeItem(seasonLocalKey(target, key, "unsynced"));
+      }
+    }
+    return savedAny ? await apiState(target) : remote;
   }
   function storageWrite(key, value) {
-    const prev = localTime(key);
+    const targetYear = Number(seasonYear);
+    const prev = localTime(key, targetYear);
     const updatedAt = Math.max(Date.now(), prev + 1);
-    const targetYear = seasonYear;
-    localStorage.setItem(key, JSON.stringify(value));
-    localStorage.setItem(TS_PREFIX + key, String(updatedAt));
-    localStorage.setItem(UNSYNCED_PREFIX + key, "1");
+    loadLocal(key, value, updatedAt, true, targetYear);
     if (mode !== "server") return;
-    dirtyKeys.add(key);
-    setStatus("Saving changes to GitHub…", "saving");
+    const token = seasonToken(targetYear, key);
+    dirtyKeys.add(token);
+    if (targetYear === Number(seasonYear)) setStatus("Saving changes to GitHub…", "saving");
     pending = pending.then(() => apiPut(key, value, updatedAt, targetYear)).then(() => {
-      dirtyKeys.delete(key);
+      // Clear only the exact write that completed. A newer value for the same
+      // season/key may already be queued and must remain eligible for retry.
+      const currentValue = parseScopedLocal(key, targetYear);
+      if (!isUnsyncedForYear(key, targetYear) || (localTimeForYear(key, targetYear) === updatedAt && JSON.stringify(currentValue) === JSON.stringify(value))) dirtyKeys.delete(token);
       if (dirtyKeys.size === 0) {
         lastError = null;
-        setStatus("Connected", "good");
-      } else if (lastError) {
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      } else if (lastError && targetYear === Number(seasonYear)) {
         setStatus("GitHub save unavailable: " + lastError.message, "warn");
       }
     }).catch(err => {
       lastError = err;
-      setStatus("GitHub save unavailable: " + err.message + ". The browser copy is retained; retry from Data & Backup.", "warn");
+      if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + err.message + ". The browser copy is retained; retry from Data & Backup.", "warn");
       throw err;
     });
     pending = pending.catch(err => { lastError = err; });
@@ -205,14 +310,23 @@
   async function flush() {
     await pending;
     if (mode === "server" && dirtyKeys.size) {
-      for (const key of [...dirtyKeys]) {
-        const value = parseLocal(key);
-        if (value === null) continue;
-        try {
-          await apiPut(key, value, localTime(key) || Date.now(), seasonYear);
-          dirtyKeys.delete(key);
-          lastError = null;
-        } catch (error) { lastError = error; throw error; }
+      // Drain until stable: writes can be queued while a previous request is
+      // awaiting GitHub. A single snapshot could miss a newer write to the same key.
+      while (dirtyKeys.size) {
+        const tokens = [...dirtyKeys];
+        for (const token of tokens) {
+          if (!dirtyKeys.has(token)) continue;
+          const { year, key } = splitSeasonToken(token);
+          const value = parseScopedLocal(key, year);
+          if (value === null || !isUnsyncedForYear(key, year)) { dirtyKeys.delete(token); continue; }
+          const updatedAt = localTimeForYear(key, year) || Date.now();
+          try {
+            await apiPut(key, value, updatedAt, year);
+            const latestValue = parseScopedLocal(key, year);
+            if (!isUnsyncedForYear(key, year) || (localTimeForYear(key, year) === updatedAt && JSON.stringify(latestValue) === JSON.stringify(value))) dirtyKeys.delete(token);
+            lastError = null;
+          } catch (error) { lastError = error; throw error; }
+        }
       }
       if (dirtyKeys.size === 0) {
         lastError = null;
@@ -226,7 +340,7 @@
     if (mode !== "server") throw new Error("GitHub storage is not connected in this browser.");
     const liveStatus = await verifyGithubStatus(seasonYear);
     const remote = await apiState(seasonYear);
-    applyRemoteState(remote);
+    applyRemoteState(remote, seasonYear);
     if (liveStatus.autoSaveLastError) {
       lastError = new Error(liveStatus.autoSaveLastError);
       setStatus("GitHub save unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
@@ -241,15 +355,15 @@
     for (const key of KEYS) {
       const hasRemoteStamp = Object.prototype.hasOwnProperty.call(remote.keyUpdatedAt, key);
       const remoteTs = Number(remote.keyUpdatedAt[key] || 0);
-      const localTs = localTime(key);
-      const localValue = parseLocal(key);
+      const localTs = localTime(key, seasonYear);
+      const localValue = parseLocal(key, seasonYear);
       if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
         if (remoteTs > localTs || (remoteTs === localTs && JSON.stringify(localValue) !== JSON.stringify(remote.state[key]))) {
-          loadLocal(key, remote.state[key], remoteTs);
+          loadLocal(key, remote.state[key], remoteTs, false, seasonYear);
           changed = true;
         }
       } else if (hasRemoteStamp && remoteTs >= localTs && localValue !== null) {
-        clearLocal(key); changed = true;
+        clearLocal(key, seasonYear); changed = true;
       }
     }
     return changed;
@@ -257,7 +371,7 @@
   async function exportState() {
     lastExportUsedBrowserCopy = false;
     const browserState = {};
-    for (const key of KEYS) { const value = parseLocal(key); if (value !== null) browserState[key] = value; }
+    for (const key of KEYS) { const value = parseLocal(key, seasonYear); if (value !== null) browserState[key] = value; }
     if (mode === "server") {
       try { await flush(); return (await apiState(seasonYear)).state; }
       catch (error) { lastExportUsedBrowserCopy = true; if (Object.keys(browserState).length) return browserState; throw error; }
@@ -277,10 +391,13 @@
       await readJson(res, "The GitHub season save could not be replaced");
     }
     for (const key of KEYS) {
-      if (Object.prototype.hasOwnProperty.call(filtered, key)) loadLocal(key, filtered[key], timestamp, mode !== "server");
-      else { clearLocal(key); if (mode !== "server") localStorage.setItem(UNSYNCED_PREFIX + key, "1"); }
+      if (Object.prototype.hasOwnProperty.call(filtered, key)) loadLocal(key, filtered[key], timestamp, mode !== "server", seasonYear);
+      else {
+        clearLocal(key, seasonYear);
+        if (mode !== "server") localStorage.setItem(seasonLocalKey(seasonYear, key, "unsynced"), "1");
+      }
     }
-    dirtyKeys.clear(); lastError = null;
+    clearDirtyYear(seasonYear); lastError = null;
     setStatus(mode === "server" ? "Connected" : "Browser-only storage", mode === "server" ? "good" : "warn");
   }
   async function clearAll() {
@@ -289,8 +406,8 @@
       const res = await fetch(yearUrl("/api/state", seasonYear), { method: "DELETE", cache: "no-store", credentials: "same-origin" });
       await readJson(res, "Could not clear the GitHub season save");
     }
-    for (const key of KEYS) clearLocal(key);
-    dirtyKeys.clear(); lastError = null;
+    for (const key of KEYS) clearLocal(key, seasonYear);
+    clearDirtyYear(seasonYear); lastError = null;
   }
   async function commissionerLogin(password) {
     const res = await fetch("/api/commissioner/login", {
@@ -313,26 +430,34 @@
     activeYear = Number(result.activeYear || activeYear);
     return result;
   }
-  async function setSeasonYear(year) {
-    const statusTicket = beginStatusCheck();
+  function setSeasonYear(year) {
     const target = Number(year);
-    if (!Number.isInteger(target) || target < 2010 || target > 2099) throw new Error("Choose a season between 2010 and 2099.");
-    if (mode !== "server") throw new Error("Season switching requires a connection to GitHub. Your browser copy remains available for download.");
-    // Always refresh the selected season from GitHub, even when the year has not
-    // changed. Copy-between-seasons and manual reload actions update GitHub first;
-    // a same-year refresh prevents a stale browser copy from overwriting that file.
-    await flush();
-    const liveStatus = await verifyGithubStatus(target);
-    const remote = await apiState(target);
-    applyRemoteState(remote);
-    seasonYear = target;
-    activeYear = Number(remote.activeYear || activeYear);
-    storageLabel = remote.storageLabel || "GitHub season files";
-    if (liveStatus.autoSaveLastError) {
-      lastError = new Error(liveStatus.autoSaveLastError);
-      setStatus("GitHub save unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
-    } else setStatus("Connected", "good", statusTicket);
-    return remote;
+    if (!Number.isInteger(target) || target < 2010 || target > 2099) return Promise.reject(new Error("Choose a season between 2010 and 2099."));
+    if (mode !== "server") return Promise.reject(new Error("Season switching requires a connection to GitHub. Your browser copy remains available for download."));
+    const runSwitch = async () => {
+      const statusTicket = beginStatusCheck();
+      // Finish all known writes before and after the remote read. Writes are
+      // year-tagged, so a late save can only update its own season cache.
+      await flush();
+      const liveStatus = await verifyGithubStatus(target);
+      let remote = await apiState(target);
+      remote = await recoverPendingSeasonWrites(target, remote);
+      await flush();
+      // Change the active browser mirror before applying the response. Any late
+      // response for the previous year now updates only that year's scoped cache.
+      seasonYear = target;
+      activeYear = Number(remote.activeYear || activeYear);
+      storageLabel = remote.storageLabel || "GitHub season files";
+      applyRemoteState(remote, target);
+      if (liveStatus.autoSaveLastError) {
+        lastError = new Error(liveStatus.autoSaveLastError);
+        setStatus("GitHub save unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
+      } else setStatus("Connected", "good", statusTicket);
+      return remote;
+    };
+    const task = seasonSwitchQueue.then(runSwitch, runSwitch);
+    seasonSwitchQueue = task.catch(() => {});
+    return task;
   }
   async function archiveSeason(year) {
     await flush();
@@ -341,7 +466,7 @@
     activeYear = Number(result.currentYear);
     seasonYear = activeYear;
     const remote = await apiState(seasonYear);
-    applyRemoteState(remote);
+    applyRemoteState(remote, seasonYear);
     return result;
   }
   async function copySeason(sourceYear, destinationYear, parts, filters = {}) {
@@ -391,28 +516,31 @@
     const liveStatus = await verifyGithubStatus();
     activeYear = Number(liveStatus.activeYear || liveStatus.statusYear || 2027);
     const remote = await apiState(activeYear);
+    preserveUnassignedLegacyCopy();
     mode = "server";
     activeYear = Number(remote.activeYear || remote.seasonYear || activeYear);
     seasonYear = activeYear;
     storageLabel = remote.storageLabel || "GitHub season files";
     const work = [];
     for (const key of KEYS) {
-      const localValue = parseLocal(key), localTs = localTime(key);
+      // Only recover a browser write carrying an explicit year tag for this
+      // exact active season. Old flat keys have no reliable year ownership.
+      const localValue = parseScopedLocal(key, seasonYear), localTs = localTimeForYear(key, seasonYear);
       const hasRemote = Object.prototype.hasOwnProperty.call(remote.state, key);
       const remoteTs = Number(remote.keyUpdatedAt[key] || 0);
-      const unsynced = localStorage.getItem(UNSYNCED_PREFIX + key) === "1";
+      const unsynced = isUnsyncedForYear(key, seasonYear);
       if (localValue !== null && unsynced && (!hasRemote || localTs >= remoteTs)) {
         const updatedAt = localTs || Date.now();
-        loadLocal(key, localValue, updatedAt, true);
+        loadLocal(key, localValue, updatedAt, true, seasonYear);
         work.push(apiPut(key, localValue, updatedAt, seasonYear));
-      } else if (hasRemote) loadLocal(key, remote.state[key], remoteTs);
-      else clearLocal(key);
+      } else if (hasRemote) loadLocal(key, remote.state[key], remoteTs, false, seasonYear);
+      else clearLocal(key, seasonYear);
     }
     await Promise.all(work);
     // Recheck after any recovered offline writes. The first status response
     // predates those commits and may still contain the previous save error.
     const finalStatus = await verifyGithubStatus(seasonYear);
-    dirtyKeys.clear();
+    clearDirtyYear(seasonYear);
     if (finalStatus.autoSaveLastError) {
       lastError = new Error(finalStatus.autoSaveLastError);
       setStatus("GitHub save unavailable: " + finalStatus.autoSaveLastError, "warn", statusTicket);
@@ -481,7 +609,7 @@
       window.addEventListener("focus", () => { if (mode !== "server") reconnect(); else verifyLiveConnection(); });
     }
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-github-large-season-file-read-20261203a";
+    script.src = "app.js?v=kf-season-isolation-20261204a";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }

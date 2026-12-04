@@ -184,9 +184,12 @@ async function testGithubIsCanonicalOverStaleBrowserCache() {
   const values = new Map([
     ["kaiserFantasyScores", JSON.stringify([{ id: "stale-browser-score" }])],
     ["__kf_saved_at__kaiserFantasyScores", "9999999999999"],
-    ["kaiserFantasyAthletes", JSON.stringify([{ id: "pending-unsynced-athlete" }])],
+    ["kaiserFantasyAthletes", JSON.stringify([{ id: "unassigned-legacy-athlete" }])],
     ["__kf_saved_at__kaiserFantasyAthletes", "1000000000000"],
-    ["__kf_unsynced__kaiserFantasyAthletes", "1"]
+    ["__kf_unsynced__kaiserFantasyAthletes", "1"],
+    ["__kf_season_local__2027__value__kaiserFantasyAthletes", JSON.stringify([{ id: "pending-unsynced-athlete" }])],
+    ["__kf_season_local__2027__saved_at__kaiserFantasyAthletes", "1000000000000"],
+    ["__kf_season_local__2027__unsynced__kaiserFantasyAthletes", "1"]
   ]);
   const localStorage = {
     getItem: key => values.has(key) ? values.get(key) : null,
@@ -208,7 +211,7 @@ async function testGithubIsCanonicalOverStaleBrowserCache() {
   };
   const fetch = async (url, options = {}) => {
     if (String(url).startsWith("/api/github/status") && !options.method) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-season-isolation-20261204a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state") && !options.method) {
       return { ok: true, status: 200, json: async () => remote };
@@ -237,6 +240,8 @@ async function testGithubIsCanonicalOverStaleBrowserCache() {
   assert.equal(putCalls[0].url, "/api/state/kaiserFantasyAthletes?year=2027");
   assert.deepEqual(putCalls[0].body.value, [{ id: "pending-unsynced-athlete" }]);
   assert.equal(values.has("__kf_unsynced__kaiserFantasyAthletes"), false, "successful GitHub sync clears the pending marker");
+  const legacyBackup = JSON.parse(values.get("__kf_unassigned_legacy_browser_copy__"));
+  assert.deepEqual(legacyBackup.state.kaiserFantasyAthletes, [{ id: "unassigned-legacy-athlete" }], "untagged old browser data is retained as a recovery copy instead of being assigned to the active season");
 }
 
 
@@ -252,7 +257,7 @@ async function testSameYearRefreshAppliesRemoteCopy() {
   const fetch = async (url, options = {}) => {
     const textUrl = String(url);
     if (textUrl.startsWith("/api/github/status")) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-season-isolation-20261204a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (textUrl === "/api/state" || textUrl.startsWith("/api/state?year=2027")) {
       return {
@@ -287,6 +292,125 @@ async function testSameYearRefreshAppliesRemoteCopy() {
   await window.KFStorage.setSeasonYear(2027);
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), [{ id: "after-copy", name: "Copied Rider" }],
     "refreshing the already-selected year must apply the updated GitHub file to the browser copy");
+}
+
+async function testSeasonBrowserStateIsolatedAcrossYearSwitches() {
+  const bootstrap = read("bootstrap.js");
+  const values = new Map();
+  const localStorage = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key)
+  };
+  const seasonStates = new Map([
+    [2027, { kaiserFantasyScores: [{ id: "current-season-result", seasonYear: 2027 }] }],
+    [2026, { kaiserFantasyScores: [{ id: "archived-season-result", seasonYear: 2026 }] }]
+  ]);
+  const updatedAt = new Map([[2027, { kaiserFantasyScores: 100 }], [2026, { kaiserFantasyScores: 80 }]]);
+  const putCalls = [];
+  const response = body => ({
+    ok: true, status: 200,
+    headers: { get: () => "application/json" },
+    json: async () => body
+  });
+  const fetch = async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const year = Number(parsed.searchParams.get("year") || 2027);
+    if (parsed.pathname === "/api/github/status") {
+      return response({ configured: true, verified: true, build: "kf-season-isolation-20261204a", activeYear: 2027, statusYear: year });
+    }
+    if (parsed.pathname === "/api/state" && !options.method) {
+      const state = {
+        kaiserFantasyAthletes: [], kaiserFantasyTeams: [],
+        kaiserFantasyScores: seasonStates.get(year).kaiserFantasyScores,
+        kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] },
+        kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: []
+      };
+      return response({ state, keyUpdatedAt: updatedAt.get(year), savedAt: 100, activeYear: 2027, seasonYear: year, storageLabel: "GitHub season files" });
+    }
+    if (parsed.pathname.startsWith("/api/state/") && options.method === "PUT") {
+      const key = decodeURIComponent(parsed.pathname.split("/").pop());
+      const body = JSON.parse(options.body);
+      putCalls.push({ year, key, value: body.value });
+      seasonStates.get(year)[key] = body.value;
+      updatedAt.get(year)[key] = body.updatedAt;
+      return response({ ok: true, applied: true, seasonYear: year });
+    }
+    throw new Error(`Unexpected season-isolation request: ${options.method || "GET"} ${parsed.pathname}${parsed.search}`);
+  };
+  const body = { prepend() {}, appendChild(node) { this.lastScript = node; } };
+  const document = { readyState: "complete", body, createElement: () => ({}), querySelector: () => null, addEventListener() {} };
+  const window = {};
+  vm.runInNewContext(bootstrap, { window, document, localStorage, fetch, console, Date, Promise, Set, JSON, Object, Number, String, URL, location: { origin: "https://league.example" } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(window.KFStorage.mode, "server", "the test browser should connect to the GitHub season API");
+  assert.deepEqual(JSON.parse(values.get("kaiserFantasyScores")), [{ id: "current-season-result", seasonYear: 2027 }]);
+
+  window.KFStorage.write("kaiserFantasyScores", [{ id: "current-season-edited", seasonYear: 2027 }]);
+  await window.KFStorage.flush();
+  await window.KFStorage.setSeasonYear(2026);
+  assert.deepEqual(JSON.parse(values.get("kaiserFantasyScores")), [{ id: "archived-season-result", seasonYear: 2026 }], "opening an archive should display that archive's results only");
+
+  window.KFStorage.write("kaiserFantasyScores", [{ id: "archived-season-edited", seasonYear: 2026 }]);
+  await window.KFStorage.flush();
+  await window.KFStorage.setSeasonYear(2027);
+  assert.deepEqual(JSON.parse(values.get("kaiserFantasyScores")), [{ id: "current-season-edited", seasonYear: 2027 }], "returning to the current season must restore its own results, not archived results");
+  assert.deepEqual(seasonStates.get(2026).kaiserFantasyScores, [{ id: "archived-season-edited", seasonYear: 2026 }], "the archived save must remain in its own year file");
+  assert.deepEqual(seasonStates.get(2027).kaiserFantasyScores, [{ id: "current-season-edited", seasonYear: 2027 }], "the current save must remain in its own year file");
+  assert.ok(putCalls.every(call => call.year === 2026 || call.year === 2027), "every write must carry an explicit season year");
+}
+
+async function testDelayedConflictResponseCannotOverwriteNewerWrite() {
+  const bootstrap = read("bootstrap.js");
+  const values = new Map();
+  const localStorage = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key)
+  };
+  let serverScores = [{ id: "remote-before-edit" }];
+  let stateReads = 0;
+  let resolveConflictRead;
+  let signalConflictRead;
+  const conflictReadStarted = new Promise(resolve => { signalConflictRead = resolve; });
+  const response = body => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
+  const fetch = async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const year = Number(parsed.searchParams.get("year") || 2027);
+    if (parsed.pathname === "/api/github/status") {
+      return response({ configured: true, verified: true, build: "kf-season-isolation-20261204a", activeYear: 2027, statusYear: year });
+    }
+    if (parsed.pathname === "/api/state" && !options.method) {
+      stateReads++;
+      const payload = {
+        state: { kaiserFantasyAthletes: [], kaiserFantasyTeams: [], kaiserFantasyScores: serverScores, kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] },
+        keyUpdatedAt: { kaiserFantasyScores: 100 }, savedAt: 100, activeYear: 2027, seasonYear: year, storageLabel: "GitHub season files"
+      };
+      if (stateReads === 1) return response(payload);
+      signalConflictRead();
+      return await new Promise(resolve => { resolveConflictRead = () => resolve(response(payload)); });
+    }
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && options.method === "PUT") {
+      const body = JSON.parse(options.body);
+      if (body.value[0]?.id === "first-delayed-write") return response({ ok: true, applied: false, seasonYear: year });
+      serverScores = body.value;
+      return response({ ok: true, applied: true, seasonYear: year });
+    }
+    throw new Error(`Unexpected delayed-write request: ${options.method || "GET"} ${parsed.pathname}${parsed.search}`);
+  };
+  const body = { prepend() {}, appendChild(node) { this.lastScript = node; } };
+  const document = { readyState: "complete", body, createElement: () => ({}), querySelector: () => null, addEventListener() {} };
+  const window = {};
+  vm.runInNewContext(bootstrap, { window, document, localStorage, fetch, console, Date, Promise, Set, JSON, Object, Number, String, URL, location: { origin: "https://league.example" } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  window.KFStorage.write("kaiserFantasyScores", [{ id: "first-delayed-write" }]);
+  await conflictReadStarted;
+  window.KFStorage.write("kaiserFantasyScores", [{ id: "newer-write" }]);
+  resolveConflictRead();
+  await window.KFStorage.flush();
+  assert.deepEqual(JSON.parse(values.get("kaiserFantasyScores")), [{ id: "newer-write" }], "a late conflict response must not replace the newer browser value");
+  assert.deepEqual(serverScores, [{ id: "newer-write" }], "the queued newer value must be the final GitHub write");
+  assert.equal(window.KFStorage.pendingWrites, 0, "the current season/key marker clears only after the newest value is saved");
 }
 
 async function testPermanentGithubNetworkFailureIsActionable() {
@@ -339,7 +463,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   const fetch = async (url) => {
     requests++;
     if (requests === 1) return { ok: false, status: 503, json: async () => ({ error: "GitHub temporarily unavailable" }) };
-    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-github-large-season-file-read-20261203a", activeYear: 2027, statusYear: 2027 }) };
+    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-season-isolation-20261204a", activeYear: 2027, statusYear: 2027 }) };
     return { ok: true, status: 200, json: async () => remote };
   };
   const body = { prepend() {}, appendChild(node) { this.lastScript = node; } };
@@ -358,7 +482,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-github-large-season-file-read-20261203a");
+  assert.equal(body.lastScript.src, "app.js?v=kf-season-isolation-20261204a");
 }
 
 function testNoServerSideDiskPersistence() {
@@ -396,9 +520,11 @@ function testNoServerSideDiskPersistence() {
   await testGithubBackupRoundTrip();
   await testGithubIsCanonicalOverStaleBrowserCache();
   await testSameYearRefreshAppliesRemoteCopy();
+  await testSeasonBrowserStateIsolatedAcrossYearSwitches();
+  await testDelayedConflictResponseCannotOverwriteNewerWrite();
   await testPermanentGithubNetworkFailureIsActionable();
   await testBootstrapRetriesTemporaryServerFailure();
-  console.log("GitHub-only storage tests passed: no Render/local server database writes, automatic GitHub commits, transient GitHub API retry, actionable permanent network errors, browser retry after temporary server failure, initial repository setup, update/load round trip, stale browser-cache protection, pending offline edit recovery, same-year post-copy refresh, token/password checks, and local JSON download/restore retention.");
+  console.log("GitHub-only storage tests passed: per-season browser cache isolation, current/archive round-trip switching, delayed conflict-response safety, safe legacy browser-copy retention, no Render/local server database writes, automatic GitHub commits, transient API retries, stale-cache protection, offline recovery, same-year refresh, token/password checks, and local JSON download/restore retention.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

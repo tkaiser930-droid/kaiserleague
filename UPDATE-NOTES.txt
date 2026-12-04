@@ -342,3 +342,13 @@ Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
 - GitHub Contents API responses with encoding="none" (large JSON files without inline content) now fall back to the Git Blobs API using the returned blob SHA.
 - The decoded JSON is validated before a season is applied, so an unsupported inline representation no longer prevents larger historical/current season files from opening.
 - Added a regression test for a large season file returned with encoding="none" and verified it is read via the blob endpoint.
+
+2026-12-04 — Season-switch result isolation fix (kf-season-isolation-20261204a)
+- The browser cache now records the season year that owns each mirrored league-data key. Pending/offline values are stored with a year-specific key, so a score array from an archived season cannot be mistaken for the current season's local copy.
+- Pending write tracking now uses year + data key instead of a single global key. Retrying or completing a delayed write for one year cannot clear another year's pending marker.
+- Late GitHub save responses update only the matching season cache. A response from an archived year cannot replace the currently displayed year or clear its unsynced marker.
+- Save completion checks the exact timestamp/value that was sent before clearing a pending cache. A newer write to the same key remains queued and is drained before the storage layer reports completion.
+- Switching years refreshes the target season from GitHub and recovers only pending writes explicitly tagged for that target year. The commissioner panel is temporarily made inert during a year transition to prevent edits against the outgoing view.
+- Pre-isolation browser data has no reliable season owner. It is preserved under `__kf_unassigned_legacy_browser_copy__` for recovery, but is never automatically uploaded into the current year.
+- Remote season data is mirrored only for the currently selected year; per-season localStorage copies are retained only while writes are pending, limiting localStorage growth.
+- Added a regression test that edits both current and archived scores, switches between them, and verifies each GitHub season file and displayed browser copy retain only their own results.

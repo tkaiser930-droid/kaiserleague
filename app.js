@@ -1432,9 +1432,12 @@ function renderHistoricalSeasonPanel(){
  renderCommissionerSeasonControls();
 }
 async function switchCommissionerSeason(year){
- const target=Number(year),message=$("commissionerSeasonStatus");
+ const target=Number(year),message=$("commissionerSeasonStatus"),panel=$("commBody");
  if(!Number.isInteger(target)||target<2010||target>Number(activeSeasonYear()))return;
  if(target===Number(selectedSeasonYear))return;
+ // Avoid edits against the old season while its data is being replaced in the
+ // shared page view. The storage layer also keeps each year's writes isolated.
+ const wasInert=!!panel?.inert;if(panel)panel.inert=true;
  try{
   await window.KFStorage.setSeasonYear(target);
   selectedSeasonYear=target;sessionStorage.setItem("commSeasonYear",String(target));
@@ -1442,6 +1445,7 @@ async function switchCommissionerSeason(year){
   if($("scoreSubmitButton")){$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;}
   seed();await renderCommissionerSeasonControls();renderComm();renderCommSchedule();renderHistoricalSeasonPanel();refresh();
  }catch(error){if(message)message.textContent=`Could not open ${target}: ${error.message}. The previous season remains selected.`;$("commissionerSeasonYear").value=String(selectedSeasonYear);}
+ finally{if(panel)panel.inert=wasInert;}
 }
 async function copyRidersFromSeason(){
  const source=String($("copySeasonSource")?.value||activeSeasonYear()),target=String(selectedSeasonYear),message=$("historicalActionMessage"),series=$("copyRiderSeries")?.value||"all";
