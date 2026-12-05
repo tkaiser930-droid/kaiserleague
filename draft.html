@@ -73,13 +73,21 @@
         <h2>Projected Draft Pick</h2>
         <p class="muted" id="draftProjectionSummary">Choose a scoring timeline. Averages include only seasons in that window where the athlete actually raced; missing seasons are not counted as zero. The five-year view uses only the last five calendar seasons, even for athletes with longer careers. Each event round counts once regardless of the number of scored sessions.</p>
         <div class="draft-projection-controls">
-          <label for="draftProjectionTimeline">Scoring timeline</label>
-          <select id="draftProjectionTimeline" aria-label="Projected draft scoring timeline">
-            <option value="1">Last 1 Year</option>
-            <option value="2" selected>Last 2 Years</option>
-            <option value="5">Last 5 Years</option>
-            <option value="all">All Time</option>
-          </select>
+          <label for="draftProjectionTimeline">Scoring timeline
+            <select id="draftProjectionTimeline" aria-label="Projected draft scoring timeline">
+              <option value="1">Last 1 Year</option>
+              <option value="2" selected>Last 2 Years</option>
+              <option value="5">Last 5 Years</option>
+              <option value="all">All Time</option>
+            </select>
+          </label>
+          <label id="draftSmxProjectionTypeWrap" for="draftSmxProjectionType">SMX average type
+            <select id="draftSmxProjectionType" aria-label="SMX projected average type">
+              <option value="Supercross" selected>Supercross</option>
+              <option value="Motocross">Motocross</option>
+              <option value="SMX">SMX</option>
+            </select>
+          </label>
         </div>
         <p class="muted" id="draftProjectionStatus" role="status" aria-live="polite">Loading projected picks…</p>
         <div id="draftProjectionTable" class="table" aria-label="Projected draft pick rankings"></div>
@@ -87,6 +95,6 @@
     </section>
   </main>
   <footer>Kaiser Family Fantasy SMX <span>Vancouver, BC · Pacific Time · data storage status shown above</span></footer>
-  <script src="bootstrap.js?v=kf-historical-plates-race-size-20261205a"></script>
+  <script src="bootstrap.js?v=kf-resaved-plates-smx-average-20261205a"></script>
 </body>
 </html>

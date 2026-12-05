@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-historical-plates-race-size-20261205a";
+const BUILD_ID = "kf-resaved-plates-smx-average-20261205a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -393,6 +393,9 @@ function draftProjectionRoomForSeries(value) {
   if (["f1", "f2", "f3", "f1academy"].includes(key)) return "F1";
   return "";
 }
+function recordMatchesSmxProjectionType(record, selectedType) {
+  return normalizedName(record?.eventType || "") === normalizedName(selectedType);
+}
 function summarizeHistoricalRider(database, riderId, riderName, riderClass, year) {
   const state = database.state || {};
   const athletes = Array.isArray(state.kaiserFantasyAthletes) ? state.kaiserFantasyAthletes : [];
@@ -410,7 +413,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       riderClass: record.riderClass || record.athleteClass || athlete?.primarySeries || athlete?.class || riderClass || "",
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
-      event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.type || "", scoringPhase: record.scoringPhase || "",
+      event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: record.scoringPhase || "",
       place: record.place || 0, points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
       raceSize: Number(record.raceSize || 0) || 0,
       riderPointsLeaderAtScoring: record.riderPointsLeaderAtScoring === true,
@@ -630,6 +633,11 @@ async function handleApi(req, res, url) {
     if (!["1", "2", "5", "all"].includes(timeline)) {
       return send(res, 400, { error: "Choose a valid projection timeline: 1, 2, 5, or all." });
     }
+    const smxEventType = String(url.searchParams.get("smxEventType") || "Supercross").trim();
+    const validSmxEventTypes = ["Supercross", "Motocross", "SMX"];
+    if (room === "SMX" && !validSmxEventTypes.includes(smxEventType)) {
+      return send(res, 400, { error: "Choose Supercross, Motocross, or SMX for the SMX projected average." });
+    }
 
     const activeDatabase = await loadSeasonDatabase(activeYear);
     const currentAthletes = Array.isArray(activeDatabase.state.kaiserFantasyAthletes)
@@ -669,6 +677,7 @@ async function handleApi(req, res, url) {
           const division = String(record.division || record.riderClass || "").trim();
           const recordRoom = draftProjectionRoomForSeries(record.series || record.riderClass || division);
           if (normalizedName(division) !== normalizedName(projectionClass) || recordRoom !== room) continue;
+          if (room === "SMX" && !recordMatchesSmxProjectionType(record, smxEventType)) continue;
           totalPoints += Number(record.points || 0);
           rounds.add(scoreRoundKey({ ...record, seasonYear: year }));
         }
@@ -702,6 +711,7 @@ async function handleApi(req, res, url) {
     const includedYears = databases.map(({ year }) => year).sort((a, b) => b - a);
     return send(res, 200, {
       ok: true, room, activeYear, projectionYear, timeline,
+      smxEventType: room === "SMX" ? smxEventType : null,
       timelineLabel: timeline === "all" ? "All Time" : `Last ${timeline} ${timeline === "1" ? "Year" : "Years"}`,
       includedYears,
       athletes: projections

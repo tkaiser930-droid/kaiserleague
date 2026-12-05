@@ -148,8 +148,8 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       kaiserFantasyAthletes: [{ id: "rider-1", name: "Historic Racer", number: "21", class: "450", primarySeries: "450", secondarySeries: ["250"], secondaryNumbers: { "250": "109", "MotoGP": "12" }, raceTeam: "2027 Factory Team", manufacturer: "KTM" }],
       kaiserFantasyTeams: [{ key: "team-1", name: "Team One", owner: "League Owner", passwordHash: "team-password-hash", roster: [{ id: "rider-1", name: "Historic Racer", number: "21", class: "450", primarySeries: "450", raceTeam: "2027 Factory Team" }] }],
       kaiserFantasyScores: [
-        { id: "score-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 1, points: 20, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", raceSize: 22, riderPointsLeaderAtScoring: true, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, recordedAt: "2027-01-08T20:00:00.000Z" },
-        { id: "score-2", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 2, points: 15, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", recordedAt: "2027-01-08T21:00:00.000Z" }
+        { id: "score-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 1, points: 20, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", raceSize: 22, riderPointsLeaderAtScoring: true, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, recordedAt: "2027-01-08T20:00:00.000Z" },
+        { id: "score-2", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 2, points: 15, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", recordedAt: "2027-01-08T21:00:00.000Z" }
       ],
       kaiserFantasyTrades: [{ id: "trade-1", status: "pending" }],
       kaiserFantasyDraftState: { picks: [{ id: "pick-1" }] },
@@ -164,8 +164,8 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       kaiserFantasyAthletes: [{ id: "rider-1", name: "Historic Racer", number: "12", class: "250", primarySeries: "250", raceTeam: "2025 Factory Team", manufacturer: "KTM" }],
       kaiserFantasyTeams: [],
       kaiserFantasyScores: [
-        { id: "score-2025-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "250", series: "SMX", division: "250", event: "Anaheim 1", round: 1, scheduledEventId: "event-2025-1", seasonYear: 2025, scoringPhase: "Moto 1", place: 1, points: 12, teamName: "Team One", riderNumber: "12", riderRaceTeam: "2025 Factory Team", recordedAt: "2025-01-11T20:00:00.000Z" },
-        { id: "score-2025-2", riderId: "rider-1", riderName: "Historic Racer", riderClass: "250", series: "SMX", division: "250", event: "Anaheim 1", round: 1, scheduledEventId: "event-2025-1", seasonYear: 2025, scoringPhase: "Moto 2", place: 2, points: 13, teamName: "Team One", riderNumber: "12", riderRaceTeam: "2025 Factory Team", recordedAt: "2025-01-11T21:00:00.000Z" }
+        { id: "score-2025-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "250", series: "SMX", division: "250", event: "Anaheim 1", eventType: "Motocross", round: 1, scheduledEventId: "event-2025-1", seasonYear: 2025, scoringPhase: "Moto 1", place: 1, points: 12, teamName: "Team One", riderNumber: "12", riderRaceTeam: "2025 Factory Team", recordedAt: "2025-01-11T20:00:00.000Z" },
+        { id: "score-2025-2", riderId: "rider-1", riderName: "Historic Racer", riderClass: "250", series: "SMX", division: "250", event: "Anaheim 1", eventType: "Motocross", round: 1, scheduledEventId: "event-2025-1", seasonYear: 2025, scoringPhase: "Moto 2", place: 2, points: 13, teamName: "Team One", riderNumber: "12", riderRaceTeam: "2025 Factory Team", recordedAt: "2025-01-11T21:00:00.000Z" }
       ],
       kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {},
       kaiserFantasySchedule: [{ id: "event-2025-1", name: "Anaheim 1", date: "2025-01-11", series: "SMX", round: 1 }]
@@ -178,7 +178,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       kaiserFantasyAthletes: [{ id: "old-long-career-id", name: "Long Career Racer", number: "3", class: "450", primarySeries: "450" }],
       kaiserFantasyTeams: [],
       kaiserFantasyScores: [
-        { id: "score-2021-long-career", riderId: "old-long-career-id", riderName: "Long Career Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2021-1", seasonYear: 2021, place: 1, points: 1, recordedAt: "2021-01-08T20:00:00.000Z" }
+        { id: "score-2021-long-career", riderId: "old-long-career-id", riderName: "Long Career Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, scheduledEventId: "event-2021-1", seasonYear: 2021, place: 1, points: 1, recordedAt: "2021-01-08T20:00:00.000Z" }
       ],
       kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {},
       kaiserFantasySchedule: [{ id: "event-2021-1", name: "Anaheim 1", date: "2021-01-08", series: "SMX", round: 1 }]
@@ -269,7 +269,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(season2026.state.kaiserFantasySchedule[0].date, "2026-01-08", "schedule dates are shifted to the destination season");
 
     result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
-      method: "PUT", body: JSON.stringify({ value: [{ id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" }], updatedAt: Date.now() })
+      method: "PUT", body: JSON.stringify({ value: [{ id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" }], updatedAt: Date.now() })
     }, cookie);
     assert.equal(result.response.status, 200, "commissioner can enter and save scoring in any archived season");
 
@@ -379,6 +379,14 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderNumber, "12", "historical number is retained on old score records");
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderRaceTeam, "2025 Factory Team", "historical race team is retained on old score records");
 
+    result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
+      method: "PUT", body: JSON.stringify({ value: [
+        { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" },
+        { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" }
+      ], updatedAt: Date.now() })
+    }, cookie);
+    assert.equal(result.response.status, 200, "the SMX projection test can add a separately classified Motocross round");
+
     result = await api(baseUrl, "/api/state/kaiserFantasyAthletes?year=2027", {
       method: "PUT", body: JSON.stringify({ value: [...initialLegacy.state.kaiserFantasyAthletes,
         { id: "rider-2", name: "Projection Leader", number: "44", class: "450", primarySeries: "450", secondarySeries: [] },
@@ -427,7 +435,15 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=all");
     assert.equal(result.response.status, 200);
     const allTimeLongCareerRider = result.body.athletes.find(athlete => athlete.id === "rider-3");
-    assert.deepEqual([allTimeLongCareerRider.totalPoints, allTimeLongCareerRider.rounds, allTimeLongCareerRider.average], [1, 1, 1], "all-time projection includes a driver's older archived season outside the five-year window");
+    assert.deepEqual([allTimeLongCareerRider.totalPoints, allTimeLongCareerRider.rounds, allTimeLongCareerRider.average], [1, 1, 1], "all-time Supercross projection includes a driver's older archived season outside the five-year window");
+
+    result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=all&smxEventType=Motocross");
+    assert.equal(result.response.status, 200, result.body.error || "Motocross-only projections should load");
+    const motocrossRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
+    assert.deepEqual([motocrossRider.totalPoints, motocrossRider.rounds, motocrossRider.average], [25, 1, 25], "Motocross projection sums both motos but counts the event as one round, without including Supercross points");
+
+    result = await api(baseUrl, "/api/public/draft-projections?room=SMX&smxEventType=NotARealSeries");
+    assert.equal(result.response.status, 400, "SMX projection rejects event-type values outside Supercross, Motocross, and SMX");
 
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=10");
     assert.equal(result.response.status, 400, "unsupported projection timelines are rejected");
@@ -469,9 +485,9 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(historic.averages[0].average, 35);
     assert.equal(historic.records[0].riderNumber, "21");
     assert.equal(historic.records[0].riderRaceTeam, "2027 Factory Team");
-    assert.equal(result.body.career.totalPoints, 78, "career average and rounds persist across the season archive transition");
-    assert.equal(result.body.career.rounds, 3);
-    assert.equal(result.body.career.average, 26);
+    assert.equal(result.body.career.totalPoints, 103, "career history includes the separately scored Motocross round after the archive transition");
+    assert.equal(result.body.career.rounds, 4);
+    assert.equal(result.body.career.average, 25.75);
     assert.equal(result.body.career.currentSeasonPoints, 0, "archived points do not carry into the new active season total");
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX");
     assert.equal(result.response.status, 200);

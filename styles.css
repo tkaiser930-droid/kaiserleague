@@ -453,4 +453,5 @@ body[data-page="home"] #topUndraftedAthletes {
 .batch-season-results-tools .batch-select-all{display:flex;align-items:center;gap:6px;margin:0;font-size:10px;font-weight:800;white-space:nowrap}
 .batch-season-results-tools td:first-child,.batch-season-results-tools th:first-child{text-align:center;min-width:64px}
 
-.draft-projection-controls{display:flex;align-items:end;gap:12px;max-width:420px;margin:14px 0}.draft-projection-controls label{flex:1;margin:0}.draft-projection-controls select{max-width:230px}@media(max-width:520px){.draft-projection-controls{display:block}.draft-projection-controls select{max-width:none;margin-top:6px}}
+.draft-projection-controls{display:flex;align-items:end;gap:12px;max-width:660px;margin:14px 0}.draft-projection-controls label{display:flex;flex:1;flex-direction:column;gap:6px;margin:0;min-width:0}.draft-projection-controls select{width:100%;max-width:260px;margin-top:0}@media(max-width:520px){.draft-projection-controls{display:block}.draft-projection-controls label+label{margin-top:10px}.draft-projection-controls select{max-width:none;margin-top:0}}
+.draft-projection-controls [hidden]{display:none!important}
