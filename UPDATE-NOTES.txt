@@ -370,3 +370,12 @@ Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
 - Projection cache entries are separated by room, timeline, and SMX event type so switching between the three averages cannot display results from another selection.
 - Added regression tests for refreshing plate snapshots on re-save and for event-type-specific SMX projected averages.
 - Build ID: kf-resaved-plates-smx-average-20261205a.
+
+
+2026-12-05 — Triple Crown Supercross CSV race bonuses
+- CSV imports now recognize Race 1, Race 2, and Race 3 Winner markers and Race 1, Race 2, and Race 3 Fastest Lap markers, including the underscore-separated Houston 2026 CSV headers.
+- The results preview displays the detected race-specific bonuses and fastest qualifier.
+- Loading result positions into the Triple Crown Supercross scoring grid automatically checks the matching race-winner, race-fastest-lap, and fastest-qualifier bonus boxes for matched riders.
+- Standard Supercross heat-winner handling remains separate and unchanged.
+- Added parser / scoring-grid mapping regression tests using the Round 4 Houston 2026 250 CSV column layout.
+- Build ID: kf-triple-crown-csv-bonuses-20261205a.

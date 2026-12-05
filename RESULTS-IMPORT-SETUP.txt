@@ -3,7 +3,7 @@
 The Commissioner → Scoring tab includes a preview-first results importer. It accepts:
 
 - Direct HTTPS official results pages when the page exposes an HTML results table.
-- Official CSV exports with a Position and Rider (or Driver) column. Optional columns are Number, Team, Best Lap, Heat Win, Fastest Qualifier, and Fastest Lap. Bonus flag columns accept checkmarks (✓ / ✔), X, Yes, True, or 1. Marked riders are preselected for the corresponding bonus when the selected scoring format supports it. If a CSV only has a generic Heat Win column and does not identify the heat number, the preview reports the flagged riders as CSV heat winners without guessing whether each rider won Heat 1 or Heat 2.
+- Official CSV exports with a Position and Rider (or Driver) column. Optional columns are Number, Team, Best Lap, Heat Win, Fastest Qualifier, Fastest Lap, Race 1 / 2 / 3 Winner, and Race 1 / 2 / 3 Fastest Lap. Bonus flag columns accept checkmarks (✓ / ✔), X, Yes, True, or 1. In Triple Crown Supercross mode, the three race-winner and three race-fastest-lap columns are matched to their own checkboxes, and Fastest Qualifier is matched to its checkbox. After you preview the CSV and choose Load positions into scoring table, the matching bonuses are automatically preselected for matched riders. The preview lists each detected race-specific bonus for verification. If a CSV only has a generic Heat Win column and does not identify the heat number, the preview reports the flagged riders as CSV heat winners without guessing whether each rider won Heat 1 or Heat 2.
 
 Supported official host groups are restricted server-side by series:
 

@@ -377,8 +377,20 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
   if (headerIndex < 0) return result;
 
   const headers = rawRows[headerIndex].map(cell => String(cell || "").trim());
-  const heatFlagColumns = headers.map((header, index) => ({ header, index, normalized: normalizeHeader(header) }))
+  const normalizedColumns = headers.map((header, index) => ({ header, index, normalized: normalizeHeader(header) }));
+  const heatFlagColumns = normalizedColumns
     .filter(column => /^heat(?:[1-9]\d?)?(?:win|winner|victory)$/.test(column.normalized));
+  // Triple Crown Supercross exports use separate marker columns for every race,
+  // for example race_1_winner and race_1_fastest_lap. Keep these separate from
+  // the standard Supercross heat-winner / fastest-lap flags.
+  const raceWinnerColumns = normalizedColumns.map(column => ({
+    ...column,
+    raceNumber: Number(column.normalized.match(/^race([1-3])(?:win|winner|victory)$/)?.[1] || 0)
+  })).filter(column => column.raceNumber);
+  const raceFastestLapColumns = normalizedColumns.map(column => ({
+    ...column,
+    raceNumber: Number(column.normalized.match(/^race([1-3])(?:fastestlap|fastlap|bestlap)$/)?.[1] || 0)
+  })).filter(column => column.raceNumber);
   const heatNumberIndex = findColumn(headers, [/^heat$/, /^heatnumber$/, /^heatnum$/, /^heatno$/, /^heatname$/, /^heatsession$/]);
   const fastestQualifierIndex = findColumn(headers, [/^(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
   const fastestLapIndex = findColumn(headers, [/^(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
@@ -386,6 +398,8 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
   const heatWinners = [];
   const fastestQualifiers = [];
   const fastestLaps = [];
+  const raceWinners = [];
+  const raceFastestLaps = [];
 
   for (let sourceOrder = 0; sourceOrder < rawRows.length - headerIndex - 1; sourceOrder++) {
     const cells = rawRows[headerIndex + 1 + sourceOrder] || [];
@@ -408,6 +422,16 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     if (fastestLapIndex >= 0 && csvFlagIsSet(cells[fastestLapIndex])) {
       fastestLaps.push({ name: rider.name, number: rider.number, position: rider.position });
     }
+    for (const column of raceWinnerColumns) {
+      if (csvFlagIsSet(cells[column.index])) {
+        raceWinners.push({ name: rider.name, number: rider.number, position: rider.position, raceNumber: column.raceNumber, raceLabel: `Race ${column.raceNumber}` });
+      }
+    }
+    for (const column of raceFastestLapColumns) {
+      if (csvFlagIsSet(cells[column.index])) {
+        raceFastestLaps.push({ name: rider.name, number: rider.number, position: rider.position, raceNumber: column.raceNumber, raceLabel: `Race ${column.raceNumber}` });
+      }
+    }
   }
 
   return {
@@ -419,7 +443,9 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     fastestQualifierSessionTitle: fastestQualifiers.length ? "CSV upload" : "",
     fastestQualifierError: "",
     fastestLap: fastestLaps[0] || null,
-    fastestLaps
+    fastestLaps,
+    raceWinners,
+    raceFastestLaps
   };
 }
 
