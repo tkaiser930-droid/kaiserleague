@@ -352,3 +352,12 @@ Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
 - Pre-isolation browser data has no reliable season owner. It is preserved under `__kf_unassigned_legacy_browser_copy__` for recovery, but is never automatically uploaded into the current year.
 - Remote season data is mirrored only for the currently selected year; per-season localStorage copies are retained only while writes are pending, limiting localStorage growth.
 - Added a regression test that edits both current and archived scores, switches between them, and verifies each GitHub season file and displayed browser copy retain only their own results.
+
+2026-12-05 — Historical number-plate snapshots and selectable race sizes
+- Scored athlete records now capture the athlete's points-leader, reigning SMX champion, reigning Triple Crown champion, and reigning world champion flags at the time the result is recorded.
+- Public athlete history returns those saved flags, and the Historical Results athlete table / athlete profile render each plate from the saved scoring-time state rather than the athlete's current status.
+- Older score records created before these snapshots existed cannot be reconstructed reliably. They use the base class/team/manufacturer plate colors instead of incorrectly borrowing the athlete's current champion or points-leader status.
+- SMX Supercross (Standard and Triple Crown) now offers 20- or 22-rider fields. The 20-rider scoring table is unchanged. The 22-rider table is 25, 22, 20, 18, 17, then decreases by one through 22nd (0).
+- F1 now offers 20-, 22-, or 24-driver fields. The 20-driver table uses the first 20 positions of the current F1 Grand Prix table; 22 drivers use the current table; 24 drivers use the same 22-position table plus 0 points for 23rd and 24th. Sprint positions use the existing 8–1 / 0 scoring for all field sizes.
+- Race size is saved with each scored segment and restored when editing previously scored events. Existing bonus definitions and values are unchanged.
+- Build ID: kf-historical-plates-race-size-20261205a.

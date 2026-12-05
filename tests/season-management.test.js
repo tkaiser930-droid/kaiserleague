@@ -148,7 +148,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       kaiserFantasyAthletes: [{ id: "rider-1", name: "Historic Racer", number: "21", class: "450", primarySeries: "450", secondarySeries: ["250"], secondaryNumbers: { "250": "109", "MotoGP": "12" }, raceTeam: "2027 Factory Team", manufacturer: "KTM" }],
       kaiserFantasyTeams: [{ key: "team-1", name: "Team One", owner: "League Owner", passwordHash: "team-password-hash", roster: [{ id: "rider-1", name: "Historic Racer", number: "21", class: "450", primarySeries: "450", raceTeam: "2027 Factory Team" }] }],
       kaiserFantasyScores: [
-        { id: "score-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 1, points: 20, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", recordedAt: "2027-01-08T20:00:00.000Z" },
+        { id: "score-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 1, points: 20, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", raceSize: 22, riderPointsLeaderAtScoring: true, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, recordedAt: "2027-01-08T20:00:00.000Z" },
         { id: "score-2", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", round: 1, scheduledEventId: "event-2027-1", seasonYear: 2027, place: 2, points: 15, teamName: "Team One", teamKey: "team-1", riderNumber: "21", riderRaceTeam: "2027 Factory Team", recordedAt: "2027-01-08T21:00:00.000Z" }
       ],
       kaiserFantasyTrades: [{ id: "trade-1", status: "pending" }],
@@ -369,6 +369,11 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.deepEqual([average450.total, average450.rounds, average450.average], [53, 2, 26.5]);
     assert.equal(result.body.records[0].seasonYear, 2027, "combined results are ordered newest event first");
     assert.equal(result.body.records[0].eventDate, "2027-01-08", "older scoring records can derive race dates from that season's schedule");
+    assert.equal(result.body.records[0].raceSize, 22, "public historical results expose the saved race field size");
+    assert.equal(result.body.records[0].riderPointsLeaderAtScoring, true, "public historical results retain the points-leader plate snapshot");
+    assert.equal(result.body.records[0].riderSMXChampionAtScoring, false);
+    assert.equal(result.body.records[0].riderTripleCrownChampionAtScoring, false);
+    assert.equal(result.body.records[0].riderWorldChampionAtScoring, false);
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).eventDate, "2025-01-11");
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).division, "250", "career history follows the same rider across a class change");
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderNumber, "12", "historical number is retained on old score records");

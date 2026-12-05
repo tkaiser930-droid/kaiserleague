@@ -9,6 +9,12 @@ const MXGP_QUALIFYING_RACE_POINTS=Array.from({length:40},(_,i)=>i<10?10-i:0);
 const F1_SPRINT_POSITION_POINTS=Array.from({length:22},(_,i)=>i<8?8-i:0);
 const MOTOGP_SPRINT_POSITION_POINTS=[12,9,7,6,5,4,3,2,1,...Array(13).fill(0)];
 const GRAND_PRIX_BONUSES=[["fastestQualifier","Fastest qualifier",3],["fastestLap","Fastest lap",1]];
+function smxSupercrossPointsForRaceSize(raceSize){return Number(raceSize)===22?SMX_POSITION_POINTS.slice():SX_MX_POSITION_POINTS.slice()}
+function f1PointsForRaceSize(raceSize,phase="Grand Prix"){
+ const size=[20,22,24].includes(Number(raceSize))?Number(raceSize):22;
+ const source=phase==="Sprint"?F1_SPRINT_POSITION_POINTS:SMX_POSITION_POINTS;
+ return Array.from({length:size},(_,index)=>Number(source[index]||0));
+}
 const SCORE_BONUSES={SMX:[["fastestQualifier","Fastest qualifier",2],["heatWinner","Heat winner",2],["moto1Winner","Moto 1 winner",5],["moto2Winner","Moto 2 winner",5],["fastestLap","Fastest lap",1]],TripleCrown:[["fastestQualifier","Fastest qualifier",2],["fastestLap","Fastest lap",1]],MXGP:[["fastestLap","Fastest lap",1]],MotoGP:GRAND_PRIX_BONUSES,F1:GRAND_PRIX_BONUSES};
 let draftOrderEditorRoom="",draftOrderEditorKeys=[],commissionerDataTabInitialized=false;
 let draftProjectionCache=new Map(),draftProjectionPending=new Map(),activeDraftTab="draft";
@@ -257,7 +263,7 @@ async function loadPublicAthleteHistory(athlete,dialog){
    const resultClass=clean(record.division||record.riderClass||cls(athlete));
    const segment=[resultClass,record.scoringPhase].filter(Boolean).join(" · ")||"—";
    const number=clean(record.riderNumber)||athleteNumberForSeries(athlete,resultClass);
-   const numberAthlete={...athlete,primarySeries:resultClass,class:resultClass,raceTeam:record.riderRaceTeam||athlete.raceTeam,manufacturer:record.manufacturer||athlete.manufacturer};
+   const numberAthlete=athletePlateSnapshotFromRecord({...athlete,primarySeries:resultClass,class:resultClass},record);
    const plate=numberHTML(number,numberAthlete.manufacturer,numberAthlete)||"—";
    return `<tr><td>${esc(record.seasonYear||"—")}</td><td>${esc(series||"—")}</td><td>${esc(segment)}</td><td>${plate}</td><td>${scoreEventLabel(record)}</td><td>${esc(ordinalPlace(record.place))}</td><td>${bonusText(record)}</td><td class="points">${Number(record.points||0).toLocaleString()}</td><td>${esc(record.teamName||"Unrostered / Free Agent")}</td><td>${esc(athleteResultDateLabel(record))}</td></tr>`;
   };
@@ -406,11 +412,22 @@ function numberHTML(value,manufacturer,athlete={}){
   colors=["#000000",teamColors?.number||teamColors?.accent||teamColors?.color||"#D1D5DB"];
  }
  else colors=[mcolor(manufacturer),"#FFFFFF"];
- if(athlete.pointsLeader) colors=["#E60012","#FFFFFF"];
+ if(athlete.pointsLeader||athlete.pointsLeaderAtScoring) colors=["#E60012","#FFFFFF"];
  else if(athlete.reigningTripleCrownChampion) colors=["#6B2FB9","#F2D16B"];
  else if(athlete.reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
  else if(athlete.reigningWorldChampion) colors=["#000000","#F2D16B"];
  return `<span class="race-number" style="--number-color:${colors[0]};--number-ink:${colors[1]}" aria-label="Racing number ${esc(n)}">${esc(n)}</span>`
+}
+function athletePlateSnapshotFromRecord(athlete,record){
+ return {...athlete,
+  raceTeam:record?.riderRaceTeam||athlete?.raceTeam||"",
+  manufacturer:record?.manufacturer||athlete?.manufacturer||"",
+  pointsLeader:record?.riderPointsLeaderAtScoring===true,
+  pointsLeaderAtScoring:record?.riderPointsLeaderAtScoring===true,
+  reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
+  reigningTripleCrownChampion:record?.riderTripleCrownChampionAtScoring===true,
+  reigningWorldChampion:record?.riderWorldChampionAtScoring===true
+ };
 }
 function normalizeNumber(value,athleteName){let n=clean(value).replace(/^#+/,"").trim();if(norm(athleteName)==="jorgeprado"&&!/^\d+$/.test(n))n="61";return n}
 const hash=async p=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(p)))].map(x=>x.toString(16).padStart(2,"0")).join("");
@@ -783,16 +800,20 @@ function normalizeScoringPhase(){
  if(phases.length){if(!phases.includes(scoringPhase))scoringPhase=phases[0]}
  else scoringPhase=series==="F1"?"Grand Prix":"";
 }
+function selectedScoringRaceSize(series){
+ const allowed=series==="F1"?[20,22,24]:[20,22],selected=Number($("scoreRaceSize")?.value);
+ return allowed.includes(selected)?selected:(series==="F1"?22:20);
+}
 function scoreFormatConfig(){
  const series=$("scoreSeries")?.value||"SMX",scheduled=selectedScoreScheduleEvent();
  if(series==="SMX"){
   const eventType=currentSmxEventType();
   if(eventType==="Supercross"){
-   const tripleCrown=$("scoreSmxSupercrossFormat")?.value==="Triple Crown";
+   const tripleCrown=$("scoreSmxSupercrossFormat")?.value==="Triple Crown",raceSize=selectedScoringRaceSize("SMX");
    const bonuses=tripleCrown
     ?[["fastestQualifier","Fastest qualifier",2],["race1Winner","Race 1 winner",3],["race2Winner","Race 2 winner",3],["race3Winner","Race 3 winner",3],["race1FastestLap","Race 1 fastest lap",1],["race2FastestLap","Race 2 fastest lap",1],["race3FastestLap","Race 3 fastest lap",1]]
     :[["fastestQualifier","Fastest qualifier",2],["heatWinner","Heat winner",3],["fastestLap","Fastest lap",1]];
-   return {eventType,phase:"",rowCount:20,positionPoints:SX_MX_POSITION_POINTS,multiplier:1,supercrossScoringFormat:tripleCrown?"Triple Crown":"Standard",bonuses};
+   return {eventType,phase:"",rowCount:raceSize,raceSize,positionPoints:smxSupercrossPointsForRaceSize(raceSize),multiplier:1,supercrossScoringFormat:tripleCrown?"Triple Crown":"Standard",bonuses};
   }
   if(eventType==="Motocross")return {eventType,phase:scoringPhase,rowCount:40,positionPoints:MOTOCROSS_POSITION_POINTS,multiplier:1,bonuses:scoringPhase==="Moto 1"?[["fastestQualifier","Fastest qualifier",2],["fastestLap","Fastest lap",1]]:[["fastestLap","Fastest lap",1]]};
   const round=Number(clean($("scoreRound")?.value)||scheduled?.round||0),multiplier=round===2?2:round===3?3:1;
@@ -814,18 +835,24 @@ function scoreFormatConfig(){
  }
  if(series==="F1"||series==="MotoGP"){
   const phase=series==="F1"?(clean(scheduled?.eventType)==="Sprint"?(scorePhaseOptions().includes(scoringPhase)?scoringPhase:"Grand Prix"):"Grand Prix"):(scorePhaseOptions().includes(scoringPhase)?scoringPhase:"Grand Prix");
-  const sprint=phase==="Sprint";
-  const positionPoints=sprint?(series==="F1"?F1_SPRINT_POSITION_POINTS:MOTOGP_SPRINT_POSITION_POINTS):SMX_POSITION_POINTS;
-  return {eventType:clean(scheduled?.eventType)||(series==="F1"?"Grand Prix":"Grand Prix"),phase,rowCount:22,positionPoints,multiplier:1,bonuses:GRAND_PRIX_BONUSES};
+  const sprint=phase==="Sprint",raceSize=series==="F1"?selectedScoringRaceSize("F1"):22;
+  const positionPoints=series==="F1"?f1PointsForRaceSize(raceSize,phase):(sprint?MOTOGP_SPRINT_POSITION_POINTS:SMX_POSITION_POINTS);
+  return {eventType:clean(scheduled?.eventType)||(series==="F1"?"Grand Prix":"Grand Prix"),phase,rowCount:raceSize,raceSize:series==="F1"?raceSize:22,positionPoints,multiplier:1,bonuses:GRAND_PRIX_BONUSES};
  }
  return {eventType:clean(scheduled?.eventType)||series,phase:"",rowCount:22,positionPoints:SMX_POSITION_POINTS,multiplier:1,bonuses:scoreBonusConfig(series,$("scoreClass")?.value||"")};
 }
 function updateScoreModeControls(){
- const smx=$("scoreSeries")?.value==="SMX",wrap=$("scoreSmxEventTypeWrap"),supercrossFormatWrap=$("scoreSmxSupercrossFormatWrap"),supercrossFormat=$("scoreSmxSupercrossFormat"),tabs=$("scoreMotoTabs"),note=$("scoreFormatInfo");
+ const series=$("scoreSeries")?.value||"SMX",smx=series==="SMX",isF1=series==="F1",wrap=$("scoreSmxEventTypeWrap"),supercrossFormatWrap=$("scoreSmxSupercrossFormatWrap"),supercrossFormat=$("scoreSmxSupercrossFormat"),raceSizeWrap=$("scoreRaceSizeWrap"),raceSizeSelect=$("scoreRaceSize"),tabs=$("scoreMotoTabs"),note=$("scoreFormatInfo");
  if(wrap)wrap.hidden=!smx;
  const isSupercross=smx&&currentSmxEventType()==="Supercross";
  if(supercrossFormatWrap)supercrossFormatWrap.hidden=!isSupercross;
  if(!isSupercross&&supercrossFormat)supercrossFormat.value="Standard";
+ if(raceSizeSelect){
+  const prior=clean(raceSizeSelect.value),choices=isF1?[20,22,24]:[20,22],defaultSize=isF1?22:20;
+  raceSizeSelect.replaceChildren(...choices.map(size=>new Option(`${size} ${isF1?"drivers":"riders"}`,String(size))));
+  raceSizeSelect.value=choices.includes(Number(prior))?prior:String(defaultSize);
+ }
+ if(raceSizeWrap)raceSizeWrap.hidden=!(isSupercross||isF1);
  normalizeScoringPhase();
  const phases=scorePhaseOptions();
  if(tabs){tabs.hidden=phases.length<2;tabs.innerHTML=phases.map(phase=>`<button aria-selected="${phase===scoringPhase?"true":"false"}" class="score-moto-tab ${phase===scoringPhase?"active":""}" data-score-phase="${esc(phase)}" role="tab" type="button">${esc(phase)}</button>`).join("");tabs.querySelectorAll("[data-score-phase]").forEach(button=>button.onclick=()=>{if(editingScoreGroupKey){$("scoreMessage").textContent="Finish or cancel the current scoring edit before switching scoring tabs.";return}scoringPhase=button.dataset.scorePhase;updateScoreModeControls();renderScoreEntryTable()})}
@@ -833,13 +860,13 @@ function updateScoreModeControls(){
  if(note){
   if(smx&&config.eventType==="Motocross")note.textContent=`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points but can still receive available bonuses.`;
   else if(smx&&config.eventType==="SMX"&&config.multiplier>1)note.textContent=`SMX Round ${clean($("scoreRound")?.value)||selectedScoreScheduleEvent()?.round}: finish and bonus points are multiplied by ${config.multiplier}.`;
-  else if(smx&&config.eventType==="Supercross"&&config.supercrossScoringFormat==="Triple Crown")note.textContent="Triple Crown Supercross scoring: 20 rider slots. Bonuses: fastest qualifier +2; Race 1, Race 2, and Race 3 winner +3 each; Race 1, Race 2, and Race 3 fastest lap +1 each.";
-  else if(smx&&config.eventType==="Supercross")note.textContent="Supercross scoring: 20 rider slots; fastest qualifier +2, heat winner +3, fastest lap +1.";
+  else if(smx&&config.eventType==="Supercross"&&config.supercrossScoringFormat==="Triple Crown")note.textContent=`Triple Crown Supercross scoring: ${config.rowCount} rider slots. ${config.rowCount===22?"22-rider points: 25, 22, 20, 18, 17, then decrease by one through 22nd (0).":"The existing 20-rider points table is unchanged."} Bonuses remain: fastest qualifier +2; Race 1, Race 2, and Race 3 winner +3 each; Race 1, Race 2, and Race 3 fastest lap +1 each.`;
+  else if(smx&&config.eventType==="Supercross")note.textContent=`Supercross scoring: ${config.rowCount} rider slots; ${config.rowCount===22?"25, 22, 20, 18, 17, then decrease by one through 22nd (0)":"the existing 20-rider points table"}. Bonuses remain: fastest qualifier +2, heat winner +3, fastest lap +1.`;
   else if(smx&&config.eventType==="SMX")note.textContent="SMX scoring: 20 rider slots. Round 2 points are doubled and Round 3 points are tripled.";
   else if($("scoreSeries")?.value==="MXGP"&&scoringPhase==="Qualifying Race")note.textContent="MXGP Qualifying Race: 10 points for 1st, decreasing by 1 point per position through 10th; 0 points for 11th–40th. No bonus points are applied.";
   else if($("scoreSeries")?.value==="MXON")note.textContent=scoringPhase.includes("Qualifying Race")?"MXON qualifying race: 10 points for 1st, decreasing by 1 point per place through 10th; 0 points for 11th–40th. Bonuses remain: fastest lap +1, Nation 1st Qualifying +3, Nation 2nd Qualifying +2, Nation 3rd Qualifying +1. Only athletes affiliated with the selected MXON class are available.":"MXON moto: 40 rider slots using MXGP moto finish points. Bonuses: fastest lap +1, Nation 1st +10, Nation 2nd +5, Nation 3rd +3. Only athletes affiliated with either selected MXON class are available.";
   else if(["Triple Crown Series","MXGP"].includes($("scoreSeries")?.value))note.textContent=$("scoreSeries")?.value==="MXGP"?`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Fastest lap +1.`:`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Moto 1 bonuses: fastest qualifier +2 and fastest lap +1; Moto 2 bonus: fastest lap +1.`;
-  else if($("scoreSeries")?.value==="F1")note.textContent=config.phase==="Sprint"?"F1 Sprint: 8 points for 1st through 1 point for 8th; 0 points for 9th–22nd. Fastest qualifier +3 and fastest lap +1.":"F1 Grand Prix: standard 22-position points. Fastest qualifier +3 and fastest lap +1.";
+  else if($("scoreSeries")?.value==="F1")note.textContent=config.phase==="Sprint"?`F1 Sprint: ${config.rowCount} drivers; 8 points for 1st through 1 point for 8th, then 0 points. Fastest qualifier +3 and fastest lap +1.`:`F1 Grand Prix: ${config.rowCount}-driver field. ${config.rowCount===24?"Uses the standard 22-driver points table; 23rd and 24th score 0.":`${config.rowCount}-driver points from the existing Grand Prix table.`} Fastest qualifier +3 and fastest lap +1.`;
   else if($("scoreSeries")?.value==="MotoGP")note.textContent=config.phase==="Sprint"?"MotoGP Sprint: 12, 9, 7 points for the top three, then 1 point less per place through 9th; 0 points for 10th–22nd. Fastest qualifier +3 and fastest lap +1.":"MotoGP Grand Prix: standard 22-position points. Fastest qualifier +3 and fastest lap +1.";
   else note.textContent="Select riders by finish position. Bonus checkboxes are independent for each rider, so bonuses can be assigned to multiple riders or left unused.";
  }
@@ -1273,9 +1300,10 @@ function setupOfficialResultsImport(){
 }
 function setupScoreGrid(){
  const series=$("scoreSeries");if(!series)return;
- series.addEventListener('change',()=>{scoringPhase="";updateScoreClass()});
+ series.addEventListener('change',()=>{scoringPhase="";if($("scoreRaceSize"))$("scoreRaceSize").value=series.value==="F1"?"22":"20";updateScoreClass()});
  $("scoreClass")?.addEventListener('change',renderScoreEntryTable);
- $("scoreSmxEventType")?.addEventListener('change',()=>{scoringPhase="Moto 1";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";updateScoreModeControls();renderScoreEntryTable()});
+ $("scoreRaceSize")?.addEventListener('change',()=>{updateScoreModeControls();renderScoreEntryTable()});
+ $("scoreSmxEventType")?.addEventListener('change',()=>{scoringPhase="Moto 1";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";updateScoreModeControls();renderScoreEntryTable()});
  $("scoreSmxSupercrossFormat")?.addEventListener('change',()=>{updateScoreModeControls();renderScoreEntryTable()});
  $("scoreRound")?.addEventListener('input',()=>{updateScoreModeControls();renderScoreEntryTable()});
  $("scoreEvent")?.addEventListener('change',renderScoreEntryTable);
@@ -1284,10 +1312,10 @@ function setupScoreGrid(){
 }
 let editingScoreGroupKey=null,scoringPhase="";
 function scoreGroupKey(s){return s?.resultGroupId?`id:${s.resultGroupId}`:`legacy:${norm(canonicalScoreSeries(s?.series))}|${norm(s?.division||s?.riderClass)}|${norm(s?.eventType||"")}|${norm(s?.scoringPhase||"")}|${norm(s?.event)}|${clean(s?.round)}`}
-function scoredGroups(){const map=new Map();scores().forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});return [...map.values()]}
+function scoredGroups(){const map=new Map();scores().forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});return [...map.values()]}
 function renderScoredEventHistory(){const el=$("scoredEventHistory");if(!el)return;const groups=scoredGroups().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))||String(a.event).localeCompare(String(b.event)));el.innerHTML=table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],groups.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`}));el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring))}
-function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
-function cancelScoreEdit(){editingScoreGroupKey=null;scoringPhase="";$("scoreForm").reset();$("scoreSeries").value="SMX";$("scoreSmxEventType").value="SMX";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase==="Moto 1");b.setAttribute('aria-selected',b.dataset.scorePhase==="Moto 1"?'true':'false')});updateScoreClass();$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;$("scoreMessage").textContent="Scoring edit cancelled."}
+function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}if($("scoreRaceSize"))$("scoreRaceSize").value=String(Number(first.raceSize||0)||(group.series==="F1"?22:20));scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
+function cancelScoreEdit(){editingScoreGroupKey=null;scoringPhase="";$("scoreForm").reset();$("scoreSeries").value="SMX";$("scoreSmxEventType").value="SMX";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase==="Moto 1");b.setAttribute('aria-selected',b.dataset.scorePhase==="Moto 1"?'true':'false')});updateScoreClass();$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;$("scoreMessage").textContent="Scoring edit cancelled."}
 function submitRaceResults(e){
  e.preventDefault();const msg=$("scoreMessage"),series=$("scoreSeries").value,division=$("scoreClass").value,event=clean($("scoreEvent").value),round=clean($("scoreRound").value),scheduledEvent=selectedScoreScheduleEvent(),config=scoreFormatConfig(),rows=[...document.querySelectorAll('#scoreEntryTable tr[data-score-row]')],selected=[],currentScores=scores();
  if(!event){msg.textContent="Enter or choose an event name.";return}
@@ -1297,7 +1325,7 @@ function submitRaceResults(e){
  const seen=new Set(),scope={series:canonicalScoreSeries(series),division,event,round,eventType:config.eventType||"",scoringPhase:config.phase||"",scheduledEventId:scheduledEvent?String(scheduledEvent.id):""},blockedIds=alreadyScoredAthleteIds(scope,editingScoreGroupKey||"");
  for(const x of selected){if(seen.has(id(x.a))){msg.textContent=`${name(x.a)} is selected in more than one finishing position. Each athlete can only occupy one position per result.`;return}if(blockedIds.has(id(x.a))){msg.textContent=`${name(x.a)} has already been scored for this event, round, and scoring segment. Choose another athlete.`;return}seen.add(id(x.a))}
  const editingRecords=editingScoreGroupKey?currentScores.filter(s=>scoreGroupKey(s)===editingScoreGroupKey):[],groupId=editingScoreGroupKey?(editingRecords.find(s=>s.resultGroupId)?.resultGroupId||uid()):uid(),now=new Date().toISOString();
- const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
+ const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],riderPointsLeaderAtScoring:old?old.riderPointsLeaderAtScoring:!!x.a.pointsLeader,riderSMXChampionAtScoring:old?old.riderSMXChampionAtScoring:!!x.a.reigningSMXChampion,riderTripleCrownChampionAtScoring:old?old.riderTripleCrownChampionAtScoring:!!x.a.reigningTripleCrownChampion,riderWorldChampionAtScoring:old?old.riderWorldChampionAtScoring:!!x.a.reigningWorldChampion,series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",raceSize:config.raceSize||0,scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
  const retained=editingScoreGroupKey?currentScores.filter(s=>scoreGroupKey(s)!==editingScoreGroupKey):currentScores;write(K.S,[...retained,...records]);const wasEditing=!!editingScoreGroupKey;editingScoreGroupKey=null;$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;msg.textContent=wasEditing?`Updated ${event}${round?` · Round ${round}`:""}${config.phase?` · ${config.phase}`:""}. Replaced previous results for ${records.length} rider${records.length===1?"":"s"}. Team attribution for previously scored riders was preserved.`:`Recorded ${records.length} rider result${records.length===1?"":"s"} for ${config.eventType||series}${config.phase?` · ${config.phase}`:""}. Selected rostered riders earned fantasy-team points based on ownership at submission; free-agent results are saved but are not assigned to a fantasy team's total.`;renderScoreEntryTable();renderComm();refresh();
 }
 function setCommissionerFilterOptions(select,items,placeholder){
@@ -1414,7 +1442,10 @@ function historicalScoringBreakdown(records){
  });
  return [...groups.values()].map(group=>{
   const athlete=athletes().find(item=>id(item)===group.riderId)||riderFromRecord(group.records[0]);
-  return {...group,athlete,roundCount:group.rounds.size,average:group.rounds.size?group.total/group.rounds.size:0};
+  const snapshotKeys=["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring"];
+  const plateRecord=group.records.slice().sort((a,b)=>athleteResultDateValue(b)-athleteResultDateValue(a)).find(record=>snapshotKeys.some(key=>Object.prototype.hasOwnProperty.call(record,key)))||group.records[0];
+  const plateAthlete=athletePlateSnapshotFromRecord(athlete,plateRecord);
+  return {...group,athlete,plateAthlete,plateRecord,roundCount:group.rounds.size,average:group.rounds.size?group.total/group.rounds.size:0};
  }).sort((a,b)=>compareRiderNumbers(a.athlete,b.athlete)||a.series.localeCompare(b.series)||a.division.localeCompare(b.division));
 }
 function renderHistoricalSeasonPanel(){
@@ -1424,7 +1455,7 @@ function renderHistoricalSeasonPanel(){
  const rounds=new Set(records.map(scoreRoundKey));
  const status=year===active?"Current season":"Archived season";
  summary.innerHTML=`<div class="summary"><div><strong>${esc(year)}</strong><span>Season</span></div><div><strong>${esc(status)}</strong><span>Status</span></div><div><strong>${records.length.toLocaleString()}</strong><span>Scored rider segments</span></div><div><strong>${riders.size.toLocaleString()}</strong><span>Riders scored</span></div><div><strong>${rounds.size.toLocaleString()}</strong><span>Unique rounds</span></div></div><p class="muted">Each year is stored in its own GitHub file. Season totals never carry forward. Averages are calculated per rider, series and class using unique event rounds; multiple motos and qualifying sessions at the same event count as one round.</p>`;
- const averageRows=historicalScoringBreakdown(records).map(item=>`<tr><td>${athleteDetailButtonHTML(item.athlete)}</td><td>${esc(item.series)}</td><td>${esc(item.division)}</td><td class="points">${item.total.toLocaleString()}</td><td>${item.roundCount}</td><td class="points">${item.average.toFixed(2)}</td></tr>`);
+ const averageRows=historicalScoringBreakdown(records).map(item=>`<tr><td>${athleteDetailButtonHTML(item.plateAthlete||item.athlete,true,true,item.division,item.plateRecord?.riderNumber||athleteNumberForSeries(item.athlete,item.division))}</td><td>${esc(item.series)}</td><td>${esc(item.division)}</td><td class="points">${item.total.toLocaleString()}</td><td>${item.roundCount}</td><td class="points">${item.average.toFixed(2)}</td></tr>`);
  breakdownEl.innerHTML=averageRows.length?table(["Rider","Series","Class","Total Points","Rounds","Average / Round"],averageRows):'<p class="muted">No scored results are saved for this season yet.</p>';
  const eventRows=groups.slice().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))).map(group=>`<tr><td>${esc(group.series||"—")}</td><td>${esc(group.division||"—")}</td><td>${esc([group.eventType,group.scoringPhase].filter(Boolean).join(" · ")||"—")}</td><td>${scoreEventLabel(group)}</td><td>${group.records.length}</td><td>${group.recordedAt?formatVancouverDateTime(group.recordedAt):"—"}</td><td><button type="button" class="inline" data-history-edit="${esc(group.key)}">Edit Scoring</button></td></tr>`);
  eventsEl.innerHTML=groups.length?table(["Series","Class","Segment","Event / Round","Riders","Last Updated","Action"],eventRows):'<p class="muted">No events have been scored in this season yet.</p>';

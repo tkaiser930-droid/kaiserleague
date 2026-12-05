@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-season-isolation-20261204a";
+const BUILD_ID = "kf-historical-plates-race-size-20261205a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -412,6 +412,11 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       manufacturer: record.manufacturer || athlete?.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
       event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.type || "", scoringPhase: record.scoringPhase || "",
       place: record.place || 0, points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
+      raceSize: Number(record.raceSize || 0) || 0,
+      riderPointsLeaderAtScoring: record.riderPointsLeaderAtScoring === true,
+      riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
+      riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
+      riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true,
       teamName: record.teamName || "Unrostered / Free Agent", recordedAt: record.recordedAt || "", seasonYear: Number(year)
     };
   });
