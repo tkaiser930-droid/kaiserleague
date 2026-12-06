@@ -80,7 +80,9 @@ assert.match(athleteBannerHelper, /manufacturerBannerHTML/, "other athlete profi
 const athleteListRenderer = app.match(/function renderAthletes\(\)\{([\s\S]*?)\nlet activeDirectoryPage/)?.[1] || "";
 assert.match(athleteListRenderer, /table\(\["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"\]/, "the All Athletes table restores its Race Team column");
 assert.match(athleteListRenderer, /esc\(a\.raceTeam\|\|"—"\)/, "the All Athletes table displays each athlete's race team");
-assert.match(app, /table\(\["Position","Athlete","Team Colors","Brand","Bonuses","Finish Points","Bonus Points","Total Points"\]/, "the historical race-results table keeps team names hidden and shows colors instead");
+assert.match(app, /table\(\["Position","","Athlete","Brand","Bonuses","Finish Points","Bonus Points","Total Points"\]/, "the historical race-results table has an unlabeled narrow color strip between position and athlete number");
+assert.match(app, /historical-race-color-cell[^<]*">\$\{historicalTeamColorHTML\(record,true\)\}/, "each result row places the vertical color banner between position and the number plate");
+assert.match(app, /historical-rider-team-colors--vertical/, "the team color is rendered as a vertical banner rather than a Team Colors table column");
 
 const page = fs.readFileSync(require.resolve("../athletes.html"), "utf8");
 assert.match(page, /data-page="athletes"/, "feature runs on the Athletes tab");

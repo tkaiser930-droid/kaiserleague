@@ -248,13 +248,14 @@ function athleteResultDateLabel(record){
  const date=new Date(value);if(Number.isNaN(date.getTime()))return value;
  return new Intl.DateTimeFormat("en-US",{timeZone:"America/Vancouver",month:"short",day:"numeric",year:"numeric"}).format(date);
 }
-function historicalTeamColorHTML(record){
+function historicalTeamColorHTML(record,vertical=false){
  const team=raceTeamBrand(record?.riderRaceTeam||"");
  const storedColor=String(record?.riderTeamColorAtScoring||"");
  const storedAccent=String(record?.riderTeamAccentAtScoring||"");
  const color=/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:(team?.color||mcolor(record?.manufacturer||""));
  const accent=/^#[0-9a-f]{6}$/i.test(storedAccent)?storedAccent:(team?.accent||color);
- return `<span class="historical-rider-team-colors" style="--historic-team-color:${esc(color)};--historic-team-accent:${esc(accent)}" role="img" aria-label="Rider team colors" title="Rider team colors"><span></span><span></span></span>`;
+ const variant=vertical?" historical-rider-team-colors--vertical":"";
+ return `<span class="historical-rider-team-colors${variant}" style="--historic-team-color:${esc(color)};--historic-team-accent:${esc(accent)}" role="img" aria-label="Rider team colors" title="Rider team colors"><span></span><span></span></span>`;
 }
 function historicalRaceAthleteHTML(record){
  const plateAthlete=athletePlateSnapshotFromRecord({class:record.division||record.riderClass||"",manufacturer:record.manufacturer||""},record);
@@ -276,13 +277,13 @@ async function loadPublicRaceResults(athlete,dialog,trigger){
   const selected=results.find(record=>(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete)));
   const eventLabel=scoreEventLabel({event:race.event,round:race.round});
   const heading=[race.series,race.division,race.eventType,race.scoringPhase].filter(Boolean).join(" · ");
-  const selectedBanner=selected?`<div class="historical-race-selected-athlete"><div class="historical-race-selected-colors">${historicalTeamColorHTML(selected)}</div><div class="historical-race-selected-copy"><span>Selected athlete · ${esc(ordinalPlace(selected.place))}</span><strong>${esc(selected.riderName)}</strong><div class="historical-race-selected-brand">${brandBadge(selected.manufacturer||"Unknown Manufacturer")}</div></div><div class="historical-race-selected-number">${numberHTML(selected.riderNumber,selected.manufacturer,athletePlateSnapshotFromRecord({class:selected.division||selected.riderClass||"",manufacturer:selected.manufacturer||""},selected))}</div></div>`:"";
+  const selectedBanner=selected?`<div class="historical-race-selected-athlete"><div class="historical-race-selected-copy"><span>Selected athlete · ${esc(ordinalPlace(selected.place))}</span><strong>${esc(selected.riderName)}</strong><div class="historical-race-selected-brand">${brandBadge(selected.manufacturer||"Unknown Manufacturer")}</div></div><div class="historical-race-selected-colors">${historicalTeamColorHTML(selected,true)}</div><div class="historical-race-selected-number">${numberHTML(selected.riderNumber,selected.manufacturer,athletePlateSnapshotFromRecord({class:selected.division||selected.riderClass||"",manufacturer:selected.manufacturer||""},selected))}</div></div>`:"";
   const rows=results.map(record=>{
    const isSelected=(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete));
    const bonuses=bonusText(record);
-   return `<tr class="${isSelected?"is-selected-athlete":""}"${isSelected?' aria-current="true"':''}><td>${esc(ordinalPlace(record.place))}</td><td>${historicalRaceAthleteHTML(record)}</td><td>${historicalTeamColorHTML(record)}</td><td>${brandBadge(record.manufacturer||"Unknown Manufacturer")}</td><td>${bonuses}</td><td class="points">${Number(record.basePoints||0).toLocaleString()}</td><td class="points">${Number(record.bonusPoints||0).toLocaleString()}</td><td class="points"><strong>${Number(record.points||0).toLocaleString()}</strong></td></tr>`;
+   return `<tr class="${isSelected?"is-selected-athlete":""}"${isSelected?' aria-current="true"':''}><td>${esc(ordinalPlace(record.place))}</td><td class="historical-race-color-cell">${historicalTeamColorHTML(record,true)}</td><td>${historicalRaceAthleteHTML(record)}</td><td>${brandBadge(record.manufacturer||"Unknown Manufacturer")}</td><td>${bonuses}</td><td class="points">${Number(record.basePoints||0).toLocaleString()}</td><td class="points">${Number(record.bonusPoints||0).toLocaleString()}</td><td class="points"><strong>${Number(record.points||0).toLocaleString()}</strong></td></tr>`;
   });
-  target.innerHTML=`<div class="athlete-detail-results-heading"><h3>Race Results · ${esc(eventLabel)}</h3><span>${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders</span></div>${heading?`<p class="historical-race-subheading">${esc(heading)}</p>`:""}${selectedBanner}<div class="table historical-race-results-table">${table(["Position","Athlete","Team Colors","Brand","Bonuses","Finish Points","Bonus Points","Total Points"],rows)}</div><button type="button" class="athlete-race-detail-close" data-close-race-detail>Close race results</button>`;
+  target.innerHTML=`<div class="athlete-detail-results-heading"><h3>Race Results · ${esc(eventLabel)}</h3><span>${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders</span></div>${heading?`<p class="historical-race-subheading">${esc(heading)}</p>`:""}${selectedBanner}<div class="table historical-race-results-table">${table(["Position","","Athlete","Brand","Bonuses","Finish Points","Bonus Points","Total Points"],rows)}</div><button type="button" class="athlete-race-detail-close" data-close-race-detail>Close race results</button>`;
   target.querySelector("[data-close-race-detail]")?.addEventListener("click",()=>{target.hidden=true;target.innerHTML=""});
   target.scrollIntoView({behavior:"smooth",block:"nearest"});
  }catch(error){
