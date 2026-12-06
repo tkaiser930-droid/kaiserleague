@@ -69,8 +69,49 @@ assert.match(app, /fetch\(`\/api\/public\/race-results\?\$\{params\.toString\(\)
 assert.match(app, /is-selected-athlete/, "the selected athlete is highlighted in the event results");
 assert.match(app, /historical-rider-team-colors/, "the event results display the saved team-color banner");
 assert.match(app, /<td>\$\{brandBadge\(record\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/td>/, "the event results restore the standard manufacturer logo-and-name badge");
-assert.match(app, /<div class="historical-race-selected-brand">\$\{brandBadge\(selected\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/div>/, "the selected athlete summary restores the standard manufacturer logo-and-name badge");
+assert.match(app, /function manufacturerLogoHTML\(value,className=/, "the selected athlete summary can render the manufacturer logo independently");
+assert.match(app, /function historicalSelectedBrandHTML\(record,useRaceTeam\)\{[\s\S]*?manufacturerLogoHTML\(manufacturer\)[\s\S]*?historicalSelectedAthleteHTML/, "the selected athlete summary keeps the manufacturer logo and name together in its centered brand block");
+assert.match(app, /if\(useRaceTeam\)[\s\S]*?raceTeamBrand\(teamName\)[\s\S]*?historical-race-selected-team-brand[\s\S]*?teamName/, "F1 and MotoGP selected-athlete banners use the saved race team logo and name");
+assert.match(app, /const useRaceTeam=isTeamColorSeries\(\{class:competition\}\)&&!!clean\(record\?\.riderRaceTeam\)/, "F1 and MotoGP are detected for race-team branding in historical selected-athlete panels");
+assert.match(app, /storedColor=String\(useRaceTeam\?record\?\.riderTeamColorAtScoring:record\?\.riderManufacturerColorAtScoring/, "F1 and MotoGP use scoring-time race-team color while other series use manufacturer color");
+assert.match(app, /--historical-selected-brand-color:/, "the selected athlete summary uses the scoring-time monochrome brand color");
+
+// Exercise the selected-athlete panel with actual series-specific data. F1 and
+// MotoGP must show race-team logo/name and team color; other series must show
+// manufacturer logo/name and manufacturer color.
+const selectedPanelStart = app.indexOf("function historicalSelectedBrandHTML(");
+const selectedPanelEnd = app.indexOf("\nfunction historicalRaceAthleteHTML(", selectedPanelStart);
+assert(selectedPanelStart >= 0 && selectedPanelEnd > selectedPanelStart, "series-aware selected-athlete renderer exists");
+const selectedPanelContext = {
+  clean: value => String(value ?? "").trim(),
+  esc: value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"),
+  norm: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+  raceTeamBrand: value => ({ Ferrari:{color:"#DC0000",image:"assets/ferrari-team.svg",fit:"square"}, Ducati:{color:"#800020",image:"assets/ducati-team.svg",fit:"wide"} })[value] || null,
+  isTeamColorSeries: athlete => ["F1","MOTOGP"].includes(String(athlete?.class || "").toUpperCase()),
+  athleteSidebarColor: () => "#777777",
+  mcolor: value => value === "Yamaha" ? "#003399" : "#6B7280",
+  manufacturerLogoHTML: value => `<img class="${value}-manufacturer-logo" alt="${value} logo">`,
+  athletePlateSnapshotFromRecord: () => ({}),
+  numberHTML: number => `<plate>${number}</plate>`,
+  ordinalPlace: place => `${place}th`
+};
+vm.runInNewContext(`${app.slice(selectedPanelStart, selectedPanelEnd)}\nglobalThis.__renderSelectedPanel = historicalSelectedAthleteHTML;`, selectedPanelContext);
+const f1SelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"F1",division:"F1",riderName:"Charles Leclerc",riderNumber:"16",manufacturer:"Mercedes",riderRaceTeam:"Ferrari",riderTeamColorAtScoring:"#DC0000",riderManufacturerColorAtScoring:"#00A19B",place:1});
+assert.match(f1SelectedPanel, /Ferrari race team logo/, "F1 selected-athlete panel uses the race-team logo");
+assert.match(f1SelectedPanel, /<strong class=\"historical-race-selected-brand-name\">Ferrari<\/strong>/, "F1 selected-athlete panel keeps the race-team name beside its logo");
+assert.match(f1SelectedPanel, /--historical-selected-brand-color:#DC0000/, "F1 selected-athlete panel uses the race-team color");
+assert.doesNotMatch(f1SelectedPanel, /Mercedes-manufacturer-logo/, "F1 selected-athlete panel does not substitute the manufacturer for the race team");
+const motoGpSelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"MotoGP",division:"MotoGP",riderName:"Francesco Bagnaia",riderNumber:"63",manufacturer:"Ducati",riderRaceTeam:"Ducati",riderTeamColorAtScoring:"#800020",riderManufacturerColorAtScoring:"#800020",place:2});
+assert.match(motoGpSelectedPanel, /Ducati race team logo/, "MotoGP selected-athlete panel uses the race-team logo");
+assert.match(motoGpSelectedPanel, /<strong class=\"historical-race-selected-brand-name\">Ducati<\/strong>/, "MotoGP selected-athlete panel keeps the race-team name beside its logo");
+const smxSelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"SMX",division:"450",riderName:"Eli Tomac",riderNumber:"3",manufacturer:"Yamaha",riderRaceTeam:"Monster Energy Yamaha Star Racing",riderTeamColorAtScoring:"#003399",riderManufacturerColorAtScoring:"#003399",place:3});
+assert.match(smxSelectedPanel, /Yamaha-manufacturer-logo/, "SMX selected-athlete panel uses the manufacturer logo");
+assert.match(smxSelectedPanel, /<strong class=\"historical-race-selected-brand-name\">Yamaha<\/strong>/, "SMX selected-athlete panel keeps the manufacturer name beside its logo");
+assert.doesNotMatch(smxSelectedPanel, /Monster Energy Yamaha Star Racing/, "SMX selected-athlete panel does not substitute race-team branding");
 assert.match(app, /function brandBadge\(value\)\{[\s\S]*?brand-badge[\s\S]*?brand-label/, "race results reuse the site's original branded badge renderer");
+assert.match(fs.readFileSync(require.resolve("../styles.css"), "utf8"), /historical-race-selected-athlete\{[\s\S]*?background:var\(--historical-selected-brand-color/, "selected-athlete panel is a solid manufacturer-color banner");
+assert.match(fs.readFileSync(require.resolve("../styles.css"), "utf8"), /historical-race-selected-brand-logo\{[\s\S]*?max-height:92px/, "manufacturer and team logos are enlarged in the centered panel");
+assert.match(fs.readFileSync(require.resolve("../styles.css"), "utf8"), /historical-race-selected-brand-name\{[\s\S]*?font-weight:900/, "manufacturer or race-team name sits beside the centered logo");
 assert.doesNotMatch(app, /historicalBrandBannerHTML|historical-race-brand-banner/, "manufacturer branding is not replaced with a plain monochromatic block");
 assert.match(app, /riderManufacturerColorAtScoring:mcolor\(x\.a\.manufacturer\)/, "new scores snapshot the manufacturer brand color at scoring time");
 assert.match(server, /riderManufacturerColorAtScoring: record\.riderManufacturerColorAtScoring \|\| ""/, "the public race-results API returns the saved manufacturer color");
@@ -91,7 +132,7 @@ assert.match(app, /historical-race-color-cell[^<]*">\$\{historicalTeamColorHTML\
 const teamColorHelper = app.match(/function historicalTeamColorHTML\(record,vertical=false\)\{([\s\S]*?)\n\}/)?.[1] || "";
 assert.match(teamColorHelper, /--historic-team-color:/, "team banner uses its stored single color");
 assert.doesNotMatch(teamColorHelper, /historic-team-accent|storedAccent|<span><\/span>/, "team banner is a single monochromatic color");
-assert.match(app, /<div class="historical-race-selected-brand">\$\{brandBadge\(selected\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/div>/, "the selected athlete summary restores the standard manufacturer logo-and-name badge");
+assert.match(app, /const selectedBanner=selected\?historicalSelectedAthleteHTML\(selected\):""/, "the race detail uses the dedicated monochrome selected-athlete manufacturer panel");
 assert.match(app, /historical-rider-team-colors--vertical/, "the team color is rendered as a vertical banner rather than a Team Colors table column");
 assert.ok(app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} Athletes'), "race-results header shows the athlete count beside the season year");
 assert.ok(!app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders'), "race-results header does not label athletes as riders");
@@ -114,4 +155,4 @@ assert.match(stringTable, /<td>2nd<\/td>/, "table renderer safely accepts pre-re
 const raceRenderer = app.slice(app.indexOf("async function loadPublicRaceResults("), app.indexOf("async function loadPublicAthleteHistory("));
 assert.match(raceRenderer, /const rows=results\.map\(record=>\{[\s\S]*?\n  \}\);\n  target\.innerHTML=/, "race detail passes row arrays to the shared table renderer");
 
-console.log("Athlete race-results detail tests passed: full segment drilldown, selected-athlete highlight, scoring-time plate/number/color/brand, bonuses, and no race-team label.");
+console.log("Athlete race-results detail tests passed: segment drilldown, selected-athlete highlight, series-aware manufacturer/race-team logo and name, scoring-time colors and number plates, bonuses, and no race-team labels in result rows.");

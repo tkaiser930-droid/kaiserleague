@@ -149,10 +149,10 @@ assert.match(app, /reigningMXONChampion:\$\("mxonChampion"\)\.checked/, "new ath
 assert.match(app, /reigningMXONChampion:\$\("editMXONChampion"\)\.checked/, "edited athletes save MXON champion status");
 assert.match(app, /isMXONDivision\(displaySeries\)&&a\.reigningMXONChampion\?"MXON Champion":""/, "MXON champion badge is restricted to MXON divisions");
 const css = fs.readFileSync(require.resolve("../styles.css"), "utf8");
-assert.match(css, /\.race-number-mxon-champion[^{]*\{[^}]*border:1px solid #F2D16B/i, "MXON champion number plate uses a gold border");
+assert.match(css, /\.race-number-mxon-champion\{[^}]*border:0!important[^}]*box-shadow:none!important/i, "MXON champion plate has no rectangular outer border or shadow");
 assert.match(css, /\.race-number-mxon-flag[^{]*\{[^}]*position:absolute/i, "country flag sits behind the champion's number");
 console.log("Historical number-plate tests passed: scoring-time plate snapshots, MXON division colors, country-flag champion plate and status isolation.");
 
-assert.match(css, /\.race-number-mxon-regular\{[^}]*border:1px solid #000!important/, "regular MXON plates use a black outer border");
+assert.match(css, /\.race-number-mxon-regular\{[^}]*border:0!important[^}]*box-shadow:none!important/i, "regular MXON plates have no rectangular outer border or shadow");
 assert.match(css, /\.race-number-mxon-regular-value\{[^}]*color:#fff[^}]*-webkit-text-stroke:\.8px #000/, "regular MXON numbers are white with a thin black outline");
 assert.match(css, /\.race-number-mxon-regular-flag\{[^}]*position:absolute;inset:0/, "the country flag fills the regular MXON plate background");

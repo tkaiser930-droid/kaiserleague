@@ -462,13 +462,16 @@ body[data-page="home"] #topUndraftedAthletes {
 .athlete-race-detail{margin-top:18px;padding:16px;border:1px solid #5b4a7b;border-radius:12px;background:#171622;scroll-margin:16px}
 .athlete-race-detail[hidden]{display:none}
 .historical-race-subheading{margin:0 0 12px;color:#b8a6d9;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
-.historical-race-selected-athlete{display:flex;align-items:center;gap:14px;margin:12px 0;padding:12px;border:1px solid #8764bf;border-radius:10px;background:linear-gradient(100deg,#6b2fb922,#15131c 65%)}
-.historical-race-selected-colors{width:9px;height:58px;flex:0 0 9px}
-.historical-race-selected-copy{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
-.historical-race-selected-copy>span{color:#c0b2d8;font-size:10px;font-weight:900;letter-spacing:.12em;text-transform:uppercase}
-.historical-race-selected-copy>strong{color:#fff;font-size:17px}
-.historical-race-selected-brand{margin-top:3px}
-.historical-race-selected-number{margin-left:auto;transform:scale(1.2);padding:0 12px}
+.historical-race-selected-athlete{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,300px) auto;align-items:center;gap:22px;min-height:118px;margin:12px 0;padding:16px 20px;border:1px solid #ffffff35;border-radius:10px;background:var(--historical-selected-brand-color,#6B7280);color:var(--historical-selected-brand-ink,#fff);box-shadow:inset 0 1px #ffffff18}
+.historical-race-selected-copy{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--historical-selected-brand-ink,#fff)}
+.historical-race-selected-copy>span{color:inherit;font-size:10px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;opacity:.88}
+.historical-race-selected-copy>strong{color:inherit;font-size:clamp(17px,2vw,22px);font-weight:900;overflow-wrap:anywhere}
+.historical-race-selected-brand-logo-wrap{display:flex;align-items:center;justify-content:center;gap:13px;width:100%;min-height:88px;padding:9px 14px;border:1px solid #0002;border-radius:11px;background:#fff;box-shadow:0 4px 14px #0003}.historical-race-selected-brand-name{display:block;max-width:150px;color:#171923;font-size:clamp(12px,1.25vw,16px);font-weight:900;line-height:1.15;text-align:left;overflow-wrap:anywhere}.historical-race-selected-team-brand .historical-race-selected-brand-name{max-width:170px}
+.historical-race-selected-brand-logo{display:block;width:auto;height:auto;max-width:112px;max-height:92px;object-fit:contain;background:transparent}
+.historical-race-selected-brand-logo.wide{max-width:116px;max-height:82px}
+.historical-race-selected-brand-logo.square{width:88px;height:88px;max-width:88px;max-height:88px}
+.historical-race-selected-brand-fallback{color:#171923;font-size:16px;font-weight:900;text-align:center}
+.historical-race-selected-number{justify-self:end;transform:scale(1.25);padding:0 12px}
 .historical-rider-team-colors{display:block;width:100%;height:28px;overflow:hidden;border:1px solid #ffffff45;border-radius:5px;background:var(--historic-team-color,#6b7280);box-shadow:0 2px 8px #0005}
 .historical-rider-team-colors--vertical{width:9px;height:42px;flex:0 0 9px;border-radius:3px}
 .historical-race-athlete{display:flex;align-items:center;gap:9px;min-width:150px}
@@ -483,20 +486,15 @@ body[data-page="home"] #topUndraftedAthletes {
 .historical-race-results-table tr.is-selected-athlete td{border-top:1px solid #9b72d8;border-bottom:1px solid #9b72d8}
 .athlete-race-detail-close{margin-top:12px;padding:7px 10px;border:1px solid #5b566b;border-radius:7px;background:#242431;color:#fff;font-size:12px;font-weight:800;cursor:pointer}
 .athlete-race-detail-close:hover{background:#383448}
-@media(max-width:600px){.athlete-race-detail{padding:10px}.historical-race-selected-athlete{gap:9px;padding:9px}.historical-race-selected-colors{width:9px;height:48px;flex-basis:9px}.historical-race-selected-number{transform:scale(1);padding:0 5px}.historical-rider-team-colors{height:22px}.historical-rider-team-colors--vertical{width:9px;height:38px}.historical-race-selected-copy>strong{font-size:14px}}
+@media(max-width:600px){.athlete-race-detail{padding:10px}.historical-race-selected-athlete{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:10px;min-height:92px}.historical-race-selected-brand-logo-wrap{grid-column:1;grid-row:2;justify-self:center;width:min(100%,230px);min-height:62px;padding:6px 9px;gap:8px}.historical-race-selected-brand-logo{max-width:68px;max-height:54px}.historical-race-selected-brand-name{font-size:12px;max-width:135px}.historical-race-selected-brand-logo.square{width:54px;height:54px;max-width:54px;max-height:54px}.historical-race-selected-number{grid-column:2;grid-row:1 / span 2;transform:scale(1);padding:0 5px}.historical-rider-team-colors{height:22px}.historical-rider-team-colors--vertical{width:9px;height:38px}}
 
-/* Reigning MXON champion plate: the rider's country flag sits behind a gold number. */
-.race-number-mxon-champion{position:relative;isolation:isolate;overflow:hidden;background:#171717!important;border:1px solid #F2D16B!important;color:#F2D16B!important;text-shadow:0 1px 2px #111,0 0 2px #111!important}
+/* MXON plates keep the flag backgrounds and number treatments, without a rectangular outer outline. */
+.race-number-mxon-champion{position:relative;isolation:isolate;overflow:hidden;background:#171717!important;border:0!important;box-shadow:none!important;color:#F2D16B!important;text-shadow:0 1px 2px #111,0 0 2px #111!important}
 .race-number-mxon-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:.98;filter:saturate(1.1);pointer-events:none}
 .race-number-mxon-value{position:relative;z-index:1;color:#F2D16B;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;text-shadow:0 1px 2px #111,0 0 3px #111}
 
-/* Reigning MXON champion plate: the rider country flag sits behind a gold number. */
-.race-number-mxon-champion{position:relative;isolation:isolate;overflow:hidden;background:#171717!important;border:1px solid #F2D16B!important;color:#F2D16B!important;text-shadow:0 1px 2px #111,0 0 2px #111!important}
-.race-number-mxon-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:.98;filter:saturate(1.1);pointer-events:none}
-.race-number-mxon-value{position:relative;z-index:1;color:#F2D16B;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;text-shadow:0 1px 2px #111,0 0 3px #111}
-
-/* Regular MXON plates use the rider country flag with a white, black-outlined number and black outer border. */
-.race-number-mxon-regular{position:relative;isolation:isolate;overflow:hidden;border:1px solid #000!important;color:#fff!important;background:#171717!important;text-shadow:none!important}
+/* Regular MXON plates use the country flag with a white, black-outlined number and no outer rectangle. */
+.race-number-mxon-regular{position:relative;isolation:isolate;overflow:hidden;border:0!important;box-shadow:none!important;color:#fff!important;background:#171717!important;text-shadow:none!important}
 .race-number-mxon-regular-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:1;filter:saturate(1.1);pointer-events:none}
 .race-number-mxon-regular-value{position:relative;z-index:1;color:#fff;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;-webkit-text-stroke:.8px #000;paint-order:stroke fill;text-shadow:0 1px 1px #000}
 

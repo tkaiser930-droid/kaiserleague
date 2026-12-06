@@ -1,3 +1,13 @@
+2026-12-06 — Selected-athlete race-results panel now centers a logo-and-name brand block between athlete identity and number plate. Non-F1/MotoGP categories use manufacturer branding and manufacturer scoring-time color; F1 and MotoGP retain their race-team logo, name, and team color as before. Build: kf-selected-athlete-brand-center-series-aware-20261206b
+2026-12-06 — Selected athlete race-results panel now uses the scoring-time monochrome manufacturer color with a larger centered manufacturer logo, rider identity on the left and number plate on the right. The race-table team-color strip and original Brand column badges remain unchanged. Build: kf-selected-athlete-brand-center-series-aware-20261206b
+2026-12-06 — Remove MXON number-plate outer outlines (kf-selected-athlete-brand-center-series-aware-20261206b)
+
+- Removed the rectangular outer border and drop shadow from regular MXON number plates in MXON MXGP, MXON MX2, and MXON Open.
+- Removed the rectangular outer border and drop shadow from the reigning MXON Champion number plate.
+- Preserved country-flag backgrounds, white numbers with thin black text outlines for regular MXON plates, and gold numbers for the reigning MXON Champion plate.
+- Other series' number plates are unchanged.
+- Added regression checks for both borderless MXON plate styles. Full npm run check passes; the optional MotoGP PDF integration test is skipped locally when pdfjs-dist is not installed.
+
 2026-12-05 — SMX main-event 20 / 22 rider field sizes (kf-smx-main-event-csv-bonuses-20261206a)
 
 - Added a selectable 20- or 22-rider field size to the SMX main-event scoring format, matching the existing Supercross field-size selector.
