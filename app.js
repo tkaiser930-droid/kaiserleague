@@ -265,17 +265,19 @@ function manufacturerLogoHTML(value,className="historical-race-selected-brand-lo
  const raw=clean(value)||"Unknown Manufacturer",key=brandKey(raw),brand=BRAND[key];
  const image=brand?.image||(brand?.logo?`https://cdn.simpleicons.org/${brand.logo}/${(brand.color||MANUFACTURER_PURPLE).slice(1)}`:"");
  const fit=brand?.fit==="wide"?" wide":brand?.fit==="square"?" square":"";
- return image?`<img class="${className}${fit}" src="${esc(image)}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:`<span class="${className} historical-race-selected-brand-fallback">${esc(raw)}</span>`;
+ const monogram=raw.split(/\s+/).map(part=>part.replace(/[^a-z0-9]/gi,"")[0]||"").filter(Boolean).slice(0,3).join("").toUpperCase()||"?";
+ return image?`<img class="${className}${fit}" src="${esc(image)}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:`<span class="${className} historical-race-selected-brand-fallback" role="img" aria-label="${esc(raw)} logo">${esc(monogram)}</span>`;
 }
 function historicalSelectedBrandHTML(record,useRaceTeam){
  if(useRaceTeam){
   const teamName=clean(record?.riderRaceTeam)||"Unknown Race Team",config=raceTeamBrand(teamName)||{};
   const image=config.image||config.fallbackImage||"",fit=config.fit==="square"?" square":" wide";
-  const logo=image?`<img class="historical-race-selected-brand-logo${fit}" src="${esc(image)}"${config.fallbackImage&&config.fallbackImage!==image?` data-fallback="${esc(config.fallbackImage)}"`:""} alt="${esc(teamName)} race team logo" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.dataset.fallback='';}else{this.hidden=true;}">`:"";
-  return `<div class="historical-race-selected-brand-logo-wrap historical-race-selected-team-brand">${logo}<strong class="historical-race-selected-brand-name">${esc(teamName)}</strong></div>`;
+  const monogram=teamName.split(/\s+/).map(part=>part.replace(/[^a-z0-9]/gi,"")[0]||"").filter(Boolean).slice(0,3).join("").toUpperCase()||"?";
+  const logo=image?`<img class="historical-race-selected-brand-logo${fit}" src="${esc(image)}"${config.fallbackImage&&config.fallbackImage!==image?` data-fallback="${esc(config.fallbackImage)}"`:""} alt="${esc(teamName)} race team logo" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.dataset.fallback='';}else{this.hidden=true;}">`:`<span class="historical-race-selected-brand-logo historical-race-selected-brand-fallback" role="img" aria-label="${esc(teamName)} logo">${esc(monogram)}</span>`;
+  return `<div class="historical-race-selected-brand-logo-wrap historical-race-selected-team-brand">${logo}</div>`;
  }
  const manufacturer=clean(record?.manufacturer)||"Unknown Manufacturer";
- return `<div class="historical-race-selected-brand-logo-wrap">${manufacturerLogoHTML(manufacturer)}<strong class="historical-race-selected-brand-name">${esc(manufacturer)}</strong></div>`;
+ return `<div class="historical-race-selected-brand-logo-wrap">${manufacturerLogoHTML(manufacturer)}</div>`;
 }
 function historicalSelectedAthleteHTML(record){
  const manufacturer=record?.manufacturer||"Unknown Manufacturer";
