@@ -468,7 +468,6 @@ body[data-page="home"] #topUndraftedAthletes {
 .historical-race-selected-copy>span{color:#c0b2d8;font-size:10px;font-weight:900;letter-spacing:.12em;text-transform:uppercase}
 .historical-race-selected-copy>strong{color:#fff;font-size:17px}
 .historical-race-selected-brand{margin-top:3px}
-.historical-race-brand-banner{display:inline-flex;align-items:center;justify-content:center;min-width:76px;max-width:150px;min-height:27px;padding:4px 9px;border:1px solid color-mix(in srgb,var(--historical-brand-color,#6b7280) 82%,#fff);border-radius:4px;background:var(--historical-brand-color,#6b7280);color:var(--historical-brand-ink,#fff);font-size:10px;font-weight:900;letter-spacing:.025em;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:none;box-shadow:0 1px 3px #0005}
 .historical-race-selected-number{margin-left:auto;transform:scale(1.2);padding:0 12px}
 .historical-rider-team-colors{display:block;width:100%;height:28px;overflow:hidden;border:1px solid #ffffff45;border-radius:5px;background:var(--historic-team-color,#6b7280);box-shadow:0 2px 8px #0005}
 .historical-rider-team-colors--vertical{width:9px;height:42px;flex:0 0 9px;border-radius:3px}

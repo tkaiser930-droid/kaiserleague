@@ -68,7 +68,10 @@ assert.match(app, /data-athlete-race-result=/, "athlete history entries provide 
 assert.match(app, /fetch\(`\/api\/public\/race-results\?\$\{params\.toString\(\)\}`/, "race detail fetches all scored riders for the selected segment");
 assert.match(app, /is-selected-athlete/, "the selected athlete is highlighted in the event results");
 assert.match(app, /historical-rider-team-colors/, "the event results display the saved team-color banner");
-assert.match(app, /historicalBrandBannerHTML\(record\)/, "the event results display a solid monochromatic manufacturer banner");
+assert.match(app, /<td>\$\{brandBadge\(record\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/td>/, "the event results restore the standard manufacturer logo-and-name badge");
+assert.match(app, /<div class="historical-race-selected-brand">\$\{brandBadge\(selected\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/div>/, "the selected athlete summary restores the standard manufacturer logo-and-name badge");
+assert.match(app, /function brandBadge\(value\)\{[\s\S]*?brand-badge[\s\S]*?brand-label/, "race results reuse the site's original branded badge renderer");
+assert.doesNotMatch(app, /historicalBrandBannerHTML|historical-race-brand-banner/, "manufacturer branding is not replaced with a plain monochromatic block");
 assert.match(app, /riderManufacturerColorAtScoring:mcolor\(x\.a\.manufacturer\)/, "new scores snapshot the manufacturer brand color at scoring time");
 assert.match(server, /riderManufacturerColorAtScoring: record\.riderManufacturerColorAtScoring \|\| ""/, "the public race-results API returns the saved manufacturer color");
 assert.match(app, /riderTeamColorAtScoring:athleteSidebarColor\(x\.a\)/, "new scores snapshot the rider team color at scoring time");
@@ -88,9 +91,7 @@ assert.match(app, /historical-race-color-cell[^<]*">\$\{historicalTeamColorHTML\
 const teamColorHelper = app.match(/function historicalTeamColorHTML\(record,vertical=false\)\{([\s\S]*?)\n\}/)?.[1] || "";
 assert.match(teamColorHelper, /--historic-team-color:/, "team banner uses its stored single color");
 assert.doesNotMatch(teamColorHelper, /historic-team-accent|storedAccent|<span><\/span>/, "team banner is a single monochromatic color");
-const brandColorHelper = app.match(/function historicalBrandBannerHTML\(record\)\{([\s\S]*?)\n\}/)?.[1] || "";
-assert.match(brandColorHelper, /riderManufacturerColorAtScoring/, "brand banner prefers the color captured at scoring time");
-assert.match(brandColorHelper, /historical-race-brand-banner/, "brand is displayed as a solid monochromatic banner");
+assert.match(app, /<div class="historical-race-selected-brand">\$\{brandBadge\(selected\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/div>/, "the selected athlete summary restores the standard manufacturer logo-and-name badge");
 assert.match(app, /historical-rider-team-colors--vertical/, "the team color is rendered as a vertical banner rather than a Team Colors table column");
 assert.ok(app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} Athletes'), "race-results header shows the athlete count beside the season year");
 assert.ok(!app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders'), "race-results header does not label athletes as riders");
