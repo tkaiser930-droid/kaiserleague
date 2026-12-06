@@ -1,3 +1,14 @@
+2026-12-05 — SMX main-event 20 / 22 rider field sizes (kf-smx-race-size-20261205a)
+
+- Added a selectable 20- or 22-rider field size to the SMX main-event scoring format, matching the existing Supercross field-size selector.
+- The 20-rider format preserves the existing points table: 25, 22, 20, 18, 16, then decreasing by one through 20th.
+- The 22-rider format uses: 25, 22, 20, 18, 17, then decreasing by one through 22nd (0).
+- The selected field size controls the number of scoring rows and is saved with every result record; editing a previously scored event restores its original field size.
+- Existing SMX bonuses remain unchanged: fastest qualifier +2, Moto 1 / Moto 2 fastest lap +1 each, and Moto 1 / Moto 2 winner +3 each. Round 2 and Round 3 multipliers remain in effect for finish and bonus points.
+- Standard and Triple Crown Supercross field-size behavior remains unchanged. F1 20 / 22 / 24 and Sprint scoring remain unchanged.
+- Added regression coverage for SMX 20 / 22 row counts, points, stored race size, bonus structure, and Round 2 / Round 3 multipliers.
+- Build ID: kf-smx-race-size-20261205a.
+
 - Athlete race-results detail header now labels the count as “Athletes” beside the season year (for example, “2025 · 20 Athletes”).
 2026-12-05 MXON division number plates and champion treatment:
 - Corrected number plates for MXON MX2 (white numbers on black) and MXON MXGP / MXON Open (black numbers on white), with MXON division colors taking precedence over non-MXON titles.
@@ -464,7 +475,7 @@ RENAULT DIAMOND PROPORTION REFINEMENT
 - Added Series, Division, and event-search filters above Previously Scored Events, with a clear-filters control, so commissioners can find scoring groups from each competition before editing.
 - F1 20-driver Grand Prix scoring now exactly matches the existing 20-rider Supercross table (25, 22, 20, 18, 16, then decreases by one through 20th). The F1 fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged. F1 Sprint remains 8–1 for the top eight; 22- and 24-driver Grand Prix scoring are unchanged.
 - Added regression coverage for championship scope isolation, correction of older out-of-scope historical plate colors, the scoring-history filters, and F1 20-driver finish points.
-- Build ID: kf-race-results-brand-badge-restore-20261206b.
+- Build ID: kf-smx-race-size-20261205a.
 
 
 - Expanded Reigning World Champion number-plate styling to MXGP, F1, and MotoGP. F1 and MotoGP champions now receive gold numbers on a black plate; their world-champion flag and plate colors are captured in scoring snapshots and restored in historical race results. The status remains excluded from SMX, Triple Crown Series, and MXON.
@@ -474,4 +485,4 @@ F1 CSV driver-number and bonus-header compatibility (2026-12-05)
 - Added race_fastest_qualifier and race_fastest_lap as recognized CSV bonus flags.
 - The uploaded 2025 Australian Grand Prix CSV now imports all 20 driver numbers, including NC drivers in their source order, and identifies Lando Norris (#4) for fastest qualifier (+3) and fastest lap (+1).
 - Added an exact uploaded-CSV regression fixture and F1 importer tests for CSV preview metadata / bonus detection.
-- Build ID: kf-race-results-brand-badge-restore-20261206b.
+- Build ID: kf-smx-race-size-20261205a.

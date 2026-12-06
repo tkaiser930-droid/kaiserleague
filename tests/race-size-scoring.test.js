@@ -34,6 +34,58 @@ const sprint24 = Array.from(context.__test.f1PointsForRaceSize(24, "Sprint"));
 assert.deepEqual(sprint24.slice(0,8), [8,7,6,5,4,3,2,1], "Sprint points remain unchanged");
 assert.ok(sprint24.slice(8).every(points => points === 0), "all remaining Sprint finish positions score zero");
 assert.match(app, /raceSize:config\.raceSize\|\|0/, "the selected race size is saved with each scored segment");
+
+const configStart = app.indexOf("function scoreFormatConfig(){");
+const configEnd = app.indexOf("\nfunction updateScoreModeControls", configStart);
+assert(configStart >= 0 && configEnd > configStart, "scoring format configuration is available for direct tests");
+const configSource = app.slice(configStart, configEnd);
+const ui = {
+  scoreSeries: { value: "SMX" },
+  scoreSmxEventType: { value: "SMX" },
+  scoreSmxSupercrossFormat: { value: "Standard" },
+  scoreRaceSize: { value: "20" },
+  scoreRound: { value: "1" }
+};
+const configContext = {
+  $: id => ui[id] || null,
+  clean: value => String(value ?? "").trim(),
+  selectedScoreScheduleEvent: () => null,
+  currentSmxEventType: () => ui.scoreSmxEventType.value,
+  selectedScoringRaceSize: () => Number(ui.scoreRaceSize.value),
+  smxSupercrossPointsForRaceSize: context.__test.smxSupercrossPointsForRaceSize,
+  SMX_POSITION_POINTS: context.SMX_POSITION_POINTS,
+  SX_MX_POSITION_POINTS: context.SX_MX_POSITION_POINTS,
+  MOTOCROSS_POSITION_POINTS: Array.from({ length: 40 }, (_, index) => index < 20 ? [25,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1][index] : 0),
+  MXGP_QUALIFYING_RACE_POINTS: Array.from({ length: 40 }, (_, index) => index < 10 ? 10 - index : 0),
+  SCORE_BONUSES: {}
+};
+vm.runInNewContext(`${configSource}\nglobalThis.__config = scoreFormatConfig;`, configContext);
+let smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 20, "SMX main-event defaults to 20 positions");
+assert.equal(smxConfig.raceSize, 20, "SMX main-event saves the selected 20-rider format");
+assert.deepEqual(Array.from(smxConfig.positionPoints), [25,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1]);
+ui.scoreRaceSize.value = "22";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 22, "SMX main-event expands to 22 scoring positions");
+assert.equal(smxConfig.raceSize, 22, "SMX main-event saves the selected 22-rider format");
+assert.deepEqual(Array.from(smxConfig.positionPoints), [25,22,20,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0]);
+assert.deepEqual(JSON.parse(JSON.stringify(smxConfig.bonuses.map(([key, label, points]) => [key, points]))), [
+  ["fastestQualifier", 2], ["moto1FastestLap", 1], ["moto2FastestLap", 1], ["moto1Winner", 3], ["moto2Winner", 3]
+], "SMX bonuses are unchanged in the 22-rider format");
+ui.scoreRound.value = "2";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.multiplier, 2, "SMX Round 2 multiplier remains active with the 22-rider format");
+assert.deepEqual(Array.from(smxConfig.positionPoints).slice(0, 5).map(points => points * smxConfig.multiplier), [50,44,40,36,34]);
+ui.scoreRound.value = "3";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.multiplier, 3, "SMX Round 3 multiplier remains active with the 22-rider format");
+ui.scoreRound.value = "1";
+ui.scoreSmxEventType.value = "Supercross";
+ui.scoreSmxSupercrossFormat.value = "Triple Crown";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 22, "Supercross still supports the 22-rider format");
+assert.equal(smxConfig.supercrossScoringFormat, "Triple Crown");
+assert.match(app, /raceSizeWrap\.hidden=!\(isSupercross\|\|isSmxMainEvent\|\|isF1\)/, "race-size selector is visible for SMX main events, Supercross, and F1");
 assert.match(app, /first\.raceSize/, "editing a scored event restores its original field size");
 assert.match(app, /Fastest qualifier \+3 and fastest lap \+1/, "F1 bonus values remain unchanged");
 const commissioner = fs.readFileSync(require.resolve("../commissioner.html"), "utf8");

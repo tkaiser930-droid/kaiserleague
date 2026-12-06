@@ -932,8 +932,8 @@ function scoreFormatConfig(){
    return {eventType,phase:"",rowCount:raceSize,raceSize,positionPoints:smxSupercrossPointsForRaceSize(raceSize),multiplier:1,supercrossScoringFormat:tripleCrown?"Triple Crown":"Standard",bonuses};
   }
   if(eventType==="Motocross")return {eventType,phase:scoringPhase,rowCount:40,positionPoints:MOTOCROSS_POSITION_POINTS,multiplier:1,bonuses:scoringPhase==="Moto 1"?[["fastestQualifier","Fastest qualifier",2],["fastestLap","Fastest lap",1]]:[["fastestLap","Fastest lap",1]]};
-  const round=Number(clean($("scoreRound")?.value)||scheduled?.round||0),multiplier=round===2?2:round===3?3:1;
-  return {eventType:"SMX",phase:"",rowCount:20,positionPoints:SX_MX_POSITION_POINTS,multiplier,bonuses:[["fastestQualifier","Fastest qualifier",2],["moto1FastestLap","Moto 1 fastest lap",1],["moto2FastestLap","Moto 2 fastest lap",1],["moto1Winner","Moto 1 winner",3],["moto2Winner","Moto 2 winner",3]]};
+  const round=Number(clean($("scoreRound")?.value)||scheduled?.round||0),multiplier=round===2?2:round===3?3:1,raceSize=selectedScoringRaceSize("SMX");
+  return {eventType:"SMX",phase:"",rowCount:raceSize,raceSize,positionPoints:smxSupercrossPointsForRaceSize(raceSize),multiplier,bonuses:[["fastestQualifier","Fastest qualifier",2],["moto1FastestLap","Moto 1 fastest lap",1],["moto2FastestLap","Moto 2 fastest lap",1],["moto1Winner","Moto 1 winner",3],["moto2Winner","Moto 2 winner",3]]};
  }
  if(series==="MXON"){
   const phase=scorePhaseOptions().includes(scoringPhase)?scoringPhase:scorePhaseOptions()[0];
@@ -960,7 +960,7 @@ function scoreFormatConfig(){
 function updateScoreModeControls(){
  const series=$("scoreSeries")?.value||"SMX",smx=series==="SMX",isF1=series==="F1",wrap=$("scoreSmxEventTypeWrap"),supercrossFormatWrap=$("scoreSmxSupercrossFormatWrap"),supercrossFormat=$("scoreSmxSupercrossFormat"),raceSizeWrap=$("scoreRaceSizeWrap"),raceSizeSelect=$("scoreRaceSize"),tabs=$("scoreMotoTabs"),note=$("scoreFormatInfo");
  if(wrap)wrap.hidden=!smx;
- const isSupercross=smx&&currentSmxEventType()==="Supercross";
+ const smxEventType=smx?currentSmxEventType():"",isSupercross=smx&&smxEventType==="Supercross",isSmxMainEvent=smx&&smxEventType==="SMX";
  if(supercrossFormatWrap)supercrossFormatWrap.hidden=!isSupercross;
  if(!isSupercross&&supercrossFormat)supercrossFormat.value="Standard";
  if(raceSizeSelect){
@@ -968,17 +968,16 @@ function updateScoreModeControls(){
   raceSizeSelect.replaceChildren(...choices.map(size=>new Option(`${size} ${isF1?"drivers":"riders"}`,String(size))));
   raceSizeSelect.value=choices.includes(Number(prior))?prior:String(defaultSize);
  }
- if(raceSizeWrap)raceSizeWrap.hidden=!(isSupercross||isF1);
+ if(raceSizeWrap)raceSizeWrap.hidden=!(isSupercross||isSmxMainEvent||isF1);
  normalizeScoringPhase();
  const phases=scorePhaseOptions();
  if(tabs){tabs.hidden=phases.length<2;tabs.innerHTML=phases.map(phase=>`<button aria-selected="${phase===scoringPhase?"true":"false"}" class="score-moto-tab ${phase===scoringPhase?"active":""}" data-score-phase="${esc(phase)}" role="tab" type="button">${esc(phase)}</button>`).join("");tabs.querySelectorAll("[data-score-phase]").forEach(button=>button.onclick=()=>{if(editingScoreGroupKey){$("scoreMessage").textContent="Finish or cancel the current scoring edit before switching scoring tabs.";return}scoringPhase=button.dataset.scorePhase;updateScoreModeControls();renderScoreEntryTable()})}
  const config=scoreFormatConfig();
  if(note){
   if(smx&&config.eventType==="Motocross")note.textContent=`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points but can still receive available bonuses.`;
-  else if(smx&&config.eventType==="SMX"&&config.multiplier>1)note.textContent=`SMX Round ${clean($("scoreRound")?.value)||selectedScoreScheduleEvent()?.round}: finish and bonus points are multiplied by ${config.multiplier}.`;
   else if(smx&&config.eventType==="Supercross"&&config.supercrossScoringFormat==="Triple Crown")note.textContent=`Triple Crown Supercross scoring: ${config.rowCount} rider slots. ${config.rowCount===22?"22-rider points: 25, 22, 20, 18, 17, then decrease by one through 22nd (0).":"The existing 20-rider points table is unchanged."} Bonuses remain: fastest qualifier +2; Race 1, Race 2, and Race 3 winner +3 each; Race 1, Race 2, and Race 3 fastest lap +1 each.`;
   else if(smx&&config.eventType==="Supercross")note.textContent=`Supercross scoring: ${config.rowCount} rider slots; ${config.rowCount===22?"25, 22, 20, 18, 17, then decrease by one through 22nd (0)":"the existing 20-rider points table"}. Bonuses remain: fastest qualifier +2, heat winner +3, fastest lap +1.`;
-  else if(smx&&config.eventType==="SMX")note.textContent="SMX scoring: 20 rider slots. Round 2 points are doubled and Round 3 points are tripled.";
+  else if(smx&&config.eventType==="SMX")note.textContent=`SMX main event: ${config.rowCount} rider slots; ${config.rowCount===22?"25, 22, 20, 18, 17, then decrease by one through 22nd (0)":"the existing 20-rider scoring table"}. ${config.multiplier>1?`Round ${clean($("scoreRound")?.value)||selectedScoreScheduleEvent()?.round} finish and bonus points are multiplied by ${config.multiplier}.`:"Round 2 points are doubled and Round 3 points are tripled."} Bonuses remain: fastest qualifier +2, Moto 1 / Moto 2 fastest lap +1 each, and Moto 1 / Moto 2 winner +3 each.`;
   else if($("scoreSeries")?.value==="MXGP"&&scoringPhase==="Qualifying Race")note.textContent="MXGP Qualifying Race: 10 points for 1st, decreasing by 1 point per position through 10th; 0 points for 11th–40th. No bonus points are applied.";
   else if($("scoreSeries")?.value==="MXON")note.textContent=scoringPhase.includes("Qualifying Race")?"MXON qualifying race: 10 points for 1st, decreasing by 1 point per place through 10th; 0 points for 11th–40th. Bonuses remain: fastest lap +1, Nation 1st Qualifying +3, Nation 2nd Qualifying +2, Nation 3rd Qualifying +1. Only athletes affiliated with the selected MXON class are available.":"MXON moto: 40 rider slots using MXGP moto finish points. Bonuses: fastest lap +1, Nation 1st +10, Nation 2nd +5, Nation 3rd +3. Only athletes affiliated with either selected MXON class are available.";
   else if(["Triple Crown Series","MXGP"].includes($("scoreSeries")?.value))note.textContent=$("scoreSeries")?.value==="MXGP"?`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Fastest lap +1.`:`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Moto 1 bonuses: fastest qualifier +2 and fastest lap +1; Moto 2 bonus: fastest lap +1.`;
