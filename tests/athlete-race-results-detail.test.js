@@ -72,7 +72,15 @@ assert.match(app, /riderTeamColorAtScoring:athleteSidebarColor\(x\.a\)/, "new sc
 assert.match(app, /riderNumberPlateBackgroundAtScoring:colors\[0\]/, "new scores snapshot the actual number-plate background color");
 assert.match(server, /api\/public\/race-results/, "the public API exposes the race result drilldown");
 assert.doesNotMatch(app.match(/function historicalTeamColorHTML\(record\)\{([\s\S]*?)\n\}/)?.[1] || "", /esc\(record\?\.riderRaceTeam/, "race team names are not displayed in the color-banner component");
-assert.match(app, /table\(\["Athlete","Series","Manufacturer","Season Points","Fantasy Team"\]/, "the Athlete directory does not show a Race Team column");
+const profileRenderer = app.slice(app.indexOf("function openAthleteDetail("), app.indexOf("function athleteResultDateValue("));
+assert.match(profileRenderer, /athleteBannerHTML\(a\)/, "the athlete profile uses the series-aware top banner");
+const athleteBannerHelper = app.match(/function athleteBannerHTML\(athlete\)\{([^\n]+)\}/)?.[1] || "";
+assert.match(athleteBannerHelper, /isTeamColorSeries\(athlete\).*raceTeamBannerHTML/, "F1 and MotoGP profiles use their race-team banner");
+assert.match(athleteBannerHelper, /manufacturerBannerHTML/, "other athlete profiles retain the manufacturer banner");
+const athleteListRenderer = app.match(/function renderAthletes\(\)\{([\s\S]*?)\nlet activeDirectoryPage/)?.[1] || "";
+assert.match(athleteListRenderer, /table\(\["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"\]/, "the All Athletes table restores its Race Team column");
+assert.match(athleteListRenderer, /esc\(a\.raceTeam\|\|"—"\)/, "the All Athletes table displays each athlete's race team");
+assert.match(app, /table\(\["Position","Athlete","Team Colors","Brand","Bonuses","Finish Points","Bonus Points","Total Points"\]/, "the historical race-results table keeps team names hidden and shows colors instead");
 
 const page = fs.readFileSync(require.resolve("../athletes.html"), "utf8");
 assert.match(page, /data-page="athletes"/, "feature runs on the Athletes tab");
