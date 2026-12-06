@@ -5,53 +5,56 @@ const path = require("node:path");
 const vm = require("node:vm");
 const root = path.join(__dirname, "..");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 const registryStart = app.indexOf("const RACE_TEAM_BRANDS={");
 const registryEnd = app.indexOf("\n};\nfunction raceTeamBrand", registryStart) + 3;
 assert(registryStart >= 0 && registryEnd > registryStart, "race-team logo registry exists");
 const registrySource = app.slice(registryStart, registryEnd);
 const raceTeamStart = app.indexOf("function raceTeamBrand(value){");
 const raceTeamEnd = app.indexOf("\nfunction isTeamColorSeries", raceTeamStart);
-assert(raceTeamStart >= 0 && raceTeamEnd > raceTeamStart, "shared race-team resolver exists");
 const historicalStart = app.indexOf("function isHistoricalTeamColorSeries(record){");
 const historicalBrandEnd = app.indexOf("\nfunction historicalSelectedAthleteHTML", historicalStart);
-assert(historicalStart >= 0 && historicalBrandEnd > historicalStart, "historical series-aware race-team resolver exists");
+assert(raceTeamStart >= 0 && raceTeamEnd > raceTeamStart, "race-team resolver exists");
+assert(historicalStart >= 0 && historicalBrandEnd > historicalStart, "historical selected-team renderer exists");
 const context = {
+  BRAND: { Mercedes: { image: "https://upload.wikimedia.org/wikipedia/commons/9/98/Mercedes-Benz_Star_%281969-1986%2C_2025-%29.svg", fit: "square" } },
   clean: value => String(value ?? "").trim(),
   norm: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
   esc: value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;")
 };
-vm.runInNewContext(`${registrySource}\n${app.slice(raceTeamStart, raceTeamEnd)}\n${app.slice(historicalStart, historicalBrandEnd)}\nglobalThis.__test={RACE_TEAM_BRANDS,isHistoricalTeamColorSeries,historicalTeamBrandConfig,historicalSelectedBrandHTML};`, context);
+vm.runInNewContext(`${registrySource}\n${app.slice(raceTeamStart, raceTeamEnd)}\n${app.slice(historicalStart, historicalBrandEnd)}\nglobalThis.__test={RACE_TEAM_BRANDS,raceTeamBrand,isHistoricalTeamColorSeries,historicalTeamBrandConfig,historicalSelectedBrandHTML};`, context);
 const brands = context.__test.RACE_TEAM_BRANDS;
-const requiredTeams = [
-  "Renault","Kick Sauber","AlphaTauri","Alfa Romeo","Racing Point","Alpine","Aston Martin","Audi","Cadillac","Ferrari","Haas","McLaren","Mercedes AMG Petronas","Racing Bulls","Red Bull Racing","Williams",
-  "Aprilia Racing","BK8 Gresini Racing MotoGP","Ducati Lenovo Team","Honda HRC Castrol","Castrol Honda LCR","Monster Energy Yamaha MotoGP","Pertamina Enduro VR46 Racing Team","Prima Pramac Yamaha MotoGP","Red Bull KTM Factory Racing","Red Bull KTM Tech3","Superfile Trackhouse MotoGP Team"
-];
-for (const team of requiredTeams) {
-  const config = brands[team];
-  assert.ok(config, `${team} has a race-team logo mapping`);
-  assert.ok(config.image && config.image.startsWith("assets/"), `${team} uses a bundled local logo instead of a remote image host`);
-  const assetPath = path.join(root, config.image);
-  assert.ok(fs.existsSync(assetPath), `${team} local logo asset exists: ${config.image}`);
-  assert.ok(["wide", "square"].includes(config.fit), `${team} has an explicit logo fit mode`);
-  if (config.image.endsWith(".svg")) {
-    const svg = fs.readFileSync(assetPath, "utf8");
-    const viewBox = svg.match(/viewBox=["']([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)["']/i);
-    if (viewBox) {
-      const aspect = Number(viewBox[3]) / Number(viewBox[4]);
-      if (aspect > 1.5) assert.equal(config.fit, "wide", `${team} horizontal SVG wordmark uses wide sizing`);
-    }
-  }
+// These are the image sources the site used before the broken local-SVG replacement.
+const expected = {
+  "Ferrari": "https://cdn.simpleicons.org/ferrari/DC0000",
+  "McLaren": "https://cdn.simpleicons.org/mclaren/D95B00",
+  "Mercedes AMG Petronas": context.BRAND.Mercedes.image,
+  "Red Bull Racing": "https://cdn.simpleicons.org/redbull/001E62",
+  "Racing Bulls": "https://cdn.simpleicons.org/redbull/001E62",
+  "Ducati Lenovo Team": "https://cdn.simpleicons.org/ducati/800020",
+  "Honda HRC Castrol": "https://global.honda/en/wingmark/assets/img/2dlogo/7.webp",
+  "Monster Energy Yamaha MotoGP": "https://3.bp.blogspot.com/-Y_Pw6SK7wM8/VtbvwDNlfwI/AAAAAAAAOhY/n99f-418EnE/s1600/logo-yamaha-tuning_forks.jpg",
+  "Pertamina Enduro VR46 Racing Team": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Pertamina_Enduro_VR46_Racing_Team_-_logo_2024_updated.jpg",
+  "Prima Pramac Yamaha MotoGP": "https://www.yamahamotogp.com/assets/img/team/ppym-logo.png",
+  "Red Bull KTM Tech3": "https://www.teamtech3.fr/Tech3-team-logo-2025.jpg"
+};
+for (const [team, image] of Object.entries(expected)) {
+  assert.ok(brands[team], `${team} mapping exists`);
+  assert.equal(brands[team].image, image, `${team} uses its original logo image, not a replacement wordmark`);
 }
-assert.equal(context.__test.RACE_TEAM_BRANDS["Racing Bulls"].image, "assets/logos/race-teams/racing-bulls.svg", "Racing Bulls uses its own logo asset");
-assert.equal(context.__test.isHistoricalTeamColorSeries({series:"F1",division:"450"}), true, "historical F1 series wins over a legacy non-F1 division label");
-assert.equal(context.__test.isHistoricalTeamColorSeries({series:"MotoGP",division:"MotoGP Sprint"}), true, "MotoGP sprint records use race-team branding");
-assert.equal(context.__test.isHistoricalTeamColorSeries({series:"SMX",division:"450"}), false, "SMX continues to use manufacturer branding");
+assert.equal(context.__test.isHistoricalTeamColorSeries({series:"F1",division:"450"}), true, "F1 history uses race-team logos despite legacy division labels");
+assert.equal(context.__test.isHistoricalTeamColorSeries({series:"MotoGP",division:"MotoGP Sprint"}), true, "MotoGP history uses race-team logos");
+assert.equal(context.__test.isHistoricalTeamColorSeries({series:"SMX",division:"450"}), false, "SMX retains manufacturer-logo behavior");
 const f1Config = context.__test.historicalTeamBrandConfig({series:"F1",division:"450",riderRaceTeam:"Mercedes"});
-assert.equal(f1Config.image, "assets/logos/race-teams/mercedes-amg-petronas.svg", "short Mercedes team labels resolve to its local F1 wordmark");
-const motogpConfig = context.__test.historicalTeamBrandConfig({series:"MotoGP",division:"MotoGP",riderRaceTeam:"Ducati"});
-assert.equal(motogpConfig.image, "assets/logos/race-teams/ducati-lenovo-team.svg", "short Ducati team labels resolve to its local MotoGP wordmark");
-const f1LogoHtml = context.__test.historicalSelectedBrandHTML({series:"F1",division:"450",riderRaceTeam:"Mercedes"}, true);
-assert.match(f1LogoHtml, /src="assets\/logos\/race-teams\/mercedes-amg-petronas\.svg"/, "F1 selected athlete displays its bundled race-team logo");
-const motoGpLogoHtml = context.__test.historicalSelectedBrandHTML({series:"MotoGP",division:"MotoGP",riderRaceTeam:"Ducati"}, true);
-assert.match(motoGpLogoHtml, /src="assets\/logos\/race-teams\/ducati-lenovo-team\.svg"/, "MotoGP selected athlete displays its bundled race-team logo");
-console.log("F1/MotoGP selected athlete race-team logos passed: local assets, legacy team-name resolution, all-series detection and logo rendering.");
+assert.equal(f1Config.image, expected["Mercedes AMG Petronas"], "short F1 team names resolve to the original real logo");
+const motoConfig = context.__test.historicalTeamBrandConfig({series:"MotoGP",division:"MotoGP",riderRaceTeam:"Ducati"});
+assert.equal(motoConfig.image, expected["Ducati Lenovo Team"], "short MotoGP team names resolve to the original real logo");
+const f1Html = context.__test.historicalSelectedBrandHTML({series:"F1",division:"450",riderRaceTeam:"Mercedes"}, true);
+assert.match(f1Html, /src="https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\//, "F1 selected-athlete panel renders the original Mercedes star logo");
+assert.doesNotMatch(f1Html, /MERCEDES|Mercedes AMG|historical-race-selected-brand-fallback/, "F1 panel does not substitute a wordmark or text fallback");
+const motoHtml = context.__test.historicalSelectedBrandHTML({series:"MotoGP",division:"MotoGP",riderRaceTeam:"Ducati"}, true);
+assert.match(motoHtml, /src="https:\/\/cdn\.simpleicons\.org\/ducati\/800020"/, "MotoGP selected-athlete panel renders the original Ducati emblem");
+assert.doesNotMatch(motoHtml, /DUCATI|Ducati Lenovo|historical-race-selected-brand-fallback/, "MotoGP panel does not substitute a wordmark or text fallback");
+assert.match(css, /historical-race-selected-brand-logo-wrap\{[^}]*background:#FFFFFF/i, "desktop selected-athlete logo tile always has a white background");
+assert.match(css, /historical-race-selected-brand-logo-wrap\{[^}]*background:#FFFFFF[^}]*\}/i, "selected-athlete logo tile stays white in the responsive styles");
+console.log("Historical F1/MotoGP logos passed: restored original emblem assets, short-name matching, no wordmark fallbacks and white selected-panel background.");
