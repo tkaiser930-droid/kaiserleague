@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const bootstrap = fs.readFileSync(path.join(root, "bootstrap.js"), "utf8");
 
-async function runBootstrap(fetchImpl) {
+async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, setItem() {}, removeItem() {} }) {
   const nodes = [];
   const body = {
     prepend(node) { nodes.push(node); },
@@ -25,7 +25,7 @@ async function runBootstrap(fetchImpl) {
   const window = { addEventListener() {} };
   vm.runInNewContext(bootstrap, {
     window, document,
-    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    localStorage: storage,
     fetch: fetchImpl,
     console: { warn() {}, error() {}, log() {} },
     Date, Promise, Set, JSON, Object, Number, String, URL,
@@ -57,16 +57,16 @@ async function runBootstrap(fetchImpl) {
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-scoring-edit-save-20261205a/,
+      assert.match(html, /bootstrap\.js\?v=kf-score-quota-safe-20261205a/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-scoring-edit-save-20261205a/,
+  assert.match(bootstrap, /app\.js\?v=kf-score-quota-safe-20261205a/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
   assert.match(bootstrap, /fetchJson\(yearUrl\("\/api\/state\/"/, "GitHub writes should use the bounded retry wrapper");
-  assert.match(bootstrap, /status.build !== "kf-scoring-edit-save-20261205a"/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /status.build !== "kf-score-quota-safe-20261205a"/, "an older cached server deployment must not be accepted as connected");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(app, /reportStatus\(text,state,statusTicket\)/, "a failed live status probe must update the header through the authoritative status helper");
   assert.match(app, /!info\.writeReady\|\|!storageVerified/, "manual actions must be disabled when the active GitHub file cannot be verified");
@@ -78,7 +78,7 @@ async function runBootstrap(fetchImpl) {
   // direct GitHub probe reports an outage.
   const unavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-scoring-edit-save-20261205a", error: "Could not reach api.github.com" }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-score-quota-safe-20261205a", error: "Could not reach api.github.com" }) };
     }
     throw new Error(`Unexpected request after failed live GitHub probe: ${url}`);
   });
@@ -91,7 +91,7 @@ async function runBootstrap(fetchImpl) {
   // the selected season state through the same Node service.
   const stateApiUnavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-scoring-edit-save-20261205a", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-score-quota-safe-20261205a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state")) throw new TypeError("Failed to fetch season state");
     throw new Error(`Unexpected request after state API failure: ${url}`);
@@ -114,7 +114,7 @@ async function runBootstrap(fetchImpl) {
       json: async () => value
     });
     if (parsed.pathname === "/api/github/status" && method === "GET") {
-      return jsonResponse({ configured: true, verified: true, build: "kf-scoring-edit-save-20261205a", activeYear: 2027, statusYear: 2027 });
+      return jsonResponse({ configured: true, verified: true, build: "kf-score-quota-safe-20261205a", activeYear: 2027, statusYear: 2027 });
     }
     if (parsed.pathname === "/api/state" && method === "GET") {
       return jsonResponse({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
@@ -136,7 +136,55 @@ async function runBootstrap(fetchImpl) {
   assert.ok(Buffer.byteLength(capturedScoreSave.body, "utf8") > 64 * 1024, "the regression payload must exceed the browser keepalive body limit");
   assert.notEqual(capturedScoreSave.keepalive, true, "large league saves must not use fetch keepalive, which browsers reject above their small body quota");
 
-  console.log("Storage diagnostics tests passed: live GitHub and season-state verification, cached-state false-positive prevention, retries, cache-busting, and large score-save payloads.");
+  // Existing score history can exceed the browser's quota for a single
+  // localStorage item. Scoring edits must still reach the server without
+  // attempting to create the oversized scoped or compatibility mirror.
+  const quotaValues = new Map();
+  const quotaAttempts = [];
+  const quotaStorage = {
+    getItem(key) { return quotaValues.has(key) ? quotaValues.get(key) : null; },
+    setItem(key, value) {
+      if (String(key).includes("kaiserFantasyScores")) {
+        quotaAttempts.push(String(key));
+        throw new Error("QuotaExceededError: scoring history exceeded localStorage quota");
+      }
+      quotaValues.set(String(key), String(value));
+    },
+    removeItem(key) { quotaValues.delete(String(key)); }
+  };
+  let quotaSavePayload = null;
+  let rejectFirstQuotaSave = true;
+  const quotaSafe = await runBootstrap(async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-score-quota-safe-20261205a", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "PUT") {
+      if (rejectFirstQuotaSave) {
+        rejectFirstQuotaSave = false;
+        return { ok: false, status: 409, headers: { get: () => "application/json" }, json: async () => ({ error: "Simulated commit conflict; retry the edit." }) };
+      }
+      quotaSavePayload = JSON.parse(options.body);
+      return json({ ok: true, applied: true, savedAt: Date.now(), storage: "GitHub", seasonYear: 2027 });
+    }
+    throw new Error(`Unexpected quota-safe storage request: ${method} ${parsed.pathname}`);
+  }, quotaStorage);
+  const beyondQuotaScores = Array.from({ length: 4200 }, (_, index) => ({
+    id: `large-score-${index}`, riderName: `Athlete ${index % 200}`,
+    event: `Season event ${index % 35}`, details: "historical-scoring-record-".repeat(12)
+  }));
+  await assert.rejects(quotaSafe.window.KFStorage.writeLarge("kaiserFantasyScores", beyondQuotaScores), /Simulated commit conflict/, "a failed direct save is surfaced to the scoring editor");
+  assert.equal(quotaSafe.window.KFStorage.pendingWrites, 1, "the unsaved large scoring collection remains marked for retry after a server failure");
+  assert.equal(quotaSafe.window.KFStorage.read("kaiserFantasyScores").length, beyondQuotaScores.length, "the complete failed edit remains available in the current page's working copy");
+  await quotaSafe.window.KFStorage.writeLarge("kaiserFantasyScores", beyondQuotaScores);
+  assert.ok(quotaSavePayload, "a scoring payload larger than the localStorage quota is still sent to the GitHub-backed API on retry");
+  assert.equal(quotaSavePayload.value.length, beyondQuotaScores.length, "the full scoring collection is committed without truncation after retry");
+  assert.deepEqual(Array.from(quotaSafe.window.KFStorage.read("kaiserFantasyScores"), row => row.id), Array.from(beyondQuotaScores, row => row.id), "the in-page scoring view reads the complete memory-backed saved collection");
+  assert.deepEqual(quotaAttempts, [], "the scoring collection never attempts a localStorage setItem, avoiding the quota failure entirely");
+  assert.equal(quotaSafe.window.KFStorage.pendingWrites, 0, "a confirmed large scoring retry clears its pending marker");
+
+  console.log("Storage diagnostics tests passed: live GitHub and season-state verification, cached-state false-positive prevention, retries, cache-busting, large score-save payloads, and localStorage-quota-safe scoring commits and failure/retry retention.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

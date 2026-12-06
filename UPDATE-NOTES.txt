@@ -378,7 +378,7 @@ Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
 - Loading result positions into the Triple Crown Supercross scoring grid automatically checks the matching race-winner, race-fastest-lap, and fastest-qualifier bonus boxes for matched riders.
 - Standard Supercross heat-winner handling remains separate and unchanged.
 - Added parser / scoring-grid mapping regression tests using the Round 4 Houston 2026 250 CSV column layout.
-- Build ID: kf-scoring-edit-save-20261205a.
+- Build ID: kf-score-quota-safe-20261205a.
 
 Scoring edit save reliability fix (2026-12-05)
 - Scoring result edits now wait for the GitHub-backed storage queue to confirm the write before the commissioner form reports success.
@@ -387,5 +387,5 @@ Scoring edit save reliability fix (2026-12-05)
 - The scoring editor now refuses to submit an edit if the original result group cannot be found in the selected season.
 - Replacing an event removes only that result group and preserves all unrelated events, divisions, and scoring segments.
 - Added regression coverage for full-group replacement, unrelated result preservation, awaited remote confirmation, failed saves, and safe retries.
-- Build ID: kf-scoring-edit-save-20261205a.
+- Build ID: kf-score-quota-safe-20261205a.
 - Validation: npm run check passed. The optional MotoGP PDF integration test was skipped locally because pdfjs-dist is not installed; it is declared in package.json for deployment installation.

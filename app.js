@@ -20,7 +20,7 @@ let draftOrderEditorRoom="",draftOrderEditorKeys=[],commissionerDataTabInitializ
 let draftProjectionCache=new Map(),draftProjectionPending=new Map(),activeDraftTab="draft";
 let selectedSeasonYear=Number(window.KFStorage?.seasonYear||2027),commissionerSeasonMeta={};
 const activeSeasonYear=()=>String(window.KFStorage?.activeYear||2027);
-const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},write=(k,v)=>{if(window.KFStorage&&typeof window.KFStorage.write==="function")window.KFStorage.write(k,v);else localStorage.setItem(k,JSON.stringify(v))};
+const read=(k,d)=>{try{const value=window.KFStorage?.read?.(k);if(value!==null&&value!==undefined)return value;return JSON.parse(localStorage.getItem(k))??d}catch{return d}},write=(k,v)=>{if(window.KFStorage&&typeof window.KFStorage.write==="function"){if(k===K.S&&typeof window.KFStorage.writeLarge==="function"){const task=window.KFStorage.writeLarge(k,v);task?.catch?.(()=>{});return task}return window.KFStorage.write(k,v)}else localStorage.setItem(k,JSON.stringify(v))};
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();
 function raceNumberValue(a){const raw=clean(a?.number??a?.riderNumber??"").replace(/^#+/,"").trim(),match=raw.match(/\d+/);return match?Number(match[0]):Number.POSITIVE_INFINITY}
 function compareRiderNumbers(a,b){const an=raceNumberValue(a),bn=raceNumberValue(b);if(an!==bn)return an<bn?-1:1;return clean(a?.number??a?.riderNumber??"").localeCompare(clean(b?.number??b?.riderNumber??""),undefined,{numeric:true,sensitivity:"base"})||cls(a).localeCompare(cls(b))||name(a).localeCompare(name(b))}
@@ -1354,12 +1354,14 @@ function replaceScoredResultGroup(currentScores,groupKey,records){
  return [...retained,...records];
 }
 async function persistScoringResults(nextScores){
- write(K.S,nextScores);
  if(window.KFStorage?.mode==="server"){
+  if(typeof window.KFStorage.writeLarge==="function")return await window.KFStorage.writeLarge(K.S,nextScores);
+  write(K.S,nextScores);
   if(typeof window.KFStorage.flush!=="function")throw new Error("GitHub storage is connected, but the save-confirmation function is unavailable. Refresh the site and try again.");
   await window.KFStorage.flush();
   return "server";
  }
+ write(K.S,nextScores);
  return window.KFStorage?.mode||"browser";
 }
 function scoredGroups(){const map=new Map();scores().forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});return [...map.values()]}
@@ -1389,11 +1391,11 @@ async function submitRaceResults(e){
   const locallyStored=scores().some(record=>String(record.resultGroupId||"")===String(groupId));
   editingScoreGroupKey=locallyStored?`id:${groupId}`:originalEditKey;
   if(locallyStored){$("scoreSubmitButton").textContent="Retry Save Scoring Changes";$("cancelScoreEdit").hidden=false;}
-  msg.textContent=`Scoring save was not confirmed: ${error?.message||"GitHub could not confirm the change."} ${locallyStored?"Your edited results remain in this browser copy. Retry Save Scoring Changes to commit this same event without creating duplicates.":"The previous saved results remain unchanged. Check the connection and try again."}`;
+  msg.textContent=`Scoring save was not confirmed: ${error?.message||"GitHub could not confirm the change."} ${locallyStored?"Your edited results remain in this page’s working copy. Retry Save Scoring Changes without refreshing or closing the page to commit this same event without creating duplicates.":"The previous saved results remain unchanged. Check the connection and try again."}`;
   return;
  }finally{if(button)button.disabled=false;}
  const wasEditing=!!originalEditKey;editingScoreGroupKey=null;$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;
- const saveNote=savedMode==="server"?"GitHub confirmed the save.":"This change is saved in this browser only; reconnect GitHub storage to publish it.";
+ const saveNote=savedMode==="server"?"GitHub confirmed the save.":"This change is held only in this page’s working copy; reconnect GitHub storage and save it before refreshing or closing the page.";
  msg.textContent=wasEditing?`Updated ${event}${round?` · Round ${round}`:""}${config.phase?` · ${config.phase}`:""}. Replaced previous results for ${records.length} rider${records.length===1?"":"s"}. Team attribution for previously scored riders was preserved. ${saveNote}`:`Recorded ${records.length} rider result${records.length===1?"":"s"} for ${config.eventType||series}${config.phase?` · ${config.phase}`:""}. Selected rostered riders earned fantasy-team points based on ownership at submission; free-agent results are saved but are not assigned to a fantasy team's total. ${saveNote}`;
  renderScoreEntryTable();renderComm();refresh();
 }
@@ -1792,7 +1794,7 @@ function dataInit(){
  const status=$("dataModeDetail"),message=$("dataMessage");
  const mode=window.KFStorage?.mode||"browser",storageError=window.KFStorage?.lastError?.message||"",pendingWrites=Number(window.KFStorage?.pendingWrites||0);
  if(status){const available=mode==="server"&&!storageError&&pendingWrites===0;status.textContent=available?"Connected":pendingWrites>0?"Saving changes to GitHub…":`Unavailable: ${storageError||"browser copy retained; reconnecting automatically."}`;status.className=available?"storage-detail good":"storage-detail warn";}
- const showCount=()=>{const target=$("dataCategoryCount");if(!target)return;const keys=["kaiserFantasyAthletes","kaiserFantasyTeams","kaiserFantasyScores","kaiserFantasyTrades","kaiserFantasyDraftState","kaiserFantasyDraftSettings","kaiserFantasySchedule"];const count=keys.filter(k=>localStorage.getItem(k)!==null).length;target.textContent=`${count} of ${keys.length} data categories currently have saved records.`};showCount();
+ const showCount=()=>{const target=$("dataCategoryCount");if(!target)return;const keys=["kaiserFantasyAthletes","kaiserFantasyTeams","kaiserFantasyScores","kaiserFantasyTrades","kaiserFantasyDraftState","kaiserFantasyDraftSettings","kaiserFantasySchedule"];const count=keys.filter(k=>(window.KFStorage?.read?.(k)??localStorage.getItem(k))!==null).length;target.textContent=`${count} of ${keys.length} data categories currently have saved records.`};showCount();
  $("saveDataNow")?.addEventListener("click",async()=>{if(!window.KFStorage){message.textContent="Storage helper is unavailable. Refresh this page.";return}try{await window.KFStorage.flush();message.textContent=window.KFStorage.mode==="server"?`All pending changes have been committed to ${window.KFStorage.location||"the GitHub repository"}.`:"Browser data is saved in this browser, but GitHub is not connected. Download a JSON backup or reconnect to the GitHub-backed site.";showCount()}catch(err){message.textContent="Save failed: "+err.message}});
  $("exportData")?.addEventListener("click",async()=>{try{const state=await window.KFStorage.exportState();const backup={format:"kaiser-family-fantasy-smx-backup-v1",exportedAt:new Date().toISOString(),state};const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`kaiser-fantasy-backup-${window.KFStorage?.seasonYear||activeSeasonYear()}-${localDateISO()}.json`;a.click();URL.revokeObjectURL(url);message.textContent=window.KFStorage?.lastExportUsedBrowserCopy?"Backup downloaded from this browser's retained copy because the latest GitHub save could not be read."+ (window.KFStorage?.lastError?" GitHub error: "+window.KFStorage.lastError.message:" "):"Backup downloaded from the latest available league data."}catch(err){message.textContent="Could not create backup: "+err.message}});
  $("importData")?.addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const parsed=JSON.parse(await file.text()),state=parsed.state||parsed;if(!state||typeof state!=="object"||Array.isArray(state))throw new Error("This file is not a valid league backup.");if(!confirm("Replace the current league data with this backup? The current data will be overwritten.")){e.target.value="";return}await window.KFStorage.replaceState(state);message.textContent=`Season ${window.KFStorage?.seasonYear||activeSeasonYear()} backup restored. Reloading the website…`;setTimeout(()=>location.reload(),250)}catch(err){message.textContent="Import failed: "+err.message}finally{e.target.value=""}});
