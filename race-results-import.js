@@ -391,6 +391,18 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     ...column,
     raceNumber: Number(column.normalized.match(/^race([1-3])(?:fastestlap|fastlap|bestlap)$/)?.[1] || 0)
   })).filter(column => column.raceNumber);
+  // SMX main-event CSV exports can identify each moto's winner and fastest lap
+  // independently with fields such as moto1_win / moto2_win and
+  // moto1_fastest_lap / moto2_fastest_lap. These are distinct from the
+  // race_1_* / race_2_* fields used by Triple Crown Supercross.
+  const motoWinnerColumns = normalizedColumns.map(column => ({
+    ...column,
+    motoNumber: Number(column.normalized.match(/^moto([12])(?:win|winner|victory)$/)?.[1] || 0)
+  })).filter(column => column.motoNumber);
+  const motoFastestLapColumns = normalizedColumns.map(column => ({
+    ...column,
+    motoNumber: Number(column.normalized.match(/^moto([12])(?:fastestlap|fastlap|bestlap)$/)?.[1] || 0)
+  })).filter(column => column.motoNumber);
   const heatNumberIndex = findColumn(headers, [/^heat$/, /^heatnumber$/, /^heatnum$/, /^heatno$/, /^heatname$/, /^heatsession$/]);
   // F1 exports use phase-specific marker columns. Grand Prix exports use
   // race_fastest_qualifier / race_fastest_lap; Sprint exports use
@@ -419,6 +431,8 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
   const fastestLaps = [];
   const raceWinners = [];
   const raceFastestLaps = [];
+  const motoWinners = [];
+  const motoFastestLaps = [];
 
   for (let sourceOrder = 0; sourceOrder < rawRows.length - headerIndex - 1; sourceOrder++) {
     const cells = rawRows[headerIndex + 1 + sourceOrder] || [];
@@ -451,6 +465,16 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
         raceFastestLaps.push({ name: rider.name, number: rider.number, position: rider.position, raceNumber: column.raceNumber, raceLabel: `Race ${column.raceNumber}` });
       }
     }
+    for (const column of motoWinnerColumns) {
+      if (csvFlagIsSet(cells[column.index])) {
+        motoWinners.push({ name: rider.name, number: rider.number, position: rider.position, motoNumber: column.motoNumber, motoLabel: `Moto ${column.motoNumber}` });
+      }
+    }
+    for (const column of motoFastestLapColumns) {
+      if (csvFlagIsSet(cells[column.index])) {
+        motoFastestLaps.push({ name: rider.name, number: rider.number, position: rider.position, motoNumber: column.motoNumber, motoLabel: `Moto ${column.motoNumber}` });
+      }
+    }
   }
 
   return {
@@ -467,7 +491,9 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     fastestLap: fastestLaps[0] || null,
     fastestLaps,
     raceWinners,
-    raceFastestLaps
+    raceFastestLaps,
+    motoWinners,
+    motoFastestLaps
   };
 }
 
@@ -2788,7 +2814,7 @@ async function resolveF1ArchiveUrl(archiveUrl, context = {}) {
 
 async function fetchOfficialResults({ url: inputUrl, series, division, csv, csvName, event, round, eventDate, eventLocation, eventType, eventTypeDetail, phase, supercrossFormat } = {}) {
   if (!OFFICIAL_HOSTS_BY_SERIES[series]) throw new Error("Choose a supported racing series before importing results.");
-  const options = { series, division, phase };
+  const options = { series, division, phase, eventType };
   if (series === "SMX" && !divisionKey(division)) throw new Error("Choose either the 250 or 450 class before importing SMX results.");
   if (series === "Triple Crown Series" && !tcsDivisionKey(division)) throw new Error("Choose CAN 250 or CAN 450 before importing Triple Crown Series results.");
   if (typeof csv === "string" && csv.trim()) {

@@ -49,7 +49,7 @@ const csv = [
   ]);
   assert.ok(assignments.every(item => item.name === "Haiden Deegan" && item.number === "1W"));
 
-  assert.match(app, /const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType\(\)==="Supercross"&&\$\("scoreSmxSupercrossFormat"\)\?\.value==="Triple Crown"/);
+  assert.match(app, /const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxType==="Supercross"&&\$\("scoreSmxSupercrossFormat"\)\?\.value==="Triple Crown"/);
   const qualifierRuleStart = app.indexOf("function shouldAutoSelectFastestQualifier(");
   const qualifierRuleEnd = app.indexOf("\nfunction ", qualifierRuleStart + 1);
   assert(qualifierRuleStart >= 0 && qualifierRuleEnd > qualifierRuleStart, "shared fastest-qualifier applicability rule exists");

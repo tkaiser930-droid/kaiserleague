@@ -1,4 +1,4 @@
-2026-12-05 — SMX main-event 20 / 22 rider field sizes (kf-smx-race-size-20261205a)
+2026-12-05 — SMX main-event 20 / 22 rider field sizes (kf-smx-main-event-csv-bonuses-20261206a)
 
 - Added a selectable 20- or 22-rider field size to the SMX main-event scoring format, matching the existing Supercross field-size selector.
 - The 20-rider format preserves the existing points table: 25, 22, 20, 18, 16, then decreasing by one through 20th.
@@ -7,7 +7,7 @@
 - Existing SMX bonuses remain unchanged: fastest qualifier +2, Moto 1 / Moto 2 fastest lap +1 each, and Moto 1 / Moto 2 winner +3 each. Round 2 and Round 3 multipliers remain in effect for finish and bonus points.
 - Standard and Triple Crown Supercross field-size behavior remains unchanged. F1 20 / 22 / 24 and Sprint scoring remain unchanged.
 - Added regression coverage for SMX 20 / 22 row counts, points, stored race size, bonus structure, and Round 2 / Round 3 multipliers.
-- Build ID: kf-smx-race-size-20261205a.
+- Build ID: kf-smx-main-event-csv-bonuses-20261206a.
 
 - Athlete race-results detail header now labels the count as “Athletes” beside the season year (for example, “2025 · 20 Athletes”).
 2026-12-05 MXON division number plates and champion treatment:
@@ -475,7 +475,7 @@ RENAULT DIAMOND PROPORTION REFINEMENT
 - Added Series, Division, and event-search filters above Previously Scored Events, with a clear-filters control, so commissioners can find scoring groups from each competition before editing.
 - F1 20-driver Grand Prix scoring now exactly matches the existing 20-rider Supercross table (25, 22, 20, 18, 16, then decreases by one through 20th). The F1 fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged. F1 Sprint remains 8–1 for the top eight; 22- and 24-driver Grand Prix scoring are unchanged.
 - Added regression coverage for championship scope isolation, correction of older out-of-scope historical plate colors, the scoring-history filters, and F1 20-driver finish points.
-- Build ID: kf-smx-race-size-20261205a.
+- Build ID: kf-smx-main-event-csv-bonuses-20261206a.
 
 
 - Expanded Reigning World Champion number-plate styling to MXGP, F1, and MotoGP. F1 and MotoGP champions now receive gold numbers on a black plate; their world-champion flag and plate colors are captured in scoring snapshots and restored in historical race results. The status remains excluded from SMX, Triple Crown Series, and MXON.
@@ -485,4 +485,15 @@ F1 CSV driver-number and bonus-header compatibility (2026-12-05)
 - Added race_fastest_qualifier and race_fastest_lap as recognized CSV bonus flags.
 - The uploaded 2025 Australian Grand Prix CSV now imports all 20 driver numbers, including NC drivers in their source order, and identifies Lando Norris (#4) for fastest qualifier (+3) and fastest lap (+1).
 - Added an exact uploaded-CSV regression fixture and F1 importer tests for CSV preview metadata / bonus detection.
-- Build ID: kf-smx-race-size-20261205a.
+- Build ID: kf-smx-main-event-csv-bonuses-20261206a.
+
+
+2026-12-06 — SMX main-event CSV bonus parsing and scoring-grid selection
+- Added support for the SMX main-event CSV marker columns `moto1_win`, `moto2_win`, `moto1_fastest_lap`, and `moto2_fastest_lap`, including equivalent normalized header spellings.
+- Kept Moto 1 / Moto 2 winner and fastest-lap awards separate and mapped them to the existing `moto1Winner`, `moto2Winner`, `moto1FastestLap`, and `moto2FastestLap` scoring controls.
+- SMX main-event CSV `fastest_qualifier` now automatically selects the existing +2 fastest-qualifier bonus.
+- The import preview lists detected SMX moto bonuses before results are loaded.
+- Added the exact uploaded Columbus 2026 450 SMX CSV as a regression fixture: 22 riders, Haiden Deegan (#38) for both moto wins / fastest qualifier / Moto 1 fastest lap, and Ken Roczen (#94) for Moto 2 fastest lap.
+- Existing Supercross heat / Triple Crown race markers, Motocross qualifier flow, and F1 / MotoGP imports remain separate.
+- Build ID: kf-smx-main-event-csv-bonuses-20261206a.
+- Validation: `npm run check` passed; the optional MotoGP PDF integration test was skipped locally because `pdfjs-dist` is installed by deployment.

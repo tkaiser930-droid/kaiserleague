@@ -1280,6 +1280,16 @@ function tripleCrownCsvBonusAssignments(importMeta){
  }
  return assignments;
 }
+function smxMainEventCsvBonusAssignments(importMeta){
+ const assignments=[];
+ for(const result of Array.isArray(importMeta?.motoWinners)?importMeta.motoWinners:[]){
+  const motoNumber=Number(result.motoNumber);if(motoNumber>=1&&motoNumber<=2)assignments.push({bonusKey:`moto${motoNumber}Winner`,motoNumber,kind:"winner",name:result.name||"",number:result.number||"",position:result.position||0});
+ }
+ for(const result of Array.isArray(importMeta?.motoFastestLaps)?importMeta.motoFastestLaps:[]){
+  const motoNumber=Number(result.motoNumber);if(motoNumber>=1&&motoNumber<=2)assignments.push({bonusKey:`moto${motoNumber}FastestLap`,motoNumber,kind:"fastestLap",name:result.name||"",number:result.number||"",position:result.position||0});
+ }
+ return assignments;
+}
 function renderOfficialResultsPreview(){
  const preview=$("officialResultsImportPreview"),summary=$("officialResultsImportSummary"),el=$("officialResultsImportTable");if(!preview||!el)return;
  if(!officialImportRows.length){preview.hidden=true;summary.innerHTML="";el.innerHTML="";return}
@@ -1297,8 +1307,10 @@ function renderOfficialResultsPreview(){
  const heatWinnerWarning=Array.isArray(officialImportMeta?.heatWinnerErrors)&&officialImportMeta.heatWinnerErrors.length?`<span class="official-import-unmatched">Heat winner data incomplete: ${officialImportMeta.heatWinnerErrors.map(esc).join("; ")}</span>`:"";
  const tripleCrownAssignments=tripleCrownCsvBonusAssignments(officialImportMeta);
  const tripleCrownBonusLabel=tripleCrownAssignments.length?`<span class="official-import-match">Triple Crown CSV bonuses: ${tripleCrownAssignments.map(item=>`${esc(`Race ${item.raceNumber} ${item.kind==="winner"?"winner":"fastest lap"}`)} — ${esc(item.name)}${item.number?` (#${esc(item.number)})`:""}`).join("; ")}</span>`:"";
+ const smxMainEventAssignments=smxMainEventCsvBonusAssignments(officialImportMeta);
+ const smxMainEventBonusLabel=smxMainEventAssignments.length?`<span class="official-import-match">SMX moto CSV bonuses: ${smxMainEventAssignments.map(item=>`${esc(`${item.motoLabel||`Moto ${item.motoNumber}`} ${item.kind==="winner"?"winner":"fastest lap"}`)} — ${esc(item.name)}${item.number?` (#${esc(item.number)})`:""}`).join("; ")}</span>`:"";
  const ncCount=officialImportRows.filter(row=>row.status==="NC"||String(row.displayPosition||"").toUpperCase()==="NC").length;
- summary.innerHTML=`<span>Source: ${esc(sourceLabel)}</span>${divisionLabel?`<span class="official-import-match">Class: ${esc(divisionLabel)}</span>`:""}${sessionLabel?`<span>Session: ${esc(sessionLabel)}</span>`:""}${fastestQualifierLabel}${fastestQualifierWarning}${fastestLapLabel}${fastestLapWarning}${heatWinnerLabel}${heatWinnerWarning}${tripleCrownBonusLabel}<span>${officialImportRows.length} official rows</span>${ncCount?`<span class="official-import-match">${ncCount} NC driver${ncCount===1?"":"s"} retained in official order</span>`:""}<span class="official-import-match">${matched} matched</span><span class="official-import-blocked">${blocked} already scored</span><span class="official-import-unmatched">${unmatched} need attention</span>`;
+ summary.innerHTML=`<span>Source: ${esc(sourceLabel)}</span>${divisionLabel?`<span class="official-import-match">Class: ${esc(divisionLabel)}</span>`:""}${sessionLabel?`<span>Session: ${esc(sessionLabel)}</span>`:""}${fastestQualifierLabel}${fastestQualifierWarning}${fastestLapLabel}${fastestLapWarning}${heatWinnerLabel}${heatWinnerWarning}${tripleCrownBonusLabel}${smxMainEventBonusLabel}<span>${officialImportRows.length} official rows</span>${ncCount?`<span class="official-import-match">${ncCount} NC driver${ncCount===1?"":"s"} retained in official order</span>`:""}<span class="official-import-match">${matched} matched</span><span class="official-import-blocked">${blocked} already scored</span><span class="official-import-unmatched">${unmatched} need attention</span>`;
  el.innerHTML=table(["Pos","No.","Official rider / driver","Official team","Best lap","League match"],officialImportRows.map(row=>`<tr><td>${esc(row.displayPosition||row.position)}</td><td>${esc(row.number||"—")}</td><td>${esc(row.name)}</td><td>${esc(row.team||"—")}</td><td>${esc(row.bestLap||"—")}</td><td class="official-import-${row.match.state}">${esc(row.match.status)}</td></tr>`));
  renderBatchSeasonResultsTools();
 }
@@ -1337,7 +1349,7 @@ async function previewOfficialResults(){
 function shouldAutoSelectFastestQualifier(series,eventType,phase){
  if(["F1","MotoGP"].includes(series))return true;
  if(series!=="SMX")return false;
- if(eventType==="Supercross")return true;
+ if(eventType==="Supercross"||eventType==="SMX")return true;
  return eventType==="Motocross"&&phase==="Moto 1";
 }
 function applyOfficialResults(){
@@ -1362,8 +1374,10 @@ function applyOfficialResults(){
  if(fastestLapBonus&&!hasExplicitFastLap&&!hasSessionFastLapPdf){const lapRows=importedRows.filter(row=>row.match?.athlete&&row.match.state==="matched"&&row.bestLap&&Number.isFinite(parseLapTime(row.bestLap))).sort((a,b)=>parseLapTime(a.bestLap)-parseLapTime(b.bestLap));const fastest=lapRows[0];if(fastest&&gridRows.has(fastest.position)){const check=gridRows.get(fastest.position).querySelector(`[data-bonus="${fastestLapBonus[0]}"]`);if(check){check.checked=true;updateScoreRow(gridRows.get(fastest.position));fastestLapPreselected=true}}}
  // F1/MotoGP publish separate qualifying classifications; SMX Supercross and Motocross Moto 1 CSVs can carry an explicit fastest_qualifier marker.
  const selectedScoringSeries=$("scoreSeries")?.value;
- const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType()==="Supercross"&&$("scoreSmxSupercrossFormat")?.value==="Triple Crown";
- const standardSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType()==="Supercross"&&!tripleCrownSmxSupercross;
+ const currentSmxType=selectedScoringSeries==="SMX"?currentSmxEventType():"";
+ const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxType==="Supercross"&&$("scoreSmxSupercrossFormat")?.value==="Triple Crown";
+ const standardSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxType==="Supercross"&&!tripleCrownSmxSupercross;
+ const smxMainEvent=selectedScoringSeries==="SMX"&&currentSmxType==="SMX";
  const fastestQualifierBonus=config.bonuses.find(([key])=>key==="fastestQualifier");
  const officialFastestQualifiers=Array.isArray(officialImportMeta?.fastestQualifiers)&&officialImportMeta.fastestQualifiers.length?officialImportMeta.fastestQualifiers:(officialImportMeta?.fastestQualifier?[officialImportMeta.fastestQualifier]:[]);
  const fastestQualifierPreselected=[];
@@ -1389,6 +1403,19 @@ function applyOfficialResults(){
    const check=targetRow?.querySelector(`[data-bonus="${assignment.bonusKey}"]`);
    if(check){check.checked=true;updateScoreRow(targetRow);tripleCrownBonusesPreselected.push(`Race ${assignment.raceNumber} ${assignment.kind==="winner"?"winner":"fastest lap"}: ${assignment.name}`)}
    else tripleCrownBonusesNotOnGrid.push(`${assignment.name} (${assignment.bonusKey})`);
+  }
+ }
+ const smxMainEventBonusesPreselected=[];
+ const smxMainEventBonusesNotOnGrid=[];
+ if(smxMainEvent){
+  for(const assignment of smxMainEventCsvBonusAssignments(officialImportMeta)){
+   const matched=matchOfficialResultAthlete(assignment);
+   if(!matched.athlete||matched.state!=="matched"){smxMainEventBonusesNotOnGrid.push(`${assignment.name} (${assignment.bonusKey})`);continue}
+   const athleteId=id(matched.athlete);
+   const targetRow=[...gridRows.values()].find(row=>row.querySelector(".score-rider-select")?.value===athleteId);
+   const check=targetRow?.querySelector(`[data-bonus="${assignment.bonusKey}"]`);
+   if(check){check.checked=true;updateScoreRow(targetRow);smxMainEventBonusesPreselected.push(`${assignment.motoLabel||`Moto ${assignment.motoNumber}`} ${assignment.kind}: ${assignment.name}`)}
+   else smxMainEventBonusesNotOnGrid.push(`${assignment.name} (${assignment.bonusKey})`);
   }
  }
  let heatWinnersPreselected=[];
@@ -1435,7 +1462,8 @@ function applyOfficialResults(){
    :(officialImportMeta?.fastestLapError?(fastestLapPreselected?`The Fast Lap Rider PDF was unavailable (${officialImportMeta.fastestLapError}); the fastest lap was preselected using the session classification's best-lap times as a fallback. `:`The official session Fast Lap Rider data could not be read: ${officialImportMeta.fastestLapError} `):tripleCrownSmxSupercross?"":"Fastest-lap bonus may need manual selection if the official source did not provide it. ");
  const heatWinnerMessage=standardSmxSupercross?`${heatWinnersPreselected.length} heat-winner bonus${heatWinnersPreselected.length===1?" was":"es were"} preselected${heatWinnersPreselected.length?`: ${heatWinnersPreselected.join("; ")}`:""}. ${heatWinnersNotOnGrid.length?`Could not match to the loaded main-event grid: ${heatWinnersNotOnGrid.join(", ")}. `:""}${(officialImportMeta?.heatWinnerErrors||[]).length?`Heat lookup warnings: ${officialImportMeta.heatWinnerErrors.join("; ")}. `:""}`:"";
  const tripleCrownBonusMessage=tripleCrownSmxSupercross&&tripleCrownCsvBonusAssignments(officialImportMeta).length?`${tripleCrownBonusesPreselected.length} of ${tripleCrownCsvBonusAssignments(officialImportMeta).length} Triple Crown race bonuses were preselected${tripleCrownBonusesPreselected.length?`: ${tripleCrownBonusesPreselected.join("; ")}`:""}. ${tripleCrownBonusesNotOnGrid.length?`Could not match: ${tripleCrownBonusesNotOnGrid.join(", ")}. `:""}`:"";
- message.textContent=`Loaded ${loaded} driver position${loaded===1?"":"s"} into the scoring table. ${skipped} unmatched/already-scored rows, ${duplicate} duplicate driver rows and ${outOfRange} positions outside this scoring table were skipped. ${qualifierMessage}${fastestLapMessage}${heatWinnerMessage}${tripleCrownBonusMessage}Verify all bonuses and positions before recording results.`;
+ const smxMainEventBonusMessage=smxMainEvent&&smxMainEventCsvBonusAssignments(officialImportMeta).length?`${smxMainEventBonusesPreselected.length} of ${smxMainEventCsvBonusAssignments(officialImportMeta).length} SMX moto bonuses were preselected${smxMainEventBonusesPreselected.length?`: ${smxMainEventBonusesPreselected.join("; ")}`:""}. ${smxMainEventBonusesNotOnGrid.length?`Could not match: ${smxMainEventBonusesNotOnGrid.join(", ")}. `:""}`:"";
+ message.textContent=`Loaded ${loaded} driver position${loaded===1?"":"s"} into the scoring table. ${skipped} unmatched/already-scored rows, ${duplicate} duplicate driver rows and ${outOfRange} positions outside this scoring table were skipped. ${qualifierMessage}${fastestLapMessage}${heatWinnerMessage}${tripleCrownBonusMessage}${smxMainEventBonusMessage}Verify all bonuses and positions before recording results.`;
  $("scoreEntryTable")?.scrollIntoView({behavior:"smooth",block:"start"});
 }
 function clearOfficialResults(){officialImportRows=[];officialImportMeta=null;officialImportScopeSnapshot=null;batchTeamResearchResults=[];batchSeasonScopeSnapshot=null;if($("officialResultsUrl"))$("officialResultsUrl").value="";if($("officialResultsCsv"))$("officialResultsCsv").value="";if($("officialResultsImportMessage"))$("officialResultsImportMessage").textContent="Import preview cleared.";renderOfficialSourceHelp();renderOfficialResultsPreview()}

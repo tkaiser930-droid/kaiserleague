@@ -43,7 +43,8 @@ const csv = fs.readFileSync(csvPath, "utf8");
   assert.equal(shouldAutoSelect("SMX", "Supercross", ""), true, "standard and Triple Crown Supercross retain qualifier auto-selection");
   assert.equal(shouldAutoSelect("F1", "", "Grand Prix"), true, "F1 qualifier selection remains supported");
   assert.equal(shouldAutoSelect("MotoGP", "", "Grand Prix"), true, "MotoGP qualifier selection remains supported");
-  assert.equal(shouldAutoSelect("SMX", "SMX", ""), false, "non-Supercross, non-Motocross SMX events are not changed");
+  assert.equal(shouldAutoSelect("SMX", "SMX", ""), true, "SMX main events automatically select the CSV fastest qualifier");
+  assert.equal(shouldAutoSelect("SMX", "Other", ""), false, "unsupported SMX event formats remain unchanged");
   assert.match(app, /shouldAutoSelectFastestQualifier\(selectedScoringSeries,selectedScoringSeries==="SMX"\?currentSmxEventType\(\):"",scoringPhase\)/,
     "applyOfficialResults uses the tested applicability rule before checking the fastest-qualifier checkbox");
 
