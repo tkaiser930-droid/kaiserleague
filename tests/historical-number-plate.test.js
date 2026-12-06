@@ -27,6 +27,13 @@ assert.match(plate({ reigningWorldChampion: true }, "MXGP"), /--number-color:#00
 assert.match(plate({ reigningWorldChampion: true }, "F1"), /--number-color:#000000;--number-ink:#F2D16B/, "World Champion styling applies to F1 with gold numbers on black");
 assert.match(plate({ reigningWorldChampion: true }, "MotoGP"), /--number-color:#000000;--number-ink:#F2D16B/, "World Champion styling applies to MotoGP with gold numbers on black");
 assert.match(plate({ reigningWorldChampion: true }, "450"), /--number-color:#FFFFFF;--number-ink:#000000/, "World Champion status does not override SMX plates");
+for (const division of ["MXON MXGP", "MXON MX2", "MXON Open"]) {
+  const regularMxon = context.__test.numberHTML("5", "KTM", { class: division, nationality: "NZ" });
+  assert.match(regularMxon, /race-number-mxon-regular/, `${division} uses the regular MXON flag plate`);
+  assert.match(regularMxon, /🇳🇿/, `${division} uses the rider country flag as the plate background`);
+  assert.match(regularMxon, /race-number-mxon-regular-value[^>]*>5</, `${division} displays the assigned rider number`);
+  assert.doesNotMatch(regularMxon, /--number-color:/, `${division} does not fall back to the generic class plate colors`);
+}
 const historic = context.__test.athletePlateSnapshotFromRecord(
   { class: "450", pointsLeader: true, reigningSMXChampion: false, reigningTripleCrownChampion: false, reigningWorldChampion: false, raceTeam: "Current Team", manufacturer: "Honda" },
   { riderPointsLeaderAtScoring: false, riderSMXChampionAtScoring: true, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, riderRaceTeam: "Scoring Team", manufacturer: "KTM" }
@@ -103,11 +110,14 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.__test.numberPlateColors("KTM
 assert.deepEqual(JSON.parse(JSON.stringify(context.__test.numberPlateColors("KTM", { class: "MXON MXGP", reigningWorldChampion: true }))), ["#FFFFFF", "#000000"], "MXON MXGP retains black-on-white regardless of non-MXON champion statuses");
 assert.deepEqual(JSON.parse(JSON.stringify(context.__test.numberPlateColors("KTM", { class: "MXON Open" }))), ["#FFFFFF", "#000000"], "MXON Open uses black-on-white");
 const mxonMx2 = context.__test.numberHTML("84", "KTM", { class: "MXON MX2", manufacturer: "KTM" });
-assert.match(mxonMx2, /--number-color:#000000;--number-ink:#FFFFFF/, "MXON MX2 plate is white on black");
+assert.match(mxonMx2, /race-number-mxon-regular/, "MXON MX2 plate uses the country-flag layout");
+assert.match(mxonMx2, /race-number-mxon-regular-value/, "MXON MX2 number uses the white number styling");
 const mxonMxgp = context.__test.numberHTML("5", "KTM", { class: "MXON MXGP", manufacturer: "KTM" });
-assert.match(mxonMxgp, /--number-color:#FFFFFF;--number-ink:#000000/, "MXON MXGP plate is black on white");
+assert.match(mxonMxgp, /race-number-mxon-regular/, "MXON MXGP plate uses the country-flag layout");
+assert.match(mxonMxgp, /race-number-mxon-regular-value/, "MXON MXGP number uses the white number styling");
 const mxonOpen = context.__test.numberHTML("7", "KTM", { class: "MXON Open", manufacturer: "KTM" });
-assert.match(mxonOpen, /--number-color:#FFFFFF;--number-ink:#000000/, "MXON Open plate is black on white");
+assert.match(mxonOpen, /race-number-mxon-regular/, "MXON Open plate uses the country-flag layout");
+assert.match(mxonOpen, /race-number-mxon-regular-value/, "MXON Open number uses the white number styling");
 const mxonChampionPlate = context.__test.numberHTML("5", "KTM", { class: "MXON MXGP", manufacturer: "KTM", nationality: "NZ", reigningMXONChampion: true });
 assert.match(mxonChampionPlate, /race-number-mxon-champion/);
 assert.match(mxonChampionPlate, /🇳🇿/);
@@ -142,3 +152,7 @@ const css = fs.readFileSync(require.resolve("../styles.css"), "utf8");
 assert.match(css, /\.race-number-mxon-champion[^{]*\{[^}]*border:1px solid #F2D16B/i, "MXON champion number plate uses a gold border");
 assert.match(css, /\.race-number-mxon-flag[^{]*\{[^}]*position:absolute/i, "country flag sits behind the champion's number");
 console.log("Historical number-plate tests passed: scoring-time plate snapshots, MXON division colors, country-flag champion plate and status isolation.");
+
+assert.match(css, /\.race-number-mxon-regular\{[^}]*border:1px solid #000!important/, "regular MXON plates use a black outer border");
+assert.match(css, /\.race-number-mxon-regular-value\{[^}]*color:#fff[^}]*-webkit-text-stroke:\.8px #000/, "regular MXON numbers are white with a thin black outline");
+assert.match(css, /\.race-number-mxon-regular-flag\{[^}]*position:absolute;inset:0/, "the country flag fills the regular MXON plate background");

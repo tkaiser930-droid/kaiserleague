@@ -497,6 +497,11 @@ body[data-page="home"] #topUndraftedAthletes {
 .race-number-mxon-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:.98;filter:saturate(1.1);pointer-events:none}
 .race-number-mxon-value{position:relative;z-index:1;color:#F2D16B;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;text-shadow:0 1px 2px #111,0 0 3px #111}
 
+/* Regular MXON plates use the rider country flag with a white, black-outlined number and black outer border. */
+.race-number-mxon-regular{position:relative;isolation:isolate;overflow:hidden;border:1px solid #000!important;color:#fff!important;background:#171717!important;text-shadow:none!important}
+.race-number-mxon-regular-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:1;filter:saturate(1.1);pointer-events:none}
+.race-number-mxon-regular-value{position:relative;z-index:1;color:#fff;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;-webkit-text-stroke:.8px #000;paint-order:stroke fill;text-shadow:0 1px 1px #000}
+
 /* Filters for finding scored events by competition before editing. */
 .scored-event-commissioner-filters{grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(220px,2fr) auto}
 @media(max-width:850px){.scored-event-commissioner-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.scored-event-commissioner-filters label:first-child{grid-column:auto}}

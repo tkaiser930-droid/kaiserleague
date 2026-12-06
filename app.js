@@ -500,6 +500,10 @@ function numberHTML(value,manufacturer,athlete={}){
   const flag=flagEmoji(athlete.nationality||athlete.riderNationality||"");
   return `<span class="race-number race-number-mxon-champion" aria-label="Racing number ${esc(n)}, reigning MXON champion">${flag?`<span class="race-number-mxon-flag" aria-hidden="true">${esc(flag)}</span>`:""}<span class="race-number-mxon-value">${esc(n)}</span></span>`;
  }
+ if(isMXONDivision(cls(athlete))){
+  const flag=flagEmoji(athlete.nationality||athlete.riderNationality||"");
+  return `<span class="race-number race-number-mxon-regular" aria-label="Racing number ${esc(n)}, country flag background">${flag?`<span class="race-number-mxon-regular-flag" aria-hidden="true">${esc(flag)}</span>`:""}<span class="race-number-mxon-regular-value">${esc(n)}</span></span>`;
+ }
  const savedBackground=String(athlete.numberPlateBackgroundAtScoring||"");
  const savedInk=String(athlete.numberPlateInkAtScoring||"");
  const competition=plateCompetitionSeries(athlete);
