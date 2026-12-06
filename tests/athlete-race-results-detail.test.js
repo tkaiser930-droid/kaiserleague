@@ -76,4 +76,20 @@ assert.match(app, /table\(\["Athlete","Series","Manufacturer","Season Points","F
 
 const page = fs.readFileSync(require.resolve("../athletes.html"), "utf8");
 assert.match(page, /data-page="athletes"/, "feature runs on the Athletes tab");
+
+// The shared table helper accepts the canonical array-of-row-HTML input and
+// also safely accepts a pre-rendered string for legacy callers. The race
+// drilldown must pass its mapped rows as an array, not join them prematurely.
+const tableStart = app.indexOf("function table(h,rows){");
+const tableEnd = app.indexOf("\nfunction options(", tableStart);
+assert(tableStart >= 0 && tableEnd > tableStart, "shared table renderer exists");
+const tableContext = {};
+vm.runInNewContext(`${app.slice(tableStart, tableEnd)}\nglobalThis.__table=table;`, tableContext);
+const arrayTable = tableContext.__table(["Position"], ["<tr><td>1st</td></tr>"]);
+assert.match(arrayTable, /<td>1st<\/td>/, "table renderer joins row arrays");
+const stringTable = tableContext.__table(["Position"], "<tr><td>2nd</td></tr>");
+assert.match(stringTable, /<td>2nd<\/td>/, "table renderer safely accepts pre-rendered row HTML");
+const raceRenderer = app.slice(app.indexOf("async function loadPublicRaceResults("), app.indexOf("async function loadPublicAthleteHistory("));
+assert.match(raceRenderer, /const rows=results\.map\(record=>\{[\s\S]*?\n  \}\);\n  target\.innerHTML=/, "race detail passes row arrays to the shared table renderer");
+
 console.log("Athlete race-results detail tests passed: full segment drilldown, selected-athlete highlight, scoring-time plate/number/color/brand, bonuses, and no race-team label.");

@@ -281,7 +281,7 @@ async function loadPublicRaceResults(athlete,dialog,trigger){
    const isSelected=(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete));
    const bonuses=bonusText(record);
    return `<tr class="${isSelected?"is-selected-athlete":""}"${isSelected?' aria-current="true"':''}><td>${esc(ordinalPlace(record.place))}</td><td>${historicalRaceAthleteHTML(record)}</td><td>${historicalTeamColorHTML(record)}</td><td>${brandBadge(record.manufacturer||"Unknown Manufacturer")}</td><td>${bonuses}</td><td class="points">${Number(record.basePoints||0).toLocaleString()}</td><td class="points">${Number(record.bonusPoints||0).toLocaleString()}</td><td class="points"><strong>${Number(record.points||0).toLocaleString()}</strong></td></tr>`;
-  }).join("");
+  });
   target.innerHTML=`<div class="athlete-detail-results-heading"><h3>Race Results · ${esc(eventLabel)}</h3><span>${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders</span></div>${heading?`<p class="historical-race-subheading">${esc(heading)}</p>`:""}${selectedBanner}<div class="table historical-race-results-table">${table(["Position","Athlete","Team Colors","Brand","Bonuses","Finish Points","Bonus Points","Total Points"],rows)}</div><button type="button" class="athlete-race-detail-close" data-close-race-detail>Close race results</button>`;
   target.querySelector("[data-close-race-detail]")?.addEventListener("click",()=>{target.hidden=true;target.innerHTML=""});
   target.scrollIntoView({behavior:"smooth",block:"nearest"});
@@ -595,7 +595,7 @@ function athleteScoreRecords(a){return scores().filter(s=>{
 function athleteSeasonPoints(a){return athleteScoreRecords(a).reduce((n,s)=>n+Number(s.points||0),0)}
 function counts(t){let c={};SERIES.forEach(s=>c[s]=0);roster(t).forEach(a=>{if(c[cls(a)]!==undefined)c[cls(a)]++});return c}
 function quota(t){const c=counts(t);return Object.entries(REQ).map(([s,n])=>`<div><strong>${c[s]}/${n}</strong>${s}</div>`).join("")}
-function table(h,rows){return rows.length?`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`:'<p class="muted">Nothing to display yet.</p>'}
+function table(h,rows){const rowHTML=Array.isArray(rows)?rows.join(""):typeof rows==="string"?rows:"";return rowHTML?`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rowHTML}</tbody></table>`:'<p class="muted">Nothing to display yet.</p>'}
 function options(sel,items,placeholder){if(!sel)return;sel.replaceChildren(new Option(placeholder,""));items.forEach(x=>sel.add(new Option(x.label,x.value)))}
 function renderTopUndraftedAthletes(){
  const el=$("topUndraftedAthletes");if(!el)return;
