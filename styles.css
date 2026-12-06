@@ -455,3 +455,29 @@ body[data-page="home"] #topUndraftedAthletes {
 
 .draft-projection-controls{display:flex;align-items:end;gap:12px;max-width:660px;margin:14px 0}.draft-projection-controls label{display:flex;flex:1;flex-direction:column;gap:6px;margin:0;min-width:0}.draft-projection-controls select{width:100%;max-width:260px;margin-top:0}@media(max-width:520px){.draft-projection-controls{display:block}.draft-projection-controls label+label{margin-top:10px}.draft-projection-controls select{max-width:none;margin-top:0}}
 .draft-projection-controls [hidden]{display:none!important}
+
+/* Historical race-result drilldown in Athlete profiles */
+.athlete-history-event-link{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid #7256a6;border-radius:7px;background:#211a31;color:#e8d9ff;font-family:inherit;font-size:12px;font-weight:700;text-align:left;cursor:pointer;white-space:nowrap}
+.athlete-history-event-link:hover,.athlete-history-event-link:focus-visible{border-color:#c6a2ff;background:#302044;outline:none}
+.athlete-race-detail{margin-top:18px;padding:16px;border:1px solid #5b4a7b;border-radius:12px;background:#171622;scroll-margin:16px}
+.athlete-race-detail[hidden]{display:none}
+.historical-race-subheading{margin:0 0 12px;color:#b8a6d9;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.historical-race-selected-athlete{display:flex;align-items:center;gap:14px;margin:12px 0;padding:12px;border:1px solid #8764bf;border-radius:10px;background:linear-gradient(100deg,#6b2fb922,#15131c 65%)}
+.historical-race-selected-colors{width:88px;flex:0 0 88px}
+.historical-race-selected-copy{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.historical-race-selected-copy>span{color:#c0b2d8;font-size:10px;font-weight:900;letter-spacing:.12em;text-transform:uppercase}
+.historical-race-selected-copy>strong{color:#fff;font-size:17px}
+.historical-race-selected-brand{margin-top:3px}
+.historical-race-selected-number{margin-left:auto;transform:scale(1.2);padding:0 12px}
+.historical-rider-team-colors{display:flex;flex-direction:column;width:100%;height:28px;overflow:hidden;border:1px solid #ffffff35;border-radius:5px;background:var(--historic-team-color,#6b7280);box-shadow:0 2px 8px #0005}
+.historical-rider-team-colors span:first-child{height:58%;background:var(--historic-team-color,#6b7280)}
+.historical-rider-team-colors span:last-child{height:42%;background:var(--historic-team-accent,var(--historic-team-color,#6b7280))}
+.historical-race-athlete{display:flex;align-items:center;gap:9px;min-width:150px}
+.historical-race-athlete .race-number{flex:0 0 auto}
+.historical-race-results-table{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:9px}
+.historical-race-results-table table{min-width:900px}
+.historical-race-results-table tr.is-selected-athlete{background:#6b2fb933;box-shadow:inset 3px 0 #c49bff}
+.historical-race-results-table tr.is-selected-athlete td{border-top:1px solid #9b72d8;border-bottom:1px solid #9b72d8}
+.athlete-race-detail-close{margin-top:12px;padding:7px 10px;border:1px solid #5b566b;border-radius:7px;background:#242431;color:#fff;font-size:12px;font-weight:800;cursor:pointer}
+.athlete-race-detail-close:hover{background:#383448}
+@media(max-width:600px){.athlete-race-detail{padding:10px}.historical-race-selected-athlete{gap:9px;padding:9px}.historical-race-selected-colors{width:58px;flex-basis:58px}.historical-race-selected-number{transform:scale(1);padding:0 5px}.historical-rider-team-colors{height:22px}.historical-race-selected-copy>strong{font-size:14px}}

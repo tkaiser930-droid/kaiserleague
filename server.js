@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-score-quota-safe-20261205a";
+const BUILD_ID = "kf-athlete-race-detail-20261206a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -409,13 +409,15 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
   const records = scores.filter(record => scoreMatchesRider(record, riderId, riderName, riderClass)).map(record => {
     const scheduled = eventById.get(String(record.scheduledEventId || ""));
     return {
-      id: record.id || "", riderId: record.riderId || riderId || "", riderName: record.riderName || record.athleteName || athlete?.name || riderName || "",
+      id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || riderId || "", riderName: record.riderName || record.athleteName || athlete?.name || riderName || "",
       riderClass: record.riderClass || record.athleteClass || athlete?.primarySeries || athlete?.class || riderClass || "",
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
       event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: record.scoringPhase || "",
-      place: record.place || 0, points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
+      scheduledEventId: record.scheduledEventId || "", place: record.place || 0, basePoints: Number(record.basePoints || 0), bonusPoints: Number(record.bonusPoints || 0), pointMultiplier: Number(record.pointMultiplier || 1), points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
       raceSize: Number(record.raceSize || 0) || 0,
+      riderTeamColorAtScoring: record.riderTeamColorAtScoring || "", riderTeamAccentAtScoring: record.riderTeamAccentAtScoring || "",
+      riderNumberPlateBackgroundAtScoring: record.riderNumberPlateBackgroundAtScoring || "", riderNumberPlateInkAtScoring: record.riderNumberPlateInkAtScoring || "",
       riderPointsLeaderAtScoring: record.riderPointsLeaderAtScoring === true,
       riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
       riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
@@ -446,6 +448,68 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       nationality: athlete.nationality || "", nationalityRegion: athlete.nationalityRegion || ""
     } : null,
     records, averages
+  };
+}
+
+function buildPublicRaceResults(database, recordId, resultGroupId, year) {
+  const state = database?.state || {};
+  const scores = Array.isArray(state.kaiserFantasyScores) ? state.kaiserFantasyScores : [];
+  const scheduledEvents = Array.isArray(state.kaiserFantasySchedule) ? state.kaiserFantasySchedule : [];
+  const eventById = new Map(scheduledEvents.map(event => [String(event.id || ""), event]));
+  const anchor = (recordId && scores.find(record => String(record.id || "") === String(recordId)))
+    || (resultGroupId && scores.find(record => String(record.resultGroupId || "") === String(resultGroupId)))
+    || null;
+  if (!anchor) return null;
+
+  let group;
+  if (anchor.resultGroupId) {
+    group = scores.filter(record => String(record.resultGroupId || "") === String(anchor.resultGroupId));
+  } else {
+    const same = (left, right) => normalizedName(left || "") === normalizedName(right || "");
+    group = scores.filter(record => same(record.series, anchor.series)
+      && same(record.division || record.riderClass, anchor.division || anchor.riderClass)
+      && same(record.eventType, anchor.eventType)
+      && same(record.scoringPhase, anchor.scoringPhase)
+      && same(record.event, anchor.event)
+      && String(record.round ?? "") === String(anchor.round ?? "")
+      && (!anchor.scheduledEventId || String(record.scheduledEventId || "") === String(anchor.scheduledEventId)));
+  }
+
+  const results = group.map(record => {
+    const scheduled = eventById.get(String(record.scheduledEventId || ""));
+    const points = Number(record.points || 0);
+    const storedBonusPoints = Number(record.bonusPoints);
+    const bonusPoints = Number.isFinite(storedBonusPoints) ? storedBonusPoints : 0;
+    const storedBasePoints = Number(record.basePoints);
+    const basePoints = Number.isFinite(storedBasePoints) ? storedBasePoints : points - bonusPoints;
+    return {
+      id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || "",
+      riderName: record.riderName || record.athleteName || "Unknown athlete",
+      riderClass: record.riderClass || record.athleteClass || record.division || "",
+      riderNumber: record.riderNumber || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || "",
+      manufacturer: record.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
+      event: record.event || scheduled?.name || anchor.event || "", eventDate: record.eventDate || scheduled?.date || anchor.eventDate || "",
+      round: record.round ?? scheduled?.round ?? anchor.round ?? "", eventType: record.eventType || scheduled?.eventType || anchor.eventType || "",
+      scoringPhase: record.scoringPhase || "", place: Number(record.place || 0), basePoints, bonusPoints,
+      bonuses: Array.isArray(record.bonuses) ? record.bonuses : [], points,
+      riderTeamColorAtScoring: record.riderTeamColorAtScoring || "", riderTeamAccentAtScoring: record.riderTeamAccentAtScoring || "",
+      riderNumberPlateBackgroundAtScoring: record.riderNumberPlateBackgroundAtScoring || "", riderNumberPlateInkAtScoring: record.riderNumberPlateInkAtScoring || "",
+      riderPointsLeaderAtScoring: record.riderPointsLeaderAtScoring === true,
+      riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
+      riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
+      riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true
+    };
+  }).sort((a, b) => Number(a.place || 999) - Number(b.place || 999)
+    || a.riderName.localeCompare(b.riderName, undefined, { sensitivity: "base" }));
+
+  return {
+    seasonYear: Number(year), resultGroupId: anchor.resultGroupId || "",
+    series: anchor.series || "", division: anchor.division || anchor.riderClass || "",
+    event: anchor.event || eventById.get(String(anchor.scheduledEventId || ""))?.name || "",
+    eventDate: anchor.eventDate || eventById.get(String(anchor.scheduledEventId || ""))?.date || "",
+    round: anchor.round ?? eventById.get(String(anchor.scheduledEventId || ""))?.round ?? "",
+    eventType: anchor.eventType || eventById.get(String(anchor.scheduledEventId || ""))?.eventType || "",
+    scoringPhase: anchor.scoringPhase || "", results
   };
 }
 
@@ -716,6 +780,20 @@ async function handleApi(req, res, url) {
       includedYears,
       athletes: projections
     });
+  }
+
+  if (url.pathname === "/api/public/race-results" && req.method === "GET") {
+    await ensureGithubReady();
+    const year = Number(url.searchParams.get("year") || activeYear);
+    const recordId = url.searchParams.get("recordId") || "";
+    const resultGroupId = url.searchParams.get("resultGroupId") || "";
+    if (!validYear(year)) return send(res, 400, { error: "Choose a valid season year." });
+    if (!recordId && !resultGroupId) return send(res, 400, { error: "A scored result ID is required." });
+    if (recordId.length > 160 || resultGroupId.length > 160) return send(res, 400, { error: "The scored result ID is invalid." });
+    const database = await loadSeasonDatabase(year);
+    const race = buildPublicRaceResults(database, recordId, resultGroupId, year);
+    if (!race) return send(res, 404, { error: "That scored race result could not be found in the selected season." });
+    return send(res, 200, { ok: true, race });
   }
 
   if (url.pathname === "/api/public/athlete-history" && req.method === "GET") {

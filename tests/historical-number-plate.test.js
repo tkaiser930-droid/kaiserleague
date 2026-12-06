@@ -27,6 +27,17 @@ assert.equal(historic.reigningSMXChampion, true);
 assert.equal(historic.raceTeam, "Scoring Team");
 assert.equal(historic.manufacturer, "KTM");
 assert.match(context.__test.numberHTML("18", historic.manufacturer, historic), /--number-color:#6B2FB9;--number-ink:#F2D16B/, "historical profile uses status captured on the scored result");
+const secondaryDivisionPlate = context.__test.athletePlateScoringSnapshot(
+  { class: "450", manufacturer: "Honda", pointsLeader: false, reigningSMXChampion: false, reigningTripleCrownChampion: false, reigningWorldChampion: false },
+  "250"
+);
+assert.equal(secondaryDivisionPlate.riderNumberPlateBackgroundAtScoring, "#000000", "secondary-class scoring snapshots use the scored division's plate scheme");
+assert.equal(secondaryDivisionPlate.riderNumberPlateInkAtScoring, "#FFFFFF");
+const storedTeamPlate = context.__test.athletePlateSnapshotFromRecord(
+  { class: "F1", raceTeam: "Current team", manufacturer: "Mercedes" },
+  { riderRaceTeam: "Scoring team", manufacturer: "Mercedes", riderNumberPlateBackgroundAtScoring: "#000000", riderNumberPlateInkAtScoring: "#ABCDEF" }
+);
+assert.match(context.__test.numberHTML("44", "Mercedes", storedTeamPlate), /--number-color:#000000;--number-ink:#ABCDEF/, "saved team plate colors override later team-branding changes");
 const updatedOnResave = context.__test.athletePlateScoringSnapshot({
   pointsLeader: true,
   reigningSMXChampion: false,
@@ -37,13 +48,18 @@ assert.deepEqual(JSON.parse(JSON.stringify(updatedOnResave)), {
   riderPointsLeaderAtScoring: true,
   riderSMXChampionAtScoring: false,
   riderTripleCrownChampionAtScoring: true,
-  riderWorldChampionAtScoring: false
+  riderWorldChampionAtScoring: false,
+  riderNumberPlateBackgroundAtScoring: "#E60012",
+  riderNumberPlateInkAtScoring: "#FFFFFF"
 }, "re-saving a result replaces every historical plate flag with the athlete's current status");
-assert.match(app, /\.\.\.athletePlateScoringSnapshot\(x\.a\)/, "re-saved results refresh the scoring-time status snapshot from the current athlete record");
+assert.match(app, /\.\.\.athletePlateScoringSnapshot\(x\.a,division\)/, "re-saved results refresh the scoring-time plate snapshot using the event division");
 assert.doesNotMatch(app, /riderPointsLeaderAtScoring:old\?old\.riderPointsLeaderAtScoring/, "re-saving no longer preserves stale points-leader status");
 assert.match(app, /athletePlateSnapshotFromRecord\(\{\.\.\.athlete,primarySeries:resultClass,class:resultClass\},record\)/, "each public historical result renders its own scoring-time plate");
 const server = fs.readFileSync(require.resolve("../server.js"), "utf8");
 for (const key of ["riderPointsLeaderAtScoring", "riderSMXChampionAtScoring", "riderTripleCrownChampionAtScoring", "riderWorldChampionAtScoring"]) {
   assert.ok(server.includes(`${key}: record.${key} === true`), `public history API exposes ${key}`);
+}
+for (const key of ["riderNumberPlateBackgroundAtScoring", "riderNumberPlateInkAtScoring"]) {
+  assert.ok(server.includes(`${key}: record.${key} || ""`), `public history API exposes ${key}`);
 }
 console.log("Historical number-plate tests passed: score-time status snapshots and status refresh when a result is re-saved.");

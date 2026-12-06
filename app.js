@@ -233,8 +233,10 @@ function openAthleteDetail(athleteId){
  let dialog=$("athleteDetailDialog");
  if(!dialog){dialog=document.createElement("dialog");dialog.id="athleteDetailDialog";dialog.className="athlete-detail-dialog";document.body.append(dialog);dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()})}
  const currentOwner=owner(a);
- dialog.innerHTML=`<div class="athlete-detail-shell">${athleteBannerHTML(a)}<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats" id="athleteDetailCareerStats"><div><strong>—</strong><span>Current season points</span></div><div><strong>—</strong><span>Career average / round</span></div><div><strong>—</strong><span>Career rounds scored</span></div><div><strong>—</strong><span>Career scored segments</span></div></div><section class="athlete-detail-results" id="allAthleteResults"><div class="athlete-detail-results-heading"><h3>Most Recent Scored Results</h3><span>All public seasons</span></div><p class="muted">Loading the rider's scored results across seasons…</p></section></div>`;
+ dialog._athleteHistoryProfile=a;
+ dialog.innerHTML=`<div class="athlete-detail-shell">${manufacturerBannerHTML(a.manufacturer||"Unknown Manufacturer")}<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats" id="athleteDetailCareerStats"><div><strong>—</strong><span>Current season points</span></div><div><strong>—</strong><span>Career average / round</span></div><div><strong>—</strong><span>Career rounds scored</span></div><div><strong>—</strong><span>Career scored segments</span></div></div><section class="athlete-detail-results" id="allAthleteResults"><div class="athlete-detail-results-heading"><h3>Most Recent Scored Results</h3><span>All public seasons</span></div><p class="muted">Loading the rider's scored results across seasons…</p></section><section class="athlete-race-detail" id="athleteRaceDetail" hidden></section></div>`;
  const close=dialog.querySelector("[data-close-athlete-detail]");if(close)close.onclick=()=>dialog.close();
+ if(!dialog.dataset.raceDetailListener){dialog.addEventListener("click",event=>{const trigger=event.target.closest("[data-athlete-race-result]");if(!trigger)return;event.preventDefault();event.stopPropagation();loadPublicRaceResults(dialog._athleteHistoryProfile,dialog,trigger)});dialog.dataset.raceDetailListener="1"}
  if(typeof dialog.showModal==="function"){if(!dialog.open)dialog.showModal()}else dialog.setAttribute("open","");
  loadPublicAthleteHistory(a,dialog);
 }
@@ -246,6 +248,48 @@ function athleteResultDateLabel(record){
  const date=new Date(value);if(Number.isNaN(date.getTime()))return value;
  return new Intl.DateTimeFormat("en-US",{timeZone:"America/Vancouver",month:"short",day:"numeric",year:"numeric"}).format(date);
 }
+function historicalTeamColorHTML(record){
+ const team=raceTeamBrand(record?.riderRaceTeam||"");
+ const storedColor=String(record?.riderTeamColorAtScoring||"");
+ const storedAccent=String(record?.riderTeamAccentAtScoring||"");
+ const color=/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:(team?.color||mcolor(record?.manufacturer||""));
+ const accent=/^#[0-9a-f]{6}$/i.test(storedAccent)?storedAccent:(team?.accent||color);
+ return `<span class="historical-rider-team-colors" style="--historic-team-color:${esc(color)};--historic-team-accent:${esc(accent)}" role="img" aria-label="Rider team colors" title="Rider team colors"><span></span><span></span></span>`;
+}
+function historicalRaceAthleteHTML(record){
+ const plateAthlete=athletePlateSnapshotFromRecord({class:record.division||record.riderClass||"",manufacturer:record.manufacturer||""},record);
+ const number=clean(record.riderNumber)||"—";
+ return `<div class="historical-race-athlete">${numberHTML(number,plateAthlete.manufacturer,plateAthlete)||'<span class="race-number-slot" aria-hidden="true"></span>'}<b>${esc(record.riderName||"Unknown athlete")}</b></div>`;
+}
+async function loadPublicRaceResults(athlete,dialog,trigger){
+ const target=dialog.querySelector("#athleteRaceDetail");if(!target)return;
+ const year=String(trigger.dataset.athleteRaceYear||""),recordId=String(trigger.dataset.athleteRaceResult||""),resultGroupId=String(trigger.dataset.athleteRaceGroup||"");
+ const requestKey=`${year}|${recordId}|${resultGroupId}`;dialog.dataset.raceDetailRequest=requestKey;
+ target.hidden=false;target.innerHTML='<p class="muted">Loading this race result…</p>';
+ try{
+  const params=new URLSearchParams({year,recordId});if(resultGroupId)params.set("resultGroupId",resultGroupId);
+  const response=await fetch(`/api/public/race-results?${params.toString()}`,{cache:"no-store"});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(payload.error||"Race results could not be loaded.");
+  if(!dialog.isConnected||!target.isConnected||dialog.dataset.raceDetailRequest!==requestKey)return;
+  const race=payload.race||{},results=Array.isArray(race.results)?race.results:[];
+  const selected=results.find(record=>(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete)));
+  const eventLabel=scoreEventLabel({event:race.event,round:race.round});
+  const heading=[race.series,race.division,race.eventType,race.scoringPhase].filter(Boolean).join(" · ");
+  const selectedBanner=selected?`<div class="historical-race-selected-athlete"><div class="historical-race-selected-colors">${historicalTeamColorHTML(selected)}</div><div class="historical-race-selected-copy"><span>Selected athlete · ${esc(ordinalPlace(selected.place))}</span><strong>${esc(selected.riderName)}</strong><div class="historical-race-selected-brand">${brandBadge(selected.manufacturer||"Unknown Manufacturer")}</div></div><div class="historical-race-selected-number">${numberHTML(selected.riderNumber,selected.manufacturer,athletePlateSnapshotFromRecord({class:selected.division||selected.riderClass||"",manufacturer:selected.manufacturer||""},selected))}</div></div>`:"";
+  const rows=results.map(record=>{
+   const isSelected=(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete));
+   const bonuses=bonusText(record);
+   return `<tr class="${isSelected?"is-selected-athlete":""}"${isSelected?' aria-current="true"':''}><td>${esc(ordinalPlace(record.place))}</td><td>${historicalRaceAthleteHTML(record)}</td><td>${historicalTeamColorHTML(record)}</td><td>${brandBadge(record.manufacturer||"Unknown Manufacturer")}</td><td>${bonuses}</td><td class="points">${Number(record.basePoints||0).toLocaleString()}</td><td class="points">${Number(record.bonusPoints||0).toLocaleString()}</td><td class="points"><strong>${Number(record.points||0).toLocaleString()}</strong></td></tr>`;
+  }).join("");
+  target.innerHTML=`<div class="athlete-detail-results-heading"><h3>Race Results · ${esc(eventLabel)}</h3><span>${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders</span></div>${heading?`<p class="historical-race-subheading">${esc(heading)}</p>`:""}${selectedBanner}<div class="table historical-race-results-table">${table(["Position","Athlete","Team Colors","Brand","Bonuses","Finish Points","Bonus Points","Total Points"],rows)}</div><button type="button" class="athlete-race-detail-close" data-close-race-detail>Close race results</button>`;
+  target.querySelector("[data-close-race-detail]")?.addEventListener("click",()=>{target.hidden=true;target.innerHTML=""});
+  target.scrollIntoView({behavior:"smooth",block:"nearest"});
+ }catch(error){
+  if(dialog.isConnected&&target.isConnected&&dialog.dataset.raceDetailRequest===requestKey)target.innerHTML=`<div class="athlete-detail-results-heading"><h3>Race Results</h3><span>${esc(year)}</span></div><p class="muted">${esc(error.message||"Race results are unavailable right now.")}</p>`;
+ }
+}
+
 async function loadPublicAthleteHistory(athlete,dialog){
  const target=dialog.querySelector("#allAthleteResults"),stats=dialog.querySelector("#athleteDetailCareerStats");if(!target||!stats)return;
  try{
@@ -265,7 +309,8 @@ async function loadPublicAthleteHistory(athlete,dialog){
    const number=clean(record.riderNumber)||athleteNumberForSeries(athlete,resultClass);
    const numberAthlete=athletePlateSnapshotFromRecord({...athlete,primarySeries:resultClass,class:resultClass},record);
    const plate=numberHTML(number,numberAthlete.manufacturer,numberAthlete)||"—";
-   return `<tr><td>${esc(record.seasonYear||"—")}</td><td>${esc(series||"—")}</td><td>${esc(segment)}</td><td>${plate}</td><td>${scoreEventLabel(record)}</td><td>${esc(ordinalPlace(record.place))}</td><td>${bonusText(record)}</td><td class="points">${Number(record.points||0).toLocaleString()}</td><td>${esc(record.teamName||"Unrostered / Free Agent")}</td><td>${esc(athleteResultDateLabel(record))}</td></tr>`;
+   const eventLink=`<button type="button" class="athlete-history-event-link" data-athlete-race-result="${esc(record.id||record.resultGroupId||"")}" data-athlete-race-group="${esc(record.resultGroupId||"")}" data-athlete-race-year="${esc(record.seasonYear||"")}">${scoreEventLabel(record)} <span aria-hidden="true">↗</span></button>`;
+   return `<tr><td>${esc(record.seasonYear||"—")}</td><td>${esc(series||"—")}</td><td>${esc(segment)}</td><td>${plate}</td><td>${eventLink}</td><td>${esc(ordinalPlace(record.place))}</td><td>${bonusText(record)}</td><td class="points">${Number(record.points||0).toLocaleString()}</td><td>${esc(record.teamName||"Unrostered / Free Agent")}</td><td>${esc(athleteResultDateLabel(record))}</td></tr>`;
   };
   const recent=records.slice(0,10),older=records.slice(10);
   const resultTable=records.length?`<div class="table">${table(["Season","Series","Class / Session","Number","Event / Round","Finish","Bonuses","Points","Team at Scoring","Race Date"],recent.map(row))}</div>${older.length?`<details class="historical-profile-season"><summary>Show ${older.length.toLocaleString()} older scored segment${older.length===1?"":"s"}</summary><div class="table">${table(["Season","Series","Class / Session","Number","Event / Round","Finish","Bonuses","Points","Team at Scoring","Race Date"],older.map(row))}</div></details>`:""}`:'<p class="muted">No scored race results have been recorded for this athlete yet.</p>';
@@ -398,17 +443,13 @@ function manufacturerBannerHTML(value,displayValue=value,kicker="MANUFACTURER",v
  const logoClass=b?.fit==="wide"?"wide":b?.fit==="square"?"square":"standard";
  return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo ${logoClass}" src="${image}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
 }
-function numberHTML(value,manufacturer,athlete={}){
- const n=clean(value).replace(/^#+/,"").trim();if(!n)return "";
+function numberPlateColors(manufacturer,athlete={}){
  const series=cls(athlete).toUpperCase();
  let colors;
  if(["250","MX2","CAN 250"].includes(series)) colors=["#000000","#FFFFFF"];
  else if(["450","MXGP","CAN 450"].includes(series)) colors=["#FFFFFF","#000000"];
  else if(["MOTOGP","F1"].includes(series)){
   const teamColors=raceTeamBrand(athlete.raceTeam||athlete.riderRaceTeam);
-  // F1 and MotoGP number plates are team-branded, never manufacturer-branded.
-  // Unknown team labels use a neutral plate ink instead of silently falling
-  // back to the bike/engine manufacturer color.
   colors=["#000000",teamColors?.number||teamColors?.accent||teamColors?.color||"#D1D5DB"];
  }
  else colors=[mcolor(manufacturer),"#FFFFFF"];
@@ -416,12 +457,21 @@ function numberHTML(value,manufacturer,athlete={}){
  else if(athlete.reigningTripleCrownChampion) colors=["#6B2FB9","#F2D16B"];
  else if(athlete.reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
  else if(athlete.reigningWorldChampion) colors=["#000000","#F2D16B"];
+ return colors;
+}
+function numberHTML(value,manufacturer,athlete={}){
+ const n=clean(value).replace(/^#+/,"").trim();if(!n)return "";
+ const savedBackground=String(athlete.numberPlateBackgroundAtScoring||"");
+ const savedInk=String(athlete.numberPlateInkAtScoring||"");
+ const colors=/^#[0-9a-f]{6}$/i.test(savedBackground)&&/^#[0-9a-f]{6}$/i.test(savedInk)?[savedBackground,savedInk]:numberPlateColors(manufacturer,athlete);
  return `<span class="race-number" style="--number-color:${colors[0]};--number-ink:${colors[1]}" aria-label="Racing number ${esc(n)}">${esc(n)}</span>`
 }
 function athletePlateSnapshotFromRecord(athlete,record){
  return {...athlete,
   raceTeam:record?.riderRaceTeam||athlete?.raceTeam||"",
   manufacturer:record?.manufacturer||athlete?.manufacturer||"",
+  numberPlateBackgroundAtScoring:record?.riderNumberPlateBackgroundAtScoring||"",
+  numberPlateInkAtScoring:record?.riderNumberPlateInkAtScoring||"",
   pointsLeader:record?.riderPointsLeaderAtScoring===true,
   pointsLeaderAtScoring:record?.riderPointsLeaderAtScoring===true,
   reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
@@ -429,12 +479,16 @@ function athletePlateSnapshotFromRecord(athlete,record){
   reigningWorldChampion:record?.riderWorldChampionAtScoring===true
  };
 }
-function athletePlateScoringSnapshot(athlete={}){
+function athletePlateScoringSnapshot(athlete={},division=cls(athlete)){
+ const scoringAthlete={...athlete,primarySeries:division,class:division};
+ const colors=numberPlateColors(athlete?.manufacturer||"",scoringAthlete);
  return {
   riderPointsLeaderAtScoring:!!athlete.pointsLeader,
   riderSMXChampionAtScoring:!!athlete.reigningSMXChampion,
   riderTripleCrownChampionAtScoring:!!athlete.reigningTripleCrownChampion,
-  riderWorldChampionAtScoring:!!athlete.reigningWorldChampion
+  riderWorldChampionAtScoring:!!athlete.reigningWorldChampion,
+  riderNumberPlateBackgroundAtScoring:colors[0],
+  riderNumberPlateInkAtScoring:colors[1]
  };
 }
 function normalizeNumber(value,athleteName){let n=clean(value).replace(/^#+/,"").trim();if(norm(athleteName)==="jorgeprado"&&!/^\d+$/.test(n))n="61";return n}
@@ -562,7 +616,7 @@ function standings(){
 }
 async function claim(k){const t=teams().find(t=>key(t)===k),msg=$("teamMessage");if(!t||t.owner){msg.textContent="That team is already claimed or unavailable.";return}const o=prompt("Enter the team owner's name:");if(o===null)return;if(!clean(o)){msg.textContent="Owner name is required.";return}const p=prompt("Create a team password (at least 6 characters):");if(p===null)return;if(p.length<6){msg.textContent="Password must be at least 6 characters.";return}t.owner=clean(o);t.passwordHash=await hash(p);saveTeams(teams().map(x=>key(x)===k?t:x));msg.textContent=`${tname(t)} claimed. Save the password somewhere safe.`;renderTeams()}
 function renderTeams(){const el=$("teamsGrid");if(!el)return;el.innerHTML=teams().map(t=>{const riders=sortRiders(roster(t));const rosterPreview=`<details class="team-roster-preview"><summary>View Roster (${riders.length})</summary><div class="team-roster-preview-list">${riders.length?riders.map(a=>`<div class="team-roster-preview-row">${athleteDetailButtonHTML(a,true,false)}</div>`).join(""):'<p class="muted">No riders on this roster yet.</p>'}</div></details>`;return `<article class="team-card"><h2>${esc(tname(t))}</h2><p class="team-owner">${t.owner?"Owned by "+esc(t.owner):"Available to claim"}</p><div class="team-points">${total(t).toLocaleString()}</div><span class="muted">Season points</span><p class="team-meta">${riders.length}/${MAX_ROSTER_SIZE} athletes</p>${rosterPreview}${t.owner?`<button type="button" class="btn alt" data-open-manage="${esc(key(t))}">Manage / Sign In</button>`:`<button class="btn" data-claim="${esc(key(t))}">Claim Team</button>`}</article>`}).join("");el.querySelectorAll("[data-claim]").forEach(b=>b.onclick=()=>claim(b.dataset.claim));el.querySelectorAll("[data-open-manage]").forEach(b=>b.addEventListener("click",()=>openTeamManagePanel(b.dataset.openManage||"")));if($("requirements"))$("requirements").innerHTML=Object.entries(REQ).map(([s,n])=>`<div><strong>${n}</strong>${s} athletes</div>`).join("")}
-function renderAthletes(){const target=$("athleteTable");if(!target)return;const page=document.body.dataset.page,search=clean($("search")?.value).toLowerCase(),c=$("classFilter")?.value||"",of=$("ownerFilter")?.value||"",availability=$("availabilityFilter")?.value||(new URLSearchParams(location.search).get("availability")==="available"?"available":"all");const list=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))).filter(a=>{const o=owner(a),free=!o;return [name(a),a.number,a.raceTeam,a.manufacturer,cls(a),...(a.secondarySeries||[]),countryRegionLabel(a.nationality,a.nationalityRegion),o?tname(o):"free agent"].join(" ").toLowerCase().includes(search)&&(!c||athleteSeries(a).includes(c))&&(availability!=="available"||free)&&(!of||(of==="free"?free:!free))}).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,c&&athleteSeries(a).includes(c)?c:cls(a))},{...b,number:athleteNumberForSeries(b,c&&athleteSeries(b).includes(c)?c:cls(b))}));target.innerHTML=table(["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"],list.map(a=>{const o=owner(a),pts=athleteSeasonPoints(a),displaySeries=c&&athleteSeries(a).includes(c)?c:cls(a),badges=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td><div class="manufacturer" style="--mfr:${athleteSidebarColor(a)}">${athleteDetailButtonHTML(a,true,true,displaySeries)}<div>${badges}</div></div></td><td class="series">${seriesDisplayHTML(a)}</td><td>${esc(a.raceTeam||"—")}</td><td>${brandBadge(a.manufacturer||"—")}</td><td class="points">${pts.toLocaleString()}</td><td>${esc(o?tname(o):"Free Agent")}</td></tr>`}))}
+function renderAthletes(){const target=$("athleteTable");if(!target)return;const page=document.body.dataset.page,search=clean($("search")?.value).toLowerCase(),c=$("classFilter")?.value||"",of=$("ownerFilter")?.value||"",availability=$("availabilityFilter")?.value||(new URLSearchParams(location.search).get("availability")==="available"?"available":"all");const list=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))).filter(a=>{const o=owner(a),free=!o;return [name(a),a.number,a.raceTeam,a.manufacturer,cls(a),...(a.secondarySeries||[]),countryRegionLabel(a.nationality,a.nationalityRegion),o?tname(o):"free agent"].join(" ").toLowerCase().includes(search)&&(!c||athleteSeries(a).includes(c))&&(availability!=="available"||free)&&(!of||(of==="free"?free:!free))}).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,c&&athleteSeries(a).includes(c)?c:cls(a))},{...b,number:athleteNumberForSeries(b,c&&athleteSeries(b).includes(c)?c:cls(b))}));target.innerHTML=table(["Athlete","Series","Manufacturer","Season Points","Fantasy Team"],list.map(a=>{const o=owner(a),pts=athleteSeasonPoints(a),displaySeries=c&&athleteSeries(a).includes(c)?c:cls(a),badges=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td><div class="manufacturer" style="--mfr:${athleteSidebarColor(a)}">${athleteDetailButtonHTML(a,true,true,displaySeries)}<div>${badges}</div></div></td><td class="series">${seriesDisplayHTML(a)}</td><td>${brandBadge(a.manufacturer||"—")}</td><td class="points">${pts.toLocaleString()}</td><td>${esc(o?tname(o):"Free Agent")}</td></tr>`}))}
 let activeDirectoryPage="",activeDirectoryKey="";
 function directoryGroups(page){
  const field=page==="race-teams"?"raceTeam":"manufacturer",groups=new Map();
@@ -1382,7 +1436,7 @@ async function submitRaceResults(e){
  const editingRecords=originalEditKey?currentScores.filter(s=>scoreGroupKey(s)===originalEditKey):[];
  if(originalEditKey&&!editingRecords.length){msg.textContent="The original scored event could not be found in this season's saved results. Your entries have not been submitted. Cancel editing, refresh the season data, and reopen the event.";return}
  const groupId=originalEditKey?(editingRecords.find(s=>s.resultGroupId)?.resultGroupId||uid()):uid(),now=new Date().toISOString();
- const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],...athletePlateScoringSnapshot(x.a),series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",raceSize:config.raceSize||0,scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
+ const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],...athletePlateScoringSnapshot(x.a,division),riderTeamColorAtScoring:athleteSidebarColor(x.a),riderTeamAccentAtScoring:(raceTeamBrand(x.a.raceTeam)?.accent||athleteSidebarColor(x.a)),series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",raceSize:config.raceSize||0,scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
  const nextScores=replaceScoredResultGroup(currentScores,originalEditKey,records);
  if(button)button.disabled=true;
  try{
