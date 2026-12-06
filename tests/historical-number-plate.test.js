@@ -138,7 +138,7 @@ const server = fs.readFileSync(require.resolve("../server.js"), "utf8");
 for (const key of ["riderPointsLeaderAtScoring", "riderSMXChampionAtScoring", "riderTripleCrownChampionAtScoring", "riderWorldChampionAtScoring", "riderMXONChampionAtScoring"]) {
   assert.ok(server.includes(`${key}: record.${key} === true`), `public history API exposes ${key}`);
 }
-assert.match(server, /nationality: record\.nationality \|\| ""/, "public race results expose the nationality captured with the result for flag-backed MXON plates");
+assert.match(server, /nationality: record\.nationality \|\| athlete\?\.nationality \|\| ""/, "public race results expose the saved nationality and use the master athlete as a legacy fallback");
 for (const key of ["riderNumberPlateBackgroundAtScoring", "riderNumberPlateInkAtScoring"]) {
   assert.ok(server.includes(`${key}: record.${key} || ""`), `public history API exposes ${key}`);
 }

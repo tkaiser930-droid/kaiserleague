@@ -268,9 +268,44 @@ function manufacturerLogoHTML(value,className="historical-race-selected-brand-lo
  const monogram=raw.split(/\s+/).map(part=>part.replace(/[^a-z0-9]/gi,"")[0]||"").filter(Boolean).slice(0,3).join("").toUpperCase()||"?";
  return image?`<img class="${className}${fit}" src="${esc(image)}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:`<span class="${className} historical-race-selected-brand-fallback" role="img" aria-label="${esc(raw)} logo">${esc(monogram)}</span>`;
 }
+function isHistoricalTeamColorSeries(record){
+ // The API carries both the canonical series and a scoring division. Inspect
+ // every available field because older F1/MotoGP scores may have a legacy
+ // division value that is not itself the series name.
+ const values=[record?.series,record?.division,record?.riderClass,record?.athleteClass,record?.class].map(value=>norm(value)).filter(Boolean);
+ return values.some(value=>value==="f1"||value==="formula1"||value==="formulaone"||(value.startsWith("f1")&&!value.includes("academy"))||value==="motogp"||value.startsWith("motogp"));
+}
+function historicalTeamBrandConfig(record){
+ const teamName=clean(record?.riderRaceTeam)||"";
+ if(!teamName)return null;
+ const direct=raceTeamBrand(teamName);
+ if(direct)return direct;
+ const seriesValues=[record?.series,record?.division,record?.riderClass,record?.athleteClass,record?.class].map(value=>norm(value));
+ const isMotoGP=seriesValues.some(value=>value==="motogp"||value.startsWith("motogp"));
+ const isF1=seriesValues.some(value=>value==="f1"||value==="formula1"||value==="formulaone"||(value.startsWith("f1")&&!value.includes("academy")));
+ const teamKey=norm(teamName);
+ let canonical="";
+ if(isMotoGP){
+  if(teamKey.includes("gresini"))canonical="BK8 Gresini Racing MotoGP";
+  else if(teamKey.includes("vr46")||teamKey.includes("pertaminaenduro"))canonical="Pertamina Enduro VR46 Racing Team";
+  else if(teamKey.includes("pramac"))canonical="Prima Pramac Yamaha MotoGP";
+  else if(teamKey.includes("trackhouse"))canonical="Superfile Trackhouse MotoGP Team";
+  else if(teamKey.includes("tech3"))canonical="Red Bull KTM Tech3";
+  else if(teamKey.includes("ducati"))canonical="Ducati Lenovo Team";
+  else if(teamKey.includes("aprilia"))canonical="Aprilia Racing";
+  else if(teamKey.includes("yamaha"))canonical="Monster Energy Yamaha MotoGP";
+  else if(teamKey.includes("honda"))canonical=teamKey.includes("lcr")?"Castrol Honda LCR":"Honda HRC Castrol";
+  else if(teamKey.includes("ktm"))canonical="Red Bull KTM Factory Racing";
+ }else if(isF1){
+  if(teamKey.includes("mercedes"))canonical="Mercedes AMG Petronas";
+  else if(teamKey.includes("redbull")&&!teamKey.includes("racingbulls"))canonical="Red Bull Racing";
+  else if(teamKey==="rb"||teamKey.includes("racingbulls"))canonical="Racing Bulls";
+ }
+ return canonical?raceTeamBrand(canonical):null;
+}
 function historicalSelectedBrandHTML(record,useRaceTeam){
  if(useRaceTeam){
-  const teamName=clean(record?.riderRaceTeam)||"Unknown Race Team",config=raceTeamBrand(teamName)||{};
+  const teamName=clean(record?.riderRaceTeam)||"Unknown Race Team",config=historicalTeamBrandConfig(record)||{};
   const image=config.image||config.fallbackImage||"",fit=config.fit==="square"?" square":" wide";
   const monogram=teamName.split(/\s+/).map(part=>part.replace(/[^a-z0-9]/gi,"")[0]||"").filter(Boolean).slice(0,3).join("").toUpperCase()||"?";
   const logo=image?`<img class="historical-race-selected-brand-logo${fit}" src="${esc(image)}"${config.fallbackImage&&config.fallbackImage!==image?` data-fallback="${esc(config.fallbackImage)}"`:""} alt="${esc(teamName)} race team logo" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.dataset.fallback='';}else{this.hidden=true;}">`:`<span class="historical-race-selected-brand-logo historical-race-selected-brand-fallback" role="img" aria-label="${esc(teamName)} logo">${esc(monogram)}</span>`;
@@ -282,11 +317,11 @@ function historicalSelectedBrandHTML(record,useRaceTeam){
 function historicalSelectedAthleteHTML(record){
  const manufacturer=record?.manufacturer||"Unknown Manufacturer";
  const competition=record?.division||record?.riderClass||record?.series||"";
- const useRaceTeam=isTeamColorSeries({class:competition})&&!!clean(record?.riderRaceTeam);
+ const useRaceTeam=isHistoricalTeamColorSeries(record)&&!!clean(record?.riderRaceTeam);
  const teamName=clean(record?.riderRaceTeam);
- const teamConfig=useRaceTeam?raceTeamBrand(teamName):null;
+ const teamConfig=useRaceTeam?historicalTeamBrandConfig(record):null;
  const storedColor=String(useRaceTeam?record?.riderTeamColorAtScoring:record?.riderManufacturerColorAtScoring||"");
- const fallbackColor=useRaceTeam?(teamConfig?.color||athleteSidebarColor({class:competition,raceTeam:teamName,manufacturer})):mcolor(manufacturer);
+ const fallbackColor=useRaceTeam?(teamConfig?.color||athleteSidebarColor({class:record?.series||competition,raceTeam:teamName,manufacturer})):mcolor(manufacturer);
  const color=/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:fallbackColor;
  const rgb=color.match(/^#([0-9a-f]{6})$/i)?.[1]||"6B7280";
  const channels=[0,2,4].map(index=>parseInt(rgb.slice(index,index+2),16));
@@ -398,26 +433,26 @@ const RACE_TEAM_BRANDS={
  "Alfa Romeo":{"color":"#8A1538","accent":"#8A1538","number":"#8A1538","image":"assets/logos/race-teams/alfa-romeo.svg","fit":"wide"},
  "Racing Point":{"color":"#E5007D","accent":"#E5007D","number":"#E5007D","image":"assets/logos/race-teams/bwt-racing-point.svg","fit":"wide"},
  "Alpine":{"color":"#F08ACB","accent":"#F08ACB","number":"#F08ACB","image":"assets/logos/alpine-pink-a.png","fit":"wide"},
- "Aston Martin":{"color":"#004225","accent":"#004225","number":"#004225","image":"https://cdn.simpleicons.org/astonmartin/004225","fit":"square"},
- "Audi":{"color":"#444444","accent":"#444444","number":"#444444","image":"https://cdn.simpleicons.org/audi/444444","fit":"square"},
- "Cadillac":{"color":"#C7A96B","accent":"#C7A96B","number":"#C7A96B","image":"https://cdn.simpleicons.org/cadillac/C7A96B","fit":"square"},
- "Ferrari":{"color":"#DC0000","accent":"#DC0000","number":"#DC0000","image":"https://cdn.simpleicons.org/ferrari/DC0000","fit":"square"},
- "Haas":{"color":"#FFFFFF","accent":"#FFFFFF","number":"#FFFFFF","image":"https://f1store4.formula1.com/content/ws/all/686828d2-e6e4-4e2f-9056-412cd5fffbaf__1179X1179.jpg","fit":"square"},
- "McLaren":{"color":"#D95B00","accent":"#D95B00","number":"#D95B00","image":"https://cdn.simpleicons.org/mclaren/D95B00","fit":"square"},
- "Mercedes AMG Petronas":{"color":"#00A19B","accent":"#00A19B","number":"#00A19B","image":BRAND.Mercedes.image,"fit":BRAND.Mercedes.fit},
- "Racing Bulls":{"color":"#65C7F7","accent":"#65C7F7","number":"#65C7F7","image":"https://cdn.simpleicons.org/redbull/001E62","fit":"square"},
- "Red Bull Racing":{"color":"#001E62","accent":"#001E62","number":"#001E62","image":"https://cdn.simpleicons.org/redbull/001E62","fit":"square"},
+ "Aston Martin":{"color":"#004225","accent":"#004225","number":"#004225","image":"assets/logos/race-teams/aston-martin.svg","fit":"wide"},
+ "Audi":{"color":"#444444","accent":"#444444","number":"#444444","image":"assets/logos/race-teams/audi.svg","fit":"wide"},
+ "Cadillac":{"color":"#C7A96B","accent":"#C7A96B","number":"#C7A96B","image":"assets/logos/race-teams/cadillac.svg","fit":"wide"},
+ "Ferrari":{"color":"#DC0000","accent":"#DC0000","number":"#DC0000","image":"assets/logos/race-teams/ferrari.svg","fit":"wide"},
+ "Haas":{"color":"#FFFFFF","accent":"#FFFFFF","number":"#FFFFFF","image":"assets/logos/race-teams/haas.svg","fit":"wide"},
+ "McLaren":{"color":"#D95B00","accent":"#D95B00","number":"#D95B00","image":"assets/logos/race-teams/mclaren.svg","fit":"wide"},
+ "Mercedes AMG Petronas":{"color":"#00A19B","accent":"#00A19B","number":"#00A19B","image":"assets/logos/race-teams/mercedes-amg-petronas.svg","fit":"wide"},
+ "Racing Bulls":{"color":"#65C7F7","accent":"#65C7F7","number":"#65C7F7","image":"assets/logos/race-teams/racing-bulls.svg","fit":"wide"},
+ "Red Bull Racing":{"color":"#001E62","accent":"#001E62","number":"#001E62","image":"assets/logos/race-teams/red-bull-racing.svg","fit":"wide"},
  "Williams":{"color":"#00AEEF","accent":"#00AEEF","number":"#00AEEF","image":"assets/logos/williams-w.svg","fit":"square"},
- "Aprilia Racing":{"color":"#5D3A9B","accent":"#5D3A9B","number":"#5D3A9B","image":"https://poptuning.fr/8726-large_default/aprilia-lion-sticker-autocollant.jpg","fit":"square"},
+ "Aprilia Racing":{"color":"#5D3A9B","accent":"#5D3A9B","number":"#5D3A9B","image":"assets/logos/race-teams/aprilia-racing.svg","fit":"wide"},
  "BK8 Gresini Racing MotoGP":{"color":"#66BCE6","accent":"#173F78","number":"#77C9F1","image":"assets/logos/race-teams/bk8-gresini-racing-motogp-user.png","fit":"wide"},
- "Ducati Lenovo Team":{"color":"#800020","accent":"#800020","number":"#800020","image":"https://cdn.simpleicons.org/ducati/800020","fit":"square"},
- "Honda HRC Castrol":{"color":"#E60012","accent":"#00529B","number":"#FF424F","image":"https://global.honda/en/wingmark/assets/img/2dlogo/7.webp","fit":"wide"},
+ "Ducati Lenovo Team":{"color":"#800020","accent":"#800020","number":"#800020","image":"assets/logos/race-teams/ducati-lenovo-team.svg","fit":"wide"},
+ "Honda HRC Castrol":{"color":"#E60012","accent":"#00529B","number":"#FF424F","image":"assets/logos/race-teams/honda-hrc-castrol.svg","fit":"wide"},
  "Castrol Honda LCR":{"color":"#006B45","accent":"#D71920","number":"#19B56A","image":"assets/logos/race-teams/castrol-honda-lcr-user.png","fit":"wide"},
- "Monster Energy Yamaha MotoGP":{"color":"#003399","accent":"#003399","number":"#003399","image":"https://3.bp.blogspot.com/-Y_Pw6SK7wM8/VtbvwDNlfwI/AAAAAAAAOhY/n99f-418EnE/s1600/logo-yamaha-tuning_forks.jpg","fit":"square"},
- "Pertamina Enduro VR46 Racing Team":{"color":"#111111","accent":"#EFFF00","number":"#EFFF00","image":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Pertamina_Enduro_VR46_Racing_Team_-_logo_2024_updated.jpg","fallbackImage":"assets/logos/race-teams/pertamina-enduro-vr46-racing-team.svg","fit":"square"},
- "Prima Pramac Yamaha MotoGP":{"color":"#573B8A","accent":"#D7193F","number":"#B59AE7","image":"https://www.yamahamotogp.com/assets/img/team/ppym-logo.png","fallbackImage":"assets/logos/race-teams/prima-pramac-yamaha-motogp.svg","fit":"square"},
+ "Monster Energy Yamaha MotoGP":{"color":"#003399","accent":"#003399","number":"#003399","image":"assets/logos/race-teams/monster-energy-yamaha-motogp.svg","fit":"wide"},
+ "Pertamina Enduro VR46 Racing Team":{"color":"#111111","accent":"#EFFF00","number":"#EFFF00","image":"assets/logos/race-teams/pertamina-enduro-vr46-racing-team.svg","fit":"wide"},
+ "Prima Pramac Yamaha MotoGP":{"color":"#573B8A","accent":"#D7193F","number":"#B59AE7","image":"assets/logos/race-teams/prima-pramac-yamaha-motogp.svg","fit":"wide"},
  "Red Bull KTM Factory Racing":{"color":"#F36C21","accent":"#111318","number":"#FF8A3D","image":"assets/logos/race-teams/red-bull-ktm-factory-racing.svg","fit":"wide"},
- "Red Bull KTM Tech3":{"color":"#F36C21","accent":"#142448","number":"#FF8747","image":"https://www.teamtech3.fr/Tech3-team-logo-2025.jpg","fallbackImage":"assets/logos/race-teams/red-bull-ktm-tech3.svg","fit":"square"},
+ "Red Bull KTM Tech3":{"color":"#F36C21","accent":"#142448","number":"#FF8747","image":"assets/logos/race-teams/red-bull-ktm-tech3.svg","fit":"wide"},
  "Superfile Trackhouse MotoGP Team":{"color":"#0876B9","accent":"#D7EF00","number":"#43AEE4","image":"assets/logos/race-teams/superfile-trackhouse-motogp-user.png","fit":"wide"}
 };
 function raceTeamBrand(value){

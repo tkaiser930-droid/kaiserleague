@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-selected-athlete-logo-between-name-number-20261206d";
+const BUILD_ID = "kf-f1-motogp-race-team-logo-fix-20261206e";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -455,6 +455,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
 function buildPublicRaceResults(database, recordId, resultGroupId, year) {
   const state = database?.state || {};
   const scores = Array.isArray(state.kaiserFantasyScores) ? state.kaiserFantasyScores : [];
+  const athletes = Array.isArray(state.kaiserFantasyAthletes) ? state.kaiserFantasyAthletes : [];
   const scheduledEvents = Array.isArray(state.kaiserFantasySchedule) ? state.kaiserFantasySchedule : [];
   const eventById = new Map(scheduledEvents.map(event => [String(event.id || ""), event]));
   const anchor = (recordId && scores.find(record => String(record.id || "") === String(recordId)))
@@ -478,6 +479,19 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
 
   const results = group.map(record => {
     const scheduled = eventById.get(String(record.scheduledEventId || ""));
+    const riderName = record.riderName || record.athleteName || "Unknown athlete";
+    const riderClass = record.riderClass || record.athleteClass || record.division || "";
+    // Older saved score records may predate the race-team snapshot fields. In
+    // that case use the matching master athlete record so F1/MotoGP historical
+    // profiles can still resolve their race-team logo rather than showing a
+    // missing brand image. Prefer a name-verified ID match to avoid ID clashes.
+    const athlete = athletes.find(item => {
+      const itemName = item.name || item.riderName || "";
+      const sameName = normalizedName(itemName) === normalizedName(riderName);
+      const sameClass = !riderClass || normalizedName(item.primarySeries || item.class || item.riderClass || "") === normalizedName(riderClass);
+      const idMatch = record.riderId && String(item.id || item.riderId || "") === String(record.riderId) && sameName;
+      return idMatch || (sameName && sameClass);
+    }) || null;
     const points = Number(record.points || 0);
     const storedBonusPoints = Number(record.bonusPoints);
     const bonusPoints = Number.isFinite(storedBonusPoints) ? storedBonusPoints : 0;
@@ -485,10 +499,10 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
     const basePoints = Number.isFinite(storedBasePoints) ? storedBasePoints : points - bonusPoints;
     return {
       id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || "",
-      riderName: record.riderName || record.athleteName || "Unknown athlete",
-      riderClass: record.riderClass || record.athleteClass || record.division || "",
-      riderNumber: record.riderNumber || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || "",
-      manufacturer: record.manufacturer || "", nationality: record.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
+      riderName,
+      riderClass,
+      riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
+      manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || athlete?.primarySeries || athlete?.class || "",
       event: record.event || scheduled?.name || anchor.event || "", eventDate: record.eventDate || scheduled?.date || anchor.eventDate || "",
       round: record.round ?? scheduled?.round ?? anchor.round ?? "", eventType: record.eventType || scheduled?.eventType || anchor.eventType || "",
       scoringPhase: record.scoringPhase || "", place: Number(record.place || 0), basePoints, bonusPoints,

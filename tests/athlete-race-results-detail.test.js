@@ -62,6 +62,20 @@ assert.equal(race.results[0].bonusPoints, 4);
 assert.deepEqual(JSON.parse(JSON.stringify(race.results[0].bonuses)), ["Race 3 Winner", "Race 3 Fastest Lap"]);
 assert.equal(race.results[1].riderName, "Michael Mosiman");
 assert.equal(serverContext.__test.buildPublicRaceResults(database, "missing", "missing", 2026), null);
+const legacyLogoDatabase = {state:{
+  kaiserFantasyScores:[
+    {id:"legacy-f1",resultGroupId:"legacy-f1-group",riderId:"f1-1",riderName:"Lewis Hamilton",riderClass:"F1",division:"F1",series:"F1",manufacturer:"Mercedes",place:1,points:25},
+    {id:"legacy-motogp",resultGroupId:"legacy-motogp-group",riderId:"gp-1",riderName:"Francesco Bagnaia",riderClass:"MotoGP",division:"MotoGP",series:"MotoGP",manufacturer:"Ducati",place:1,points:25}
+  ],
+  kaiserFantasyAthletes:[
+    {id:"f1-1",name:"Lewis Hamilton",primarySeries:"F1",raceTeam:"Mercedes",manufacturer:"Mercedes"},
+    {id:"gp-1",name:"Francesco Bagnaia",primarySeries:"MotoGP",raceTeam:"Ducati",manufacturer:"Ducati"}
+  ]
+}};
+const legacyF1Race=serverContext.__test.buildPublicRaceResults(legacyLogoDatabase,"legacy-f1","",2025);
+const legacyMotoGpRace=serverContext.__test.buildPublicRaceResults(legacyLogoDatabase,"legacy-motogp","",2025);
+assert.equal(legacyF1Race.results[0].riderRaceTeam,"Mercedes","legacy F1 score records recover the race team from the master athlete record");
+assert.equal(legacyMotoGpRace.results[0].riderRaceTeam,"Ducati","legacy MotoGP score records recover the race team from the master athlete record");
 
 const app = fs.readFileSync(require.resolve("../app.js"), "utf8");
 assert.match(app, /data-athlete-race-result=/, "athlete history entries provide a race-result drilldown control");
@@ -71,8 +85,8 @@ assert.match(app, /historical-rider-team-colors/, "the event results display the
 assert.match(app, /<td>\$\{brandBadge\(record\.manufacturer\|\|"Unknown Manufacturer"\)\}<\/td>/, "the event results restore the standard manufacturer logo-and-name badge");
 assert.match(app, /function manufacturerLogoHTML\(value,className=/, "the selected athlete summary can render the manufacturer logo independently");
 assert.match(app, /function historicalSelectedBrandHTML\(record,useRaceTeam\)\{[\s\S]*?manufacturerLogoHTML\(manufacturer\)[\s\S]*?historicalSelectedAthleteHTML/, "the selected athlete summary renders a centered manufacturer logo");
-assert.match(app, /if\(useRaceTeam\)[\s\S]*?raceTeamBrand\(teamName\)[\s\S]*?historical-race-selected-team-brand[\s\S]*?teamName/, "F1 and MotoGP selected-athlete banners use the saved race team logo and name");
-assert.match(app, /const useRaceTeam=isTeamColorSeries\(\{class:competition\}\)&&!!clean\(record\?\.riderRaceTeam\)/, "F1 and MotoGP are detected for race-team branding in historical selected-athlete panels");
+assert.match(app, /if\(useRaceTeam\)[\s\S]*?historicalTeamBrandConfig\(record\)[\s\S]*?historical-race-selected-team-brand[\s\S]*?teamName/, "F1 and MotoGP selected-athlete banners use the resolved saved race-team logo");
+assert.match(app, /const useRaceTeam=isHistoricalTeamColorSeries\(record\)&&!!clean\(record\?\.riderRaceTeam\)/, "F1 and MotoGP are detected from all historical record series fields for race-team branding");
 assert.match(app, /storedColor=String\(useRaceTeam\?record\?\.riderTeamColorAtScoring:record\?\.riderManufacturerColorAtScoring/, "F1 and MotoGP use scoring-time race-team color while other series use manufacturer color");
 assert.match(app, /--historical-selected-brand-color:/, "the selected athlete summary uses the scoring-time monochrome brand color");
 
@@ -87,6 +101,8 @@ const selectedPanelContext = {
   esc: value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;"),
   norm: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
   raceTeamBrand: value => ({ Ferrari:{color:"#DC0000",image:"assets/ferrari-team.svg",fit:"square"}, Ducati:{color:"#800020",image:"assets/ducati-team.svg",fit:"wide"} })[value] || null,
+  historicalTeamBrandConfig: record => ({ Ferrari:{color:"#DC0000",image:"assets/ferrari-team.svg",fit:"square"}, Ducati:{color:"#800020",image:"assets/ducati-team.svg",fit:"wide"} })[record?.riderRaceTeam] || null,
+  isHistoricalTeamColorSeries: record => [record?.series,record?.division,record?.riderClass,record?.athleteClass].some(value=>["F1","MOTOGP"].includes(String(value||"").toUpperCase())),
   isTeamColorSeries: athlete => ["F1","MOTOGP"].includes(String(athlete?.class || "").toUpperCase()),
   athleteSidebarColor: () => "#777777",
   mcolor: value => value === "Yamaha" ? "#003399" : "#6B7280",
