@@ -50,7 +50,11 @@ const csv = [
   assert.ok(assignments.every(item => item.name === "Haiden Deegan" && item.number === "1W"));
 
   assert.match(app, /const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType\(\)==="Supercross"&&\$\("scoreSmxSupercrossFormat"\)\?\.value==="Triple Crown"/);
-  assert.match(app, /standardSmxSupercross\|\|tripleCrownSmxSupercross\)/, "CSV fastest-qualifier preselection includes Triple Crown Supercross");
+  const qualifierRuleStart = app.indexOf("function shouldAutoSelectFastestQualifier(");
+  const qualifierRuleEnd = app.indexOf("\nfunction ", qualifierRuleStart + 1);
+  assert(qualifierRuleStart >= 0 && qualifierRuleEnd > qualifierRuleStart, "shared fastest-qualifier applicability rule exists");
+  vm.runInNewContext(`${app.slice(qualifierRuleStart, qualifierRuleEnd)}\nglobalThis.__qualifierRule = shouldAutoSelectFastestQualifier;`, context);
+  assert.equal(context.__qualifierRule("SMX", "Supercross", ""), true, "fastest qualifier auto-selection remains enabled for Triple Crown Supercross");
   assert.match(app, /for\(const assignment of tripleCrownCsvBonusAssignments\(officialImportMeta\)\)/, "race-specific bonuses are automatically checked after result rows load");
 
   console.log("Triple Crown CSV importer tests passed: fastest qualifier, Race 1/2/3 winners, Race 1/2/3 fastest laps, and scoring-grid bonus key mapping.");

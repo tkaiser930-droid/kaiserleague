@@ -1337,6 +1337,12 @@ async function previewOfficialResults(){
  }catch(error){batchSeasonScopeSnapshot=null;message.textContent=error.message||"Could not import the official results.";if(String(error.message||"").includes("Failed to fetch"))message.textContent="Could not reach the results-import endpoint. Run the site with npm start (not VS Code Live Server) and try again."}
  finally{button.disabled=false}
 }
+function shouldAutoSelectFastestQualifier(series,eventType,phase){
+ if(["F1","MotoGP"].includes(series))return true;
+ if(series!=="SMX")return false;
+ if(eventType==="Supercross")return true;
+ return eventType==="Motocross"&&phase==="Moto 1";
+}
 function applyOfficialResults(){
  const message=$("officialResultsImportMessage");if(!officialImportRows.length){message.textContent="Preview official results before loading them.";return}
  if(officialImportScopeSnapshot!==officialImportScope()){message.textContent="The selected series, class, event, round or scoring segment changed after preview. Fetch the results again to avoid loading them into the wrong scoring group.";return}
@@ -1357,14 +1363,14 @@ function applyOfficialResults(){
  const hasExplicitFastLap=!!officialImportMeta?.fastestLap;
  const hasSessionFastLapPdf=$("scoreSeries")?.value==="MotoGP"&&hasExplicitFastLap;
  if(fastestLapBonus&&!hasExplicitFastLap&&!hasSessionFastLapPdf){const lapRows=importedRows.filter(row=>row.match?.athlete&&row.match.state==="matched"&&row.bestLap&&Number.isFinite(parseLapTime(row.bestLap))).sort((a,b)=>parseLapTime(a.bestLap)-parseLapTime(b.bestLap));const fastest=lapRows[0];if(fastest&&gridRows.has(fastest.position)){const check=gridRows.get(fastest.position).querySelector(`[data-bonus="${fastestLapBonus[0]}"]`);if(check){check.checked=true;updateScoreRow(gridRows.get(fastest.position));fastestLapPreselected=true}}}
- // F1/MotoGP publish separate qualifying classifications; standard SMX Supercross uses the event's class-specific Combined Qualifying page.
+ // F1/MotoGP publish separate qualifying classifications; SMX Supercross and Motocross Moto 1 CSVs can carry an explicit fastest_qualifier marker.
  const selectedScoringSeries=$("scoreSeries")?.value;
  const tripleCrownSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType()==="Supercross"&&$("scoreSmxSupercrossFormat")?.value==="Triple Crown";
  const standardSmxSupercross=selectedScoringSeries==="SMX"&&currentSmxEventType()==="Supercross"&&!tripleCrownSmxSupercross;
  const fastestQualifierBonus=config.bonuses.find(([key])=>key==="fastestQualifier");
  const officialFastestQualifiers=Array.isArray(officialImportMeta?.fastestQualifiers)&&officialImportMeta.fastestQualifiers.length?officialImportMeta.fastestQualifiers:(officialImportMeta?.fastestQualifier?[officialImportMeta.fastestQualifier]:[]);
  const fastestQualifierPreselected=[];
- if((["F1","MotoGP"].includes(selectedScoringSeries)||standardSmxSupercross||tripleCrownSmxSupercross)&&officialFastestQualifiers.length&&fastestQualifierBonus){
+ if(shouldAutoSelectFastestQualifier(selectedScoringSeries,selectedScoringSeries==="SMX"?currentSmxEventType():"",scoringPhase)&&officialFastestQualifiers.length&&fastestQualifierBonus){
   for(const officialQualifier of officialFastestQualifiers){
    const qualifierMatch=matchOfficialResultAthlete(officialQualifier);
    if(qualifierMatch.athlete&&qualifierMatch.state==="matched"){
