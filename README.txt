@@ -42,7 +42,7 @@ SCHEDULE
 - Events support single-day and multi-day date ranges, round numbers, country, optional sub-region, and event editing.
 - Commissioner can select a scheduled event from a dedicated Edit Scheduled Event control or use the Edit Scheduled Event button in that event row. Editing loads the saved event details into the schedule form; saving updates the existing event instead of creating a duplicate.
 - Triple Crown Series schedule badge uses forest green. MXON uses blue.
-- Team Management and Trade Center lock during scheduled event dates.
+- Roster moves and trades lock only for athletes affiliated with an actively scheduled series; other series remain open.
 
 GITHUB-ONLY STORAGE / RENDER DEPLOYMENT
 - GitHub is the only shared persistent store for league data. Default repository: tkaiser930-droid/LeagueSave. Each season is stored in league-data/seasons/YYYY.json, with league-data/season-index.json tracking active and archived years.

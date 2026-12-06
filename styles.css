@@ -498,3 +498,6 @@ body[data-page="home"] #topUndraftedAthletes {
 .scored-event-commissioner-filters{grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(220px,2fr) auto}
 @media(max-width:850px){.scored-event-commissioner-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.scored-event-commissioner-filters label:first-child{grid-column:auto}}
 @media(max-width:520px){.scored-event-commissioner-filters{grid-template-columns:1fr}}
+
+/* Series-scoped roster lock labels */
+.roster-move-locked{display:inline-block;color:#ff9aa2;font-weight:800;margin-left:5px}.checks input:disabled{cursor:not-allowed;opacity:.45}.checks label:has(input:disabled){opacity:.72}
