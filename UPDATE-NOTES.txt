@@ -1,3 +1,10 @@
+2026-12-05 MXON division number plates and champion treatment:
+- Corrected number plates for MXON MX2 (white numbers on black) and MXON MXGP / MXON Open (black numbers on white), with MXON division colors taking precedence over non-MXON titles.
+- Added an editable Reigning MXON Champion athlete flag. Its special plate is restricted to MXON divisions and uses the rider's country flag behind a gold number.
+- Captured MXON champion state and rider nationality in scoring snapshots and public historical-result payloads so older MXON race drilldowns retain the flag-backed number plate.
+- Ensured filtered All Athletes and Commissioner athlete lists sort by the number assigned to the selected category. Secondary-series numbers are also included in athlete search.
+- Regression coverage includes MXON colors/status isolation, scoring-time snapshots, country flags, and Lucas Coenen-style MXGP #5 / AMA SMX #104 category-specific sorting.
+
 2026-12-04 CSV bonus flag import correction:
 - Extended the official CSV importer to read `heat_win`, `fastest_qualifier`, and `fastest_lap` marker columns in addition to finishing position, rider number/name, manufacturer, team, and lap times. Checkmarks, X, Yes, True, and 1 are accepted as marked values.
 - CSV-marked heat winners are preselected for the existing Standard Supercross Heat Winner bonus; the marked fastest qualifier and fastest-lap riders are preselected for their existing bonuses when the selected scoring format supports them.
@@ -439,4 +446,24 @@ F1 RENAULT MANUFACTURER BRAND BADGE UPDATE
 - Added explicit Renault/Renault Sport name normalization so historical manufacturer labels resolve consistently.
 - Kept all five added historical team logos monochrome in their requested colors.
 - Bumped bootstrap.js and app.js cache versions so deployed browsers fetch the updated brand registry.
-- Build ID: kf-f1-renault-brand-monochrome-20261205b.
+- Build ID: kf-mxon-number-plates-20261205d.
+
+
+RENAULT DIAMOND PROPORTION REFINEMENT
+- Narrowed the symbol and increased its vertical proportion so the Renault diamond is distinctly taller than it is wide in the Teams & Manufacturers view and manufacturer badge.
+- Kept the symbol-only treatment and single assigned yellow (#F6D500).
+- Added a regression assertion that the Renault SVG viewBox has a portrait aspect ratio.
+- Build ID: kf-mxon-number-plates-20261205d.
+
+
+2026-12-06 — Competition-scoped championship plates, scoring edit filters, and F1 20-driver points
+- Championship plate overrides are now scoped to their competition: SMX Champion applies only to SMX; Triple Crown Champion only to Triple Crown Series; World Champion only to MXGP; and Reigning MXON Champion only to the MXON divisions. The existing points-leader priority and MXON class-specific colors remain intact.
+- New scoring records store only the champion status that applies to the event's series and division. Historical race results now use the event's series when rendering saved plate colors.
+- Legacy historical snapshots that captured a champion flag outside its competition now discard that stale saved championship color and reconstruct the correct plate for the event, while retaining valid saved colors.
+- Added Series, Division, and event-search filters above Previously Scored Events, with a clear-filters control, so commissioners can find scoring groups from each competition before editing.
+- F1 20-driver Grand Prix scoring now exactly matches the existing 20-rider Supercross table (25, 22, 20, 18, 16, then decreases by one through 20th). The F1 fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged. F1 Sprint remains 8–1 for the top eight; 22- and 24-driver Grand Prix scoring are unchanged.
+- Added regression coverage for championship scope isolation, correction of older out-of-scope historical plate colors, the scoring-history filters, and F1 20-driver finish points.
+- Build ID: kf-world-champion-f1-motogp-20261205a.
+
+
+- Expanded Reigning World Champion number-plate styling to MXGP, F1, and MotoGP. F1 and MotoGP champions now receive gold numbers on a black plate; their world-champion flag and plate colors are captured in scoring snapshots and restored in historical race results. The status remains excluded from SMX, Triple Crown Series, and MXON.

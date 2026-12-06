@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-f1-renault-brand-monochrome-20261205b";
+const BUILD_ID = "kf-world-champion-f1-motogp-20261205a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -412,7 +412,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || riderId || "", riderName: record.riderName || record.athleteName || athlete?.name || riderName || "",
       riderClass: record.riderClass || record.athleteClass || athlete?.primarySeries || athlete?.class || riderClass || "",
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
-      manufacturer: record.manufacturer || athlete?.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
+      manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
       event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: record.scoringPhase || "",
       scheduledEventId: record.scheduledEventId || "", place: record.place || 0, basePoints: Number(record.basePoints || 0), bonusPoints: Number(record.bonusPoints || 0), pointMultiplier: Number(record.pointMultiplier || 1), points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
       raceSize: Number(record.raceSize || 0) || 0,
@@ -422,6 +422,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
       riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
       riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true,
+      riderMXONChampionAtScoring: record.riderMXONChampionAtScoring === true,
       teamName: record.teamName || "Unrostered / Free Agent", recordedAt: record.recordedAt || "", seasonYear: Number(year)
     };
   });
@@ -487,7 +488,7 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
       riderName: record.riderName || record.athleteName || "Unknown athlete",
       riderClass: record.riderClass || record.athleteClass || record.division || "",
       riderNumber: record.riderNumber || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || "",
-      manufacturer: record.manufacturer || "", series: record.series || "", division: record.division || record.riderClass || "",
+      manufacturer: record.manufacturer || "", nationality: record.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
       event: record.event || scheduled?.name || anchor.event || "", eventDate: record.eventDate || scheduled?.date || anchor.eventDate || "",
       round: record.round ?? scheduled?.round ?? anchor.round ?? "", eventType: record.eventType || scheduled?.eventType || anchor.eventType || "",
       scoringPhase: record.scoringPhase || "", place: Number(record.place || 0), basePoints, bonusPoints,
@@ -497,7 +498,8 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
       riderPointsLeaderAtScoring: record.riderPointsLeaderAtScoring === true,
       riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
       riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
-      riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true
+      riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true,
+      riderMXONChampionAtScoring: record.riderMXONChampionAtScoring === true
     };
   }).sort((a, b) => Number(a.place || 999) - Number(b.place || 999)
     || a.riderName.localeCompare(b.riderName, undefined, { sensitivity: "base" }));

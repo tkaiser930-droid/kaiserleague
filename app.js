@@ -12,7 +12,9 @@ const GRAND_PRIX_BONUSES=[["fastestQualifier","Fastest qualifier",3],["fastestLa
 function smxSupercrossPointsForRaceSize(raceSize){return Number(raceSize)===22?SMX_POSITION_POINTS.slice():SX_MX_POSITION_POINTS.slice()}
 function f1PointsForRaceSize(raceSize,phase="Grand Prix"){
  const size=[20,22,24].includes(Number(raceSize))?Number(raceSize):22;
- const source=phase==="Sprint"?F1_SPRINT_POSITION_POINTS:SMX_POSITION_POINTS;
+ // 20-driver F1 Grand Prix uses the existing 20-rider Supercross table.
+ // F1 Sprint retains its separate top-eight 8–1 points structure.
+ const source=phase==="Sprint"?F1_SPRINT_POSITION_POINTS:(size===20?SX_MX_POSITION_POINTS:SMX_POSITION_POINTS);
  return Array.from({length:size},(_,index)=>Number(source[index]||0));
 }
 const SCORE_BONUSES={SMX:[["fastestQualifier","Fastest qualifier",2],["heatWinner","Heat winner",2],["moto1Winner","Moto 1 winner",5],["moto2Winner","Moto 2 winner",5],["fastestLap","Fastest lap",1]],TripleCrown:[["fastestQualifier","Fastest qualifier",2],["fastestLap","Fastest lap",1]],MXGP:[["fastestLap","Fastest lap",1]],MotoGP:GRAND_PRIX_BONUSES,F1:GRAND_PRIX_BONUSES};
@@ -63,8 +65,12 @@ function athleteNumberForSeries(a,series=""){
  const requested=clean(series),primary=cls(a),main=clean(a?.number??a?.riderNumber??"");
  if(!requested||norm(requested)===norm(primary))return main;
  const map=a?.secondaryNumbers&&typeof a.secondaryNumbers==="object"&&!Array.isArray(a.secondaryNumbers)?a.secondaryNumbers:{};
- const key=Object.keys(map).find(value=>norm(value)===norm(requested));
- return key&&clean(map[key])?clean(map[key]):main;
+ const requestedKey=Object.keys(map).find(value=>norm(value)===norm(requested));
+ if(requestedKey&&clean(map[requestedKey]))return clean(map[requestedKey]);
+ const aliases={mxonmxgp:["MXGP","MXON MXGP"],mxonmx2:["MX2","MXON MX2"],mxonopen:["Open","MXON Open"]};
+ const aliasKeys=aliases[norm(requested)]||[];
+ const aliasKey=Object.keys(map).find(value=>aliasKeys.some(alias=>norm(alias)===norm(value)));
+ return aliasKey&&clean(map[aliasKey])?clean(map[aliasKey]):main;
 }
 function athleteSeriesForDraftRoom(a,room){const roomClasses=SERIES_GROUPS[room]||[];return roomClasses.includes(cls(a))?cls(a):roomClasses.find(series=>athleteSeries(a).includes(series))||cls(a)}
 function athleteNumberForDraftRoom(a,room){return athleteNumberForSeries(a,athleteSeriesForDraftRoom(a,room))}
@@ -455,50 +461,84 @@ function manufacturerBannerHTML(value,displayValue=value,kicker="MANUFACTURER",v
  const logoClass=b?.fit==="wide"?"wide":b?.fit==="square"?"square":"standard";
  return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo ${logoClass}" src="${image}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
 }
-function numberPlateColors(manufacturer,athlete={}){
- const series=cls(athlete).toUpperCase();
+function isMXONDivision(series){return ["MXON MXGP","MXON MX2","MXON Open"].some(value=>norm(value)===norm(series))}
+function plateCompetitionSeries(athlete={},requestedSeries=""){
+ const explicit=clean(requestedSeries||athlete.scoringSeries||athlete.competitionSeries||"");
+ if(explicit){const key=norm(explicit);if(key==="smx")return "SMX";if(key==="triplecrownseries"||key==="can")return "Triple Crown Series";if(key==="mxgp")return "MXGP";if(key==="mxon")return "MXON";if(key==="f1")return "F1";if(key==="motogp")return "MotoGP";}
+ const division=clean(cls(athlete)).toUpperCase();
+ if(isMXONDivision(division))return "MXON";
+ if(["CAN 250","CAN 450"].includes(division))return "Triple Crown Series";
+ if(["250","450"].includes(division))return "SMX";
+ if(["MXGP","MX2"].includes(division))return "MXGP";
+ if(division==="F1")return "F1";if(division==="MOTOGP")return "MotoGP";
+ return "";
+}
+function numberPlateColors(manufacturer,athlete={},requestedSeries=""){
+ const division=clean(cls(athlete)).toUpperCase(),competition=plateCompetitionSeries(athlete,requestedSeries);
+ // MXON class plates are independent of all other championship statuses.
+ if(isMXONDivision(division)){
+  if(athlete.reigningMXONChampion)return ["#171717","#F2D16B"];
+  return division==="MXON MX2"?["#000000","#FFFFFF"]:["#FFFFFF","#000000"];
+ }
  let colors;
- if(["250","MX2","CAN 250"].includes(series)) colors=["#000000","#FFFFFF"];
- else if(["450","MXGP","CAN 450"].includes(series)) colors=["#FFFFFF","#000000"];
- else if(["MOTOGP","F1"].includes(series)){
+ if(["250","MX2","CAN 250"].includes(division)) colors=["#000000","#FFFFFF"];
+ else if(["450","MXGP","CAN 450"].includes(division)) colors=["#FFFFFF","#000000"];
+ else if(["MOTOGP","F1"].includes(division)){
   const teamColors=raceTeamBrand(athlete.raceTeam||athlete.riderRaceTeam);
   colors=["#000000",teamColors?.number||teamColors?.accent||teamColors?.color||"#D1D5DB"];
  }
  else colors=[mcolor(manufacturer),"#FFFFFF"];
  if(athlete.pointsLeader||athlete.pointsLeaderAtScoring) colors=["#E60012","#FFFFFF"];
- else if(athlete.reigningTripleCrownChampion) colors=["#6B2FB9","#F2D16B"];
- else if(athlete.reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
- else if(athlete.reigningWorldChampion) colors=["#000000","#F2D16B"];
+ else if(competition==="SMX"&&athlete.reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
+ else if(competition==="Triple Crown Series"&&athlete.reigningTripleCrownChampion) colors=["#6B2FB9","#F2D16B"];
+ else if(["MXGP","F1","MotoGP"].includes(competition)&&athlete.reigningWorldChampion) colors=["#000000","#F2D16B"];
  return colors;
 }
 function numberHTML(value,manufacturer,athlete={}){
  const n=clean(value).replace(/^#+/,"").trim();if(!n)return "";
+ if(isMXONDivision(cls(athlete))&&athlete.reigningMXONChampion===true){
+  const flag=flagEmoji(athlete.nationality||athlete.riderNationality||"");
+  return `<span class="race-number race-number-mxon-champion" aria-label="Racing number ${esc(n)}, reigning MXON champion">${flag?`<span class="race-number-mxon-flag" aria-hidden="true">${esc(flag)}</span>`:""}<span class="race-number-mxon-value">${esc(n)}</span></span>`;
+ }
  const savedBackground=String(athlete.numberPlateBackgroundAtScoring||"");
  const savedInk=String(athlete.numberPlateInkAtScoring||"");
- const colors=/^#[0-9a-f]{6}$/i.test(savedBackground)&&/^#[0-9a-f]{6}$/i.test(savedInk)?[savedBackground,savedInk]:numberPlateColors(manufacturer,athlete);
+ const competition=plateCompetitionSeries(athlete);
+ // Older snapshots stored every active title flag without competition scope.
+ // If an archived result carries a title from another series, discard only
+ // that stale saved color and reconstruct the plate with the scoped rules.
+ const staleTitleScope=(athlete.reigningSMXChampion&&competition!=="SMX")||
+  (athlete.reigningTripleCrownChampion&&competition!=="Triple Crown Series")||
+  (athlete.reigningWorldChampion&&!["MXGP","F1","MotoGP"].includes(competition));
+ const hasSavedColors=/^#[0-9a-f]{6}$/i.test(savedBackground)&&/^#[0-9a-f]{6}$/i.test(savedInk);
+ const colors=hasSavedColors&&!staleTitleScope?[savedBackground,savedInk]:numberPlateColors(manufacturer,athlete,competition);
  return `<span class="race-number" style="--number-color:${colors[0]};--number-ink:${colors[1]}" aria-label="Racing number ${esc(n)}">${esc(n)}</span>`
 }
 function athletePlateSnapshotFromRecord(athlete,record){
  return {...athlete,
+  scoringSeries:record?.series||athlete?.scoringSeries||"",
   raceTeam:record?.riderRaceTeam||athlete?.raceTeam||"",
   manufacturer:record?.manufacturer||athlete?.manufacturer||"",
+  nationality:record?.nationality||athlete?.nationality||"",
   numberPlateBackgroundAtScoring:record?.riderNumberPlateBackgroundAtScoring||"",
   numberPlateInkAtScoring:record?.riderNumberPlateInkAtScoring||"",
   pointsLeader:record?.riderPointsLeaderAtScoring===true,
   pointsLeaderAtScoring:record?.riderPointsLeaderAtScoring===true,
   reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
   reigningTripleCrownChampion:record?.riderTripleCrownChampionAtScoring===true,
-  reigningWorldChampion:record?.riderWorldChampionAtScoring===true
+  reigningWorldChampion:record?.riderWorldChampionAtScoring===true,
+  reigningMXONChampion:record?.riderMXONChampionAtScoring===true
  };
 }
-function athletePlateScoringSnapshot(athlete={},division=cls(athlete)){
- const scoringAthlete={...athlete,primarySeries:division,class:division};
- const colors=numberPlateColors(athlete?.manufacturer||"",scoringAthlete);
+function athletePlateScoringSnapshot(athlete={},division=cls(athlete),competitionSeries=""){
+ const scoringAthlete={...athlete,primarySeries:division,class:division,scoringSeries:competitionSeries||""};
+ const competition=plateCompetitionSeries(scoringAthlete,competitionSeries);
+ const colors=numberPlateColors(athlete?.manufacturer||"",scoringAthlete,competition);
  return {
   riderPointsLeaderAtScoring:!!athlete.pointsLeader,
-  riderSMXChampionAtScoring:!!athlete.reigningSMXChampion,
-  riderTripleCrownChampionAtScoring:!!athlete.reigningTripleCrownChampion,
-  riderWorldChampionAtScoring:!!athlete.reigningWorldChampion,
+  riderSMXChampionAtScoring:competition==="SMX"&&!!athlete.reigningSMXChampion,
+  riderTripleCrownChampionAtScoring:competition==="Triple Crown Series"&&!!athlete.reigningTripleCrownChampion,
+  riderWorldChampionAtScoring:["MXGP","F1","MotoGP"].includes(competition)&&!!athlete.reigningWorldChampion,
+  riderMXONChampionAtScoring:competition==="MXON"&&isMXONDivision(division)&&!!athlete.reigningMXONChampion,
   riderNumberPlateBackgroundAtScoring:colors[0],
   riderNumberPlateInkAtScoring:colors[1]
  };
@@ -569,7 +609,7 @@ function canonicalScoreSeries(value){const s=clean(value);return s==="CAN"?"Trip
 function seed(){if(!Array.isArray(read(K.T,null)))saveTeams(["Team One","Team Two","Team Three","Team Four","Team Five"].map((name,i)=>({key:"team-"+(i+1),name,owner:"",passwordHash:"",roster:[]})));
 if(!Array.isArray(read(K.A,null))){const data=[["Jett Lawrence","18","450","Team Honda HRC","Honda"],["Hunter Lawrence","96","450","Team Honda HRC","Honda"],["Chase Sexton","4","450","Red Bull KTM Factory Racing","KTM"],["Eli Tomac","3","450","Yamaha Star Racing","Yamaha"],["Haiden Deegan","38","250","Yamaha Star Racing","Yamaha"],["Jo Shimoda","30","250","Honda HRC","Honda"],["Levi Kitchen","47","250","Pro Circuit Kawasaki","Kawasaki"],["Tim Gajser","243","MXGP","Team HRC","Honda"],["Jorge Prado","61","MXGP","Red Bull KTM","KTM"],["Kay de Wolf","74","MX2","Husqvarna Factory Racing","Husqvarna"],["Simon Längenfelder","516","MX2","Red Bull KTM","KTM"],["Marc Márquez","93","MotoGP","Ducati Lenovo","Ducati"],["Francesco Bagnaia","63","MotoGP","Ducati Lenovo","Ducati"],["Fabio Quartararo","20","MotoGP","Yamaha MotoGP","Yamaha"],["Max Verstappen","1","F1","Red Bull Racing","Red Bull Racing"],["Lando Norris","4","F1","McLaren","McLaren"],["Charles Leclerc","16","F1","Ferrari","Ferrari"],["Oscar Piastri","81","F1","McLaren","McLaren"],["Lewis Hamilton","44","F1","Ferrari","Ferrari"]];saveAthletes(data.map(([name,number,c,raceTeam,manufacturer])=>({id:uid(),name,number:String(number).trim(),class:c,raceTeam,manufacturer,pointsLeader:false,reigningSMXChampion:false,reigningTripleCrownChampion:false,reigningWorldChampion:false})))}
 // Normalize racing numbers as strings (never parseInt, so numbers such as 01 stay intact).
-const storedAthletes=athletes().map(a=>{const n=normalizeAthleteSeries(a),nationality=normalizeNationality(a.nationality)||KNOWN_NATIONALITY[norm(name(a))]||"";return {...n,number:normalizeNumber(a.number,name(a)),nationality,nationalityRegion:normalizeRegion(nationality,a.nationalityRegion),reigningTripleCrownChampion:!!a.reigningTripleCrownChampion}});
+const storedAthletes=athletes().map(a=>{const n=normalizeAthleteSeries(a),nationality=normalizeNationality(a.nationality)||KNOWN_NATIONALITY[norm(name(a))]||"";return {...n,number:normalizeNumber(a.number,name(a)),nationality,nationalityRegion:normalizeRegion(nationality,a.nationalityRegion),reigningTripleCrownChampion:!!a.reigningTripleCrownChampion,reigningMXONChampion:!!a.reigningMXONChampion}});
 if(JSON.stringify(storedAthletes)!==JSON.stringify(athletes()))saveAthletes(storedAthletes);
 const normalizedTeams=teams().map(t=>({...t,roster:roster(t).map(a=>{const master=storedAthletes.find(m=>id(m)===id(a)||(norm(name(m))===norm(name(a))&&norm(cls(m))===norm(cls(a))));const merged=normalizeAthleteSeries(master?{...a,...master}:a),nationality=normalizeNationality(merged.nationality)||master?.nationality||KNOWN_NATIONALITY[norm(name(a))]||"";return {...merged,number:normalizeNumber(merged.number,name(merged)),nationality,nationalityRegion:normalizeRegion(nationality,merged.nationalityRegion||master?.nationalityRegion)}}).filter(a=>!a.seriesArchived)}));
 if(JSON.stringify(normalizedTeams)!==JSON.stringify(teams()))saveTeams(normalizedTeams);
@@ -628,7 +668,7 @@ function standings(){
 }
 async function claim(k){const t=teams().find(t=>key(t)===k),msg=$("teamMessage");if(!t||t.owner){msg.textContent="That team is already claimed or unavailable.";return}const o=prompt("Enter the team owner's name:");if(o===null)return;if(!clean(o)){msg.textContent="Owner name is required.";return}const p=prompt("Create a team password (at least 6 characters):");if(p===null)return;if(p.length<6){msg.textContent="Password must be at least 6 characters.";return}t.owner=clean(o);t.passwordHash=await hash(p);saveTeams(teams().map(x=>key(x)===k?t:x));msg.textContent=`${tname(t)} claimed. Save the password somewhere safe.`;renderTeams()}
 function renderTeams(){const el=$("teamsGrid");if(!el)return;el.innerHTML=teams().map(t=>{const riders=sortRiders(roster(t));const rosterPreview=`<details class="team-roster-preview"><summary>View Roster (${riders.length})</summary><div class="team-roster-preview-list">${riders.length?riders.map(a=>`<div class="team-roster-preview-row">${athleteDetailButtonHTML(a,true,false)}</div>`).join(""):'<p class="muted">No riders on this roster yet.</p>'}</div></details>`;return `<article class="team-card"><h2>${esc(tname(t))}</h2><p class="team-owner">${t.owner?"Owned by "+esc(t.owner):"Available to claim"}</p><div class="team-points">${total(t).toLocaleString()}</div><span class="muted">Season points</span><p class="team-meta">${riders.length}/${MAX_ROSTER_SIZE} athletes</p>${rosterPreview}${t.owner?`<button type="button" class="btn alt" data-open-manage="${esc(key(t))}">Manage / Sign In</button>`:`<button class="btn" data-claim="${esc(key(t))}">Claim Team</button>`}</article>`}).join("");el.querySelectorAll("[data-claim]").forEach(b=>b.onclick=()=>claim(b.dataset.claim));el.querySelectorAll("[data-open-manage]").forEach(b=>b.addEventListener("click",()=>openTeamManagePanel(b.dataset.openManage||"")));if($("requirements"))$("requirements").innerHTML=Object.entries(REQ).map(([s,n])=>`<div><strong>${n}</strong>${s} athletes</div>`).join("")}
-function renderAthletes(){const target=$("athleteTable");if(!target)return;const page=document.body.dataset.page,search=clean($("search")?.value).toLowerCase(),c=$("classFilter")?.value||"",of=$("ownerFilter")?.value||"",availability=$("availabilityFilter")?.value||(new URLSearchParams(location.search).get("availability")==="available"?"available":"all");const list=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))).filter(a=>{const o=owner(a),free=!o;return [name(a),a.number,a.raceTeam,a.manufacturer,cls(a),...(a.secondarySeries||[]),countryRegionLabel(a.nationality,a.nationalityRegion),o?tname(o):"free agent"].join(" ").toLowerCase().includes(search)&&(!c||athleteSeries(a).includes(c))&&(availability!=="available"||free)&&(!of||(of==="free"?free:!free))}).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,c&&athleteSeries(a).includes(c)?c:cls(a))},{...b,number:athleteNumberForSeries(b,c&&athleteSeries(b).includes(c)?c:cls(b))}));target.innerHTML=table(["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"],list.map(a=>{const o=owner(a),pts=athleteSeasonPoints(a),displaySeries=c&&athleteSeries(a).includes(c)?c:cls(a),badges=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td><div class="manufacturer" style="--mfr:${athleteSidebarColor(a)}">${athleteDetailButtonHTML(a,true,true,displaySeries)}<div>${badges}</div></div></td><td class="series">${seriesDisplayHTML(a)}</td><td>${esc(a.raceTeam||"—")}</td><td>${brandBadge(a.manufacturer||"—")}</td><td class="points">${pts.toLocaleString()}</td><td>${esc(o?tname(o):"Free Agent")}</td></tr>`}))}
+function renderAthletes(){const target=$("athleteTable");if(!target)return;const page=document.body.dataset.page,search=clean($("search")?.value).toLowerCase(),c=$("classFilter")?.value||"",of=$("ownerFilter")?.value||"",availability=$("availabilityFilter")?.value||(new URLSearchParams(location.search).get("availability")==="available"?"available":"all");const list=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))).filter(a=>{const o=owner(a),free=!o;return [name(a),a.number,...Object.values(a.secondaryNumbers||{}),a.raceTeam,a.manufacturer,cls(a),...(a.secondarySeries||[]),countryRegionLabel(a.nationality,a.nationalityRegion),o?tname(o):"free agent"].join(" ").toLowerCase().includes(search)&&(!c||athleteSeries(a).includes(c))&&(availability!=="available"||free)&&(!of||(of==="free"?free:!free))}).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,c&&athleteSeries(a).includes(c)?c:cls(a))},{...b,number:athleteNumberForSeries(b,c&&athleteSeries(b).includes(c)?c:cls(b))}));target.innerHTML=table(["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"],list.map(a=>{const o=owner(a),pts=athleteSeasonPoints(a),displaySeries=c&&athleteSeries(a).includes(c)?c:cls(a),badges=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":"",isMXONDivision(displaySeries)&&a.reigningMXONChampion?"MXON Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td><div class="manufacturer" style="--mfr:${athleteSidebarColor(a)}">${athleteDetailButtonHTML(a,true,true,displaySeries)}<div>${badges}</div></div></td><td class="series">${seriesDisplayHTML(a)}</td><td>${esc(a.raceTeam||"—")}</td><td>${brandBadge(a.manufacturer||"—")}</td><td class="points">${pts.toLocaleString()}</td><td>${esc(o?tname(o):"Free Agent")}</td></tr>`}))}
 let activeDirectoryPage="",activeDirectoryKey="";
 function directoryGroups(page){
  const field=page==="race-teams"?"raceTeam":"manufacturer",groups=new Map();
@@ -940,7 +980,7 @@ function updateScoreModeControls(){
   else if($("scoreSeries")?.value==="MXGP"&&scoringPhase==="Qualifying Race")note.textContent="MXGP Qualifying Race: 10 points for 1st, decreasing by 1 point per position through 10th; 0 points for 11th–40th. No bonus points are applied.";
   else if($("scoreSeries")?.value==="MXON")note.textContent=scoringPhase.includes("Qualifying Race")?"MXON qualifying race: 10 points for 1st, decreasing by 1 point per place through 10th; 0 points for 11th–40th. Bonuses remain: fastest lap +1, Nation 1st Qualifying +3, Nation 2nd Qualifying +2, Nation 3rd Qualifying +1. Only athletes affiliated with the selected MXON class are available.":"MXON moto: 40 rider slots using MXGP moto finish points. Bonuses: fastest lap +1, Nation 1st +10, Nation 2nd +5, Nation 3rd +3. Only athletes affiliated with either selected MXON class are available.";
   else if(["Triple Crown Series","MXGP"].includes($("scoreSeries")?.value))note.textContent=$("scoreSeries")?.value==="MXGP"?`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Fastest lap +1.`:`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Moto 1 bonuses: fastest qualifier +2 and fastest lap +1; Moto 2 bonus: fastest lap +1.`;
-  else if($("scoreSeries")?.value==="F1")note.textContent=config.phase==="Sprint"?`F1 Sprint: ${config.rowCount} drivers; 8 points for 1st through 1 point for 8th, then 0 points. Fastest qualifier +3 and fastest lap +1.`:`F1 Grand Prix: ${config.rowCount}-driver field. ${config.rowCount===24?"Uses the standard 22-driver points table; 23rd and 24th score 0.":`${config.rowCount}-driver points from the existing Grand Prix table.`} Fastest qualifier +3 and fastest lap +1.`;
+  else if($("scoreSeries")?.value==="F1")note.textContent=config.phase==="Sprint"?`F1 Sprint: ${config.rowCount} drivers; 8 points for 1st through 1 point for 8th, then 0 points. Fastest qualifier +3 and fastest lap +1.`:`F1 Grand Prix: ${config.rowCount}-driver field. ${config.rowCount===20?"Uses the existing 20-rider Supercross points table.":config.rowCount===24?"Uses the 22-driver points table; 23rd and 24th score 0.":"Uses the 22-driver points table."} Fastest qualifier +3 and fastest lap +1.`;
   else if($("scoreSeries")?.value==="MotoGP")note.textContent=config.phase==="Sprint"?"MotoGP Sprint: 12, 9, 7 points for the top three, then 1 point less per place through 9th; 0 points for 10th–22nd. Fastest qualifier +3 and fastest lap +1.":"MotoGP Grand Prix: standard 22-position points. Fastest qualifier +3 and fastest lap +1.";
   else note.textContent="Select riders by finish position. Bonus checkboxes are independent for each rider, so bonuses can be assigned to multiple riders or left unused.";
  }
@@ -1403,6 +1443,10 @@ function setupOfficialResultsImport(){
 }
 function setupScoreGrid(){
  const series=$("scoreSeries");if(!series)return;
+ $("scoredEventSeriesFilter")?.addEventListener("change",renderScoredEventHistory);
+ $("scoredEventDivisionFilter")?.addEventListener("change",renderScoredEventHistory);
+ $("scoredEventSearch")?.addEventListener("input",renderScoredEventHistory);
+ $("clearScoredEventFilters")?.addEventListener("click",()=>{if($("scoredEventSeriesFilter"))$("scoredEventSeriesFilter").value="";if($("scoredEventDivisionFilter"))$("scoredEventDivisionFilter").value="";if($("scoredEventSearch"))$("scoredEventSearch").value="";renderScoredEventHistory()});
  series.addEventListener('change',()=>{scoringPhase="";if($("scoreRaceSize"))$("scoreRaceSize").value=series.value==="F1"?"22":"20";updateScoreClass()});
  $("scoreClass")?.addEventListener('change',renderScoreEntryTable);
  $("scoreRaceSize")?.addEventListener('change',()=>{updateScoreModeControls();renderScoreEntryTable()});
@@ -1431,7 +1475,20 @@ async function persistScoringResults(nextScores){
  return window.KFStorage?.mode||"browser";
 }
 function scoredGroups(){const map=new Map();scores().forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});return [...map.values()]}
-function renderScoredEventHistory(){const el=$("scoredEventHistory");if(!el)return;const groups=scoredGroups().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))||String(a.event).localeCompare(String(b.event)));el.innerHTML=table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],groups.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`}));el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring))}
+function renderScoredEventHistory(){
+ const el=$("scoredEventHistory");if(!el)return;
+ const allGroups=scoredGroups().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))||String(a.event).localeCompare(String(b.event)));
+ const seriesSelect=$("scoredEventSeriesFilter"),divisionSelect=$("scoredEventDivisionFilter"),searchInput=$("scoredEventSearch");
+ if(seriesSelect)setCommissionerFilterOptions(seriesSelect,[...new Set(allGroups.map(g=>g.series).filter(Boolean))].sort().map(value=>({value,label:value})),"All series");
+ const seriesFilter=seriesSelect?.value||"";
+ const seriesGroups=allGroups.filter(g=>!seriesFilter||g.series===seriesFilter);
+ if(divisionSelect)setCommissionerFilterOptions(divisionSelect,[...new Set(seriesGroups.map(g=>g.division).filter(Boolean))].sort().map(value=>({value,label:value})),"All divisions");
+ const divisionFilter=divisionSelect?.value||"",query=clean(searchInput?.value).toLowerCase();
+ const groups=seriesGroups.filter(g=>!divisionFilter||g.division===divisionFilter).filter(g=>!query||[g.series,g.division,g.event,g.round,g.eventType,g.scoringPhase,g.supercrossScoringFormat].join(" ").toLowerCase().includes(query));
+ el.innerHTML=table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],groups.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`}));
+ const summary=$("scoredEventFilterSummary");if(summary)summary.textContent=`Showing ${groups.length} of ${allGroups.length} scored event groups${seriesFilter?` · ${seriesFilter}`:""}${divisionFilter?` · ${divisionFilter}`:""}.`;
+ el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring));
+}
 function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}if($("scoreRaceSize"))$("scoreRaceSize").value=String(Number(first.raceSize||0)||(group.series==="F1"?22:20));scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
 function cancelScoreEdit(){editingScoreGroupKey=null;scoringPhase="";$("scoreForm").reset();$("scoreSeries").value="SMX";$("scoreSmxEventType").value="SMX";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase==="Moto 1");b.setAttribute('aria-selected',b.dataset.scorePhase==="Moto 1"?'true':'false')});updateScoreClass();$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;$("scoreMessage").textContent="Scoring edit cancelled."}
 async function submitRaceResults(e){
@@ -1448,7 +1505,7 @@ async function submitRaceResults(e){
  const editingRecords=originalEditKey?currentScores.filter(s=>scoreGroupKey(s)===originalEditKey):[];
  if(originalEditKey&&!editingRecords.length){msg.textContent="The original scored event could not be found in this season's saved results. Your entries have not been submitted. Cancel editing, refresh the season data, and reopen the event.";return}
  const groupId=originalEditKey?(editingRecords.find(s=>s.resultGroupId)?.resultGroupId||uid()):uid(),now=new Date().toISOString();
- const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],...athletePlateScoringSnapshot(x.a,division),riderTeamColorAtScoring:athleteSidebarColor(x.a),riderTeamAccentAtScoring:(raceTeamBrand(x.a.raceTeam)?.accent||athleteSidebarColor(x.a)),series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",raceSize:config.raceSize||0,scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
+ const records=selected.map(x=>{const old=editingRecords.find(s=>(s.riderId&&String(s.riderId)===id(x.a))||(!s.riderId&&norm(s.riderName)===norm(name(x.a))&&norm(s.riderClass)===norm(cls(x.a)))),t=owner(x.a),bonusPoints=x.bonusPoints,points=x.base+bonusPoints;return {id:old?.id||uid(),resultGroupId:groupId,teamKey:old?String(old.teamKey||""):(t?key(t):""),teamName:old?String(old.teamName||"Unrostered / Free Agent"):(t?tname(t):"Unrostered / Free Agent"),riderId:id(x.a),riderName:name(x.a),riderClass:cls(x.a),riderNumber:clean(athleteNumberForSeries(x.a,division)),manufacturer:clean(x.a.manufacturer),riderRaceTeam:clean(x.a.raceTeam),nationality:normalizeNationality(x.a.nationality),nationalityRegion:normalizeRegion(x.a.nationality,x.a.nationalityRegion),riderSecondarySeries:[...(x.a.secondarySeries||[])],...athletePlateScoringSnapshot(x.a,division,series),riderTeamColorAtScoring:athleteSidebarColor(x.a),riderTeamAccentAtScoring:(raceTeamBrand(x.a.raceTeam)?.accent||athleteSidebarColor(x.a)),series,division,seasonYear:Number(selectedSeasonYear||activeSeasonYear()),place:x.place,basePoints:x.base,bonuses:x.bonuses,bonusPoints,event,eventType:config.eventType||"",supercrossScoringFormat:config.supercrossScoringFormat||"",raceSize:config.raceSize||0,scoringPhase:config.phase||"",pointMultiplier:config.multiplier||1,scheduledEventId:scheduledEvent?String(scheduledEvent.id):"",eventDate:clean(scheduledEvent?.date||""),round:round===""?"":Number(round),points,recordedAt:now}});
  const nextScores=replaceScoredResultGroup(currentScores,originalEditKey,records);
  if(button)button.disabled=true;
  try{
@@ -1477,13 +1534,13 @@ function populateCommissionerAthleteFilters(){
 function renderCommissionerAthletes(){
  const target=$("commAthletes");if(!target)return;populateCommissionerAthleteFilters();
  const query=clean($("commAthleteSearch")?.value).toLowerCase(),seriesFilter=$("commAthleteSeriesFilter")?.value||"",ownerFilter=$("commAthleteOwnerFilter")?.value||"";
- const all=sortRiders(athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))));
+ const all=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a)));
  const filtered=all.filter(a=>{
   const team=owner(a),teamName=team?tname(team):"Free Agent";
-  const searchable=[name(a),a.number,a.raceTeam,a.manufacturer,cls(a),...(athleteSeries(a)||[]),countryRegionLabel(a.nationality,a.nationalityRegion),teamName].join(" ").toLowerCase();
+  const searchable=[name(a),a.number,...Object.values(a.secondaryNumbers||{}),a.raceTeam,a.manufacturer,cls(a),...(athleteSeries(a)||[]),countryRegionLabel(a.nationality,a.nationalityRegion),teamName].join(" ").toLowerCase();
   return (!query||searchable.includes(query))&&(!seriesFilter||athleteSeries(a).includes(seriesFilter))&&(!ownerFilter||(ownerFilter==="__free_agent__"?!team:!!team&&key(team)===ownerFilter));
- });
- target.innerHTML=table(["Athlete","Series","Number","Manufacturer","Owner","Action"],filtered.map(a=>{const team=owner(a),displaySeries=seriesFilter&&athleteSeries(a).includes(seriesFilter)?seriesFilter:cls(a),numberAthlete={...a,primarySeries:displaySeries,class:displaySeries},status=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td>${athleteNameHTML(a,true,true,displaySeries)}<div>${status}</div></td><td>${seriesDisplayHTML(a)}</td><td>${numberHTML(athleteNumberForSeries(a,displaySeries),a.manufacturer,numberAthlete)||"—"}</td><td>${brandBadge(a.manufacturer||"—")}</td><td>${esc(team? tname(team):"Free Agent")}</td><td class="action-cell"><button class="inline" type="button" data-edit="${esc(id(a))}">Edit Rider</button> <button class="inline" type="button" data-delete="${esc(id(a))}">Delete</button></td></tr>`}));
+ }).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,seriesFilter||cls(a))},{...b,number:athleteNumberForSeries(b,seriesFilter||cls(b))}));
+ target.innerHTML=table(["Athlete","Series","Number","Manufacturer","Owner","Action"],filtered.map(a=>{const team=owner(a),displaySeries=seriesFilter&&athleteSeries(a).includes(seriesFilter)?seriesFilter:cls(a),numberAthlete={...a,primarySeries:displaySeries,class:displaySeries},status=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":"",isMXONDivision(displaySeries)&&a.reigningMXONChampion?"MXON Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td>${athleteNameHTML(a,true,true,displaySeries)}<div>${status}</div></td><td>${seriesDisplayHTML(a)}</td><td>${numberHTML(athleteNumberForSeries(a,displaySeries),a.manufacturer,numberAthlete)||"—"}</td><td>${brandBadge(a.manufacturer||"—")}</td><td>${esc(team? tname(team):"Free Agent")}</td><td class="action-cell"><button class="inline" type="button" data-edit="${esc(id(a))}">Edit Rider</button> <button class="inline" type="button" data-delete="${esc(id(a))}">Delete</button></td></tr>`}));
  const summary=$("commAthleteFilterSummary");if(summary)summary.textContent=`Showing ${filtered.length.toLocaleString()} of ${all.length.toLocaleString()} athletes.`;
  target.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>beginEditAthlete(b.dataset.edit));
  target.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>{if(confirm("Delete athlete from database? Historic scores remain.")){const delId=b.dataset.delete;saveAthletes(athletes().filter(a=>id(a)!==delId));saveTeams(teams().map(t=>({...t,roster:roster(t).filter(a=>id(a)!==delId)})));renderComm();refresh()}});
@@ -1514,6 +1571,7 @@ function beginEditAthlete(athleteId){
  $("editSmxChampion").checked=!!a.reigningSMXChampion;
  $("editTripleCrownChampion").checked=!!a.reigningTripleCrownChampion;
  $("editWorldChampion").checked=!!a.reigningWorldChampion;
+ $("editMXONChampion").checked=!!a.reigningMXONChampion;
  $("editAthleteMessage").textContent="";
  $("editAthletePanel").hidden=false;
  $("editAthletePanel").scrollIntoView({behavior:"smooth",block:"start"});
@@ -1522,7 +1580,7 @@ function saveEditedAthlete(e){
  e.preventDefault();
  const msg=$("editAthleteMessage"), oldId=clean($("editAthleteId").value), all=athletes(), current=all.find(a=>id(a)===oldId);
  if(!current){msg.textContent="Could not find that rider. Refresh the page and try again.";return}
- const primary=$("editAthClass").value,updated={...current,name:clean($("editAthName").value),number:normalizeNumber($("editAthNumber").value,clean($("editAthName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("editAthSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("editAthSecondaryNumberFields"),raceTeam:clean($("editRaceTeam").value),manufacturer:clean($("editManufacturer").value),nationality:normalizeNationality($("editAthNationality").value),nationalityRegion:normalizeRegion($("editAthNationality").value,$("editAthNationalityRegion").value),pointsLeader:$("editPointsLeader").checked,reigningSMXChampion:$("editSmxChampion").checked,reigningTripleCrownChampion:$("editTripleCrownChampion").checked,reigningWorldChampion:$("editWorldChampion").checked};
+ const primary=$("editAthClass").value,updated={...current,name:clean($("editAthName").value),number:normalizeNumber($("editAthNumber").value,clean($("editAthName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("editAthSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("editAthSecondaryNumberFields"),raceTeam:clean($("editRaceTeam").value),manufacturer:clean($("editManufacturer").value),nationality:normalizeNationality($("editAthNationality").value),nationalityRegion:normalizeRegion($("editAthNationality").value,$("editAthNationalityRegion").value),pointsLeader:$("editPointsLeader").checked,reigningSMXChampion:$("editSmxChampion").checked,reigningTripleCrownChampion:$("editTripleCrownChampion").checked,reigningWorldChampion:$("editWorldChampion").checked,reigningMXONChampion:$("editMXONChampion").checked};
  if(!updated.name){msg.textContent="Athlete name is required.";return}
  // Keep the athlete's permanent ID, even if the name or class changes.
  updated.id=current.id??oldId;
@@ -1733,7 +1791,7 @@ function commInit(){
  $("commLoginForm").onsubmit=async e=>{e.preventDefault();const button=e.submitter;if(button)button.disabled=true;try{await window.KFStorage.commissionerLogin($("commPassword").value);$("commPassword").value="";sessionStorage.setItem("commAuthV2","yes");await enterCommissionerBody();}catch(error){sessionStorage.removeItem("commAuthV2");$("commLoginMessage").textContent=error.message||"Incorrect password.";}finally{if(button)button.disabled=false;}};
  $("commLogout").onclick=async()=>{try{await window.KFStorage?.flush?.();}catch(error){alert(`Your latest changes could not be confirmed as saved. Please retry before signing out. ${error.message||""}`);return;}await window.KFStorage?.commissionerLogout?.();sessionStorage.removeItem("commAuthV2");sessionStorage.removeItem("commSeasonYear");selectedSeasonYear=Number(activeSeasonYear());$("commLogin").hidden=false;$("commBody").hidden=true;history.replaceState(null,"",location.pathname)};
  $("commissionerSeasonYear").onchange=()=>switchCommissionerSeason($("commissionerSeasonYear").value);
- $("copySeasonRiders").onclick=copyRidersFromSeason;$("copySeasonSchedule").onclick=copyScheduleFromSeason;$("archiveCurrentSeason").onclick=archiveCurrentSeason;$("addAthleteForm").onsubmit=e=>{e.preventDefault();const primary=$("athClass").value,a={id:uid(),name:clean($("athName").value),number:normalizeNumber($("athNumber").value,clean($("athName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("athSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("athSecondaryNumberFields"),raceTeam:clean($("raceTeam").value),manufacturer:clean($("manufacturer").value),nationality:normalizeNationality($("athNationality").value),nationalityRegion:normalizeRegion($("athNationality").value,$("athNationalityRegion").value),pointsLeader:$("pointsLeader").checked,reigningSMXChampion:$("smxChampion").checked,reigningTripleCrownChampion:$("tripleCrownChampion").checked,reigningWorldChampion:$("worldChampion").checked};saveAthletes([...athletes(),a]);const k=$("assignTeam").value,t=teams().find(t=>key(t)===k);if(t&&!owner(a)&&roster(t).length<MAX_ROSTER_SIZE&&counts(t)[cls(a)]<REQ[cls(a)]){t.roster.push({...a});saveTeams(teams().map(x=>key(x)===k?t:x))}e.target.reset();populateRegionSelect($("athNationalityRegion"),$("athNationality"));renderSecondarySeriesChecks("athSecondarySeries",[],$("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});$("addMessage").textContent="Athlete added.";renderComm();refresh()};$("scoreForm").onsubmit=submitRaceResults;
+ $("copySeasonRiders").onclick=copyRidersFromSeason;$("copySeasonSchedule").onclick=copyScheduleFromSeason;$("archiveCurrentSeason").onclick=archiveCurrentSeason;$("addAthleteForm").onsubmit=e=>{e.preventDefault();const primary=$("athClass").value,a={id:uid(),name:clean($("athName").value),number:normalizeNumber($("athNumber").value,clean($("athName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("athSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("athSecondaryNumberFields"),raceTeam:clean($("raceTeam").value),manufacturer:clean($("manufacturer").value),nationality:normalizeNationality($("athNationality").value),nationalityRegion:normalizeRegion($("athNationality").value,$("athNationalityRegion").value),pointsLeader:$("pointsLeader").checked,reigningSMXChampion:$("smxChampion").checked,reigningTripleCrownChampion:$("tripleCrownChampion").checked,reigningWorldChampion:$("worldChampion").checked,reigningMXONChampion:$("mxonChampion").checked};saveAthletes([...athletes(),a]);const k=$("assignTeam").value,t=teams().find(t=>key(t)===k);if(t&&!owner(a)&&roster(t).length<MAX_ROSTER_SIZE&&counts(t)[cls(a)]<REQ[cls(a)]){t.roster.push({...a});saveTeams(teams().map(x=>key(x)===k?t:x))}e.target.reset();populateRegionSelect($("athNationalityRegion"),$("athNationality"));renderSecondarySeriesChecks("athSecondarySeries",[],$("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});$("addMessage").textContent="Athlete added.";renderComm();refresh()};$("scoreForm").onsubmit=submitRaceResults;
  $("draftSeries").onchange=loadDraftAdminSettings;loadDraftAdminSettings();
  $("saveDraftOrder").onclick=()=>{const s=$("draftSeries").value,d=read(K.DS,{}),current=d[s]||{status:"Not started"},list=teams();if(draftOrderEditorLocked(s,current)){$("draftOrderMessage").textContent="Draft order cannot be changed after the draft has started.";return}if(!draftOrderKeysValid(draftOrderEditorKeys,list)){$("draftOrderMessage").textContent="The order must include every team exactly once.";return}current.orderTeamKeys=draftOrderEditorKeys.slice();d[s]=current;write(K.DS,d);$("draftOrderMessage").textContent=`Saved Round 1 order: ${draftOrderEditorKeys.map(k=>tname(list.find(t=>key(t)===k))).join(" → ")}. Round 2 will reverse this order.`;renderDraftOrderEditor()};
  $("saveDraftSettings").onclick=()=>{const d=read(K.DS,{}),s=$("draftSeries").value,current=d[s]||{status:"Not started"};current.scheduledStart=$("draftStart").value;if(current.status==="Not started"&&!current.scheduledStart&&current.start)current.start="";d[s]=current;write(K.DS,d);$("draftSettingsMessage").textContent=`${s} draft settings saved.`};

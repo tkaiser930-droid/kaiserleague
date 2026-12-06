@@ -486,3 +486,18 @@ body[data-page="home"] #topUndraftedAthletes {
 .athlete-race-detail-close{margin-top:12px;padding:7px 10px;border:1px solid #5b566b;border-radius:7px;background:#242431;color:#fff;font-size:12px;font-weight:800;cursor:pointer}
 .athlete-race-detail-close:hover{background:#383448}
 @media(max-width:600px){.athlete-race-detail{padding:10px}.historical-race-selected-athlete{gap:9px;padding:9px}.historical-race-selected-colors{width:9px;height:48px;flex-basis:9px}.historical-race-selected-number{transform:scale(1);padding:0 5px}.historical-rider-team-colors{height:22px}.historical-rider-team-colors--vertical{width:9px;height:38px}.historical-race-selected-copy>strong{font-size:14px}}
+
+/* Reigning MXON champion plate: the rider's country flag sits behind a gold number. */
+.race-number-mxon-champion{position:relative;isolation:isolate;overflow:hidden;background:#171717!important;border:1px solid #F2D16B!important;color:#F2D16B!important;text-shadow:0 1px 2px #111,0 0 2px #111!important}
+.race-number-mxon-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:.98;filter:saturate(1.1);pointer-events:none}
+.race-number-mxon-value{position:relative;z-index:1;color:#F2D16B;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;text-shadow:0 1px 2px #111,0 0 3px #111}
+
+/* Reigning MXON champion plate: the rider country flag sits behind a gold number. */
+.race-number-mxon-champion{position:relative;isolation:isolate;overflow:hidden;background:#171717!important;border:1px solid #F2D16B!important;color:#F2D16B!important;text-shadow:0 1px 2px #111,0 0 2px #111!important}
+.race-number-mxon-flag{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;font-size:29px;line-height:1;opacity:.98;filter:saturate(1.1);pointer-events:none}
+.race-number-mxon-value{position:relative;z-index:1;color:#F2D16B;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;text-shadow:0 1px 2px #111,0 0 3px #111}
+
+/* Filters for finding scored events by competition before editing. */
+.scored-event-commissioner-filters{grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) minmax(220px,2fr) auto}
+@media(max-width:850px){.scored-event-commissioner-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.scored-event-commissioner-filters label:first-child{grid-column:auto}}
+@media(max-width:520px){.scored-event-commissioner-filters{grid-template-columns:1fr}}

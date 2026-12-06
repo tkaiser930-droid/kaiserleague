@@ -32,6 +32,9 @@ for (const team of teams) {
 
 const renault = fs.readFileSync(path.join(root, "assets", "logos", "race-teams", "renault.svg"), "utf8");
 assert.doesNotMatch(renault, /<text\b/i, "Renault remains symbol-only with no wordmark");
+const renaultViewBox = renault.match(/viewBox="0 0 ([0-9.]+) ([0-9.]+)"/);
+assert.ok(renaultViewBox, "Renault logo has a measurable viewBox");
+assert.ok(Number(renaultViewBox[1]) / Number(renaultViewBox[2]) < 0.8, "Renault diamond is distinctly taller than it is wide");
 const manufacturerRegistry = app.split("const BRAND={")[1]?.split("\n};\nconst MANUFACTURER_PURPLE")[0] || "";
 assert.ok(manufacturerRegistry, "manufacturer brand registry exists");
 const renaultManufacturer = manufacturerRegistry.match(/(?:^|\n)Renault:\{([^}]+)\}/m);
