@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" role="img" aria-label="Kick Sauber bright green K emblem">
+  <circle cx="110" cy="110" r="103" fill="#080A0A" stroke="#39FF14" stroke-width="8"/>
+  <path fill="#39FF14" d="M53 43h44v51h24V75h24V43h39v47h-22v25h-25v23h-16v39H97v-43H53z"/>
+  <path fill="#39FF14" d="M97 94h24v25H97z"/>
+  <text x="110" y="190" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-size="20" font-style="italic" font-weight="900" letter-spacing="1.8">SAUBER</text>
+</svg>

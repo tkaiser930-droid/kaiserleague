@@ -378,7 +378,7 @@ Large GitHub season-file read fix (kf-github-large-season-file-read-20261203a)
 - Loading result positions into the Triple Crown Supercross scoring grid automatically checks the matching race-winner, race-fastest-lap, and fastest-qualifier bonus boxes for matched riders.
 - Standard Supercross heat-winner handling remains separate and unchanged.
 - Added parser / scoring-grid mapping regression tests using the Round 4 Houston 2026 250 CSV column layout.
-- Build ID: kf-athlete-race-banner-position-fix-20261206a.
+- Build ID: kf-kick-sauber-renault-symbol-20261205a.
 
 Scoring edit save reliability fix (2026-12-05)
 - Scoring result edits now wait for the GitHub-backed storage queue to confirm the write before the commissioner form reports success.
@@ -387,14 +387,14 @@ Scoring edit save reliability fix (2026-12-05)
 - The scoring editor now refuses to submit an edit if the original result group cannot be found in the selected season.
 - Replacing an event removes only that result group and preserves all unrelated events, divisions, and scoring segments.
 - Added regression coverage for full-group replacement, unrelated result preservation, awaited remote confirmation, failed saves, and safe retries.
-- Build ID: kf-athlete-race-banner-position-fix-20261206a.
+- Build ID: kf-kick-sauber-renault-symbol-20261205a.
 - Validation: npm run check passed. The optional MotoGP PDF integration test was skipped locally because pdfjs-dist is not installed; it is declared in package.json for deployment installation.
 
 2026-12-06 — Athlete historical race-results table rendering fix
 - Fixed the Athlete profile race-results drilldown crash (`rows.join is not a function`). The detail view now passes its mapped row array directly to the shared table renderer rather than joining it into a string first.
 - Hardened the shared table renderer to accept either an array of row HTML or a pre-rendered HTML string, avoiding this type mismatch for other callers as well.
 - Added regression tests for both supported renderer input shapes and for the race drilldown passing an array.
-- Build ID: kf-athlete-race-banner-position-fix-20261206a.
+- Build ID: kf-kick-sauber-renault-symbol-20261205a.
 - Validation: `npm run check` passed. The optional MotoGP PDF integration test was skipped locally because pdfjs-dist is not installed; it is declared in package.json for deployment installation.
 
 2026-12-06 — Athlete list race-team visibility and profile banner correction
@@ -402,5 +402,24 @@ Scoring edit save reliability fix (2026-12-05)
 - The athlete profile header now uses the existing series-aware athlete banner: F1 and MotoGP athletes show their race-team banner/logo/colors, while other athletes retain their manufacturer banner.
 - The historical race-results drilldown continues to show team colors only; race-team names remain excluded from that table and its selected-athlete banner.
 - Added regression coverage for the restored All Athletes Race Team column, series-aware F1/MotoGP profile banners, manufacturer banners for other series, and continued suppression of race-team names in historical race results.
-- Build ID: kf-athlete-race-banner-position-fix-20261206a.
+- Build ID: kf-kick-sauber-renault-symbol-20261205a.
 - Validation: `npm run check` passed. The optional MotoGP PDF integration test was skipped locally because pdfjs-dist is not installed; it is declared in package.json for deployment installation.
+
+F1 HISTORICAL TEAM BRANDING UPDATE
+Build ID: kf-kick-sauber-renault-symbol-20261205a
+
+- Added local Renault diamond / F1 Team SVG branding with yellow team color (#F6D500).
+- Added local AlphaTauri interlocking figure-eight / bull-inspired monogram with gray team color (#737B84).
+- Added local Alfa Romeo round crest and Racing wordmark with maroon team color (#8A1538).
+- Added local BWT Racing Point droplet / wordmark with pink team color (#E5007D).
+- Added aliases for common historic constructor and sponsor-name variations so existing F1 athletes resolve to the correct logo and colors.
+- Kept existing F1/MotoGP race-team number-plate color handling and athlete banner rendering intact.
+- Added tests for all four brand configurations, requested colors, aliases, local SVG availability, and accessible logo labels.
+
+
+F1 TEAM BRANDING UPDATE — KICK SAUBER / RENAULT
+- Added a local Kick Sauber-era emblem using the team’s high-visibility neon-green and black identity (#39FF14).
+- Added Kick Sauber, Stake F1 Team Kick Sauber, and related aliases to the F1 team-brand lookup; historical Kick Sauber names no longer resolve to Audi.
+- Changed Renault to a symbol-only diamond logo with no wordmark or F1 Team text, and set its logo display to square.
+- Added regression coverage for Kick Sauber aliases/color/logo and Renault’s text-free diamond.
+Build ID: kf-kick-sauber-renault-symbol-20261205a.
