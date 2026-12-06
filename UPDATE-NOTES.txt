@@ -1,3 +1,4 @@
+- Athlete race-results detail header now labels the count as “Athletes” beside the season year (for example, “2025 · 20 Athletes”).
 2026-12-05 MXON division number plates and champion treatment:
 - Corrected number plates for MXON MX2 (white numbers on black) and MXON MXGP / MXON Open (black numbers on white), with MXON division colors taking precedence over non-MXON titles.
 - Added an editable Reigning MXON Champion athlete flag. Its special plate is restricted to MXON divisions and uses the rider's country flag behind a gold number.
@@ -463,7 +464,7 @@ RENAULT DIAMOND PROPORTION REFINEMENT
 - Added Series, Division, and event-search filters above Previously Scored Events, with a clear-filters control, so commissioners can find scoring groups from each competition before editing.
 - F1 20-driver Grand Prix scoring now exactly matches the existing 20-rider Supercross table (25, 22, 20, 18, 16, then decreases by one through 20th). The F1 fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged. F1 Sprint remains 8–1 for the top eight; 22- and 24-driver Grand Prix scoring are unchanged.
 - Added regression coverage for championship scope isolation, correction of older out-of-scope historical plate colors, the scoring-history filters, and F1 20-driver finish points.
-- Build ID: kf-f1-csv-sprint-bonuses-20261205b.
+- Build ID: kf-athlete-race-results-count-label-20261206a.
 
 
 - Expanded Reigning World Champion number-plate styling to MXGP, F1, and MotoGP. F1 and MotoGP champions now receive gold numbers on a black plate; their world-champion flag and plate colors are captured in scoring snapshots and restored in historical race results. The status remains excluded from SMX, Triple Crown Series, and MXON.
@@ -473,4 +474,4 @@ F1 CSV driver-number and bonus-header compatibility (2026-12-05)
 - Added race_fastest_qualifier and race_fastest_lap as recognized CSV bonus flags.
 - The uploaded 2025 Australian Grand Prix CSV now imports all 20 driver numbers, including NC drivers in their source order, and identifies Lando Norris (#4) for fastest qualifier (+3) and fastest lap (+1).
 - Added an exact uploaded-CSV regression fixture and F1 importer tests for CSV preview metadata / bonus detection.
-- Build ID: kf-f1-csv-sprint-bonuses-20261205b.
+- Build ID: kf-athlete-race-results-count-label-20261206a.

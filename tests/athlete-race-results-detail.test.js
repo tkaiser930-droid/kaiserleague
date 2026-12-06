@@ -83,6 +83,8 @@ assert.match(athleteListRenderer, /esc\(a\.raceTeam\|\|"—"\)/, "the All Athlet
 assert.match(app, /table\(\["Position","","Athlete","Brand","Bonuses","Finish Points","Bonus Points","Total Points"\]/, "the historical race-results table has an unlabeled narrow color strip between position and athlete number");
 assert.match(app, /historical-race-color-cell[^<]*">\$\{historicalTeamColorHTML\(record,true\)\}/, "each result row places the vertical color banner between position and the number plate");
 assert.match(app, /historical-rider-team-colors--vertical/, "the team color is rendered as a vertical banner rather than a Team Colors table column");
+assert.ok(app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} Athletes'), "race-results header shows the athlete count beside the season year");
+assert.ok(!app.includes('${esc(race.seasonYear||year)} · ${results.length.toLocaleString()} riders'), "race-results header does not label athletes as riders");
 
 const page = fs.readFileSync(require.resolve("../athletes.html"), "utf8");
 assert.match(page, /data-page="athletes"/, "feature runs on the Athletes tab");
