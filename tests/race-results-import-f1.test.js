@@ -1,11 +1,14 @@
 "use strict";
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {
   F1_RESULTS_ARCHIVE,
   hostIsAllowed,
   isF1ArchiveLandingUrl,
   isF1EventResultUrl,
   parseHtml,
+  parseCsv,
   fetchOfficialResults
 } = require("../race-results-import");
 
@@ -91,6 +94,60 @@ async function withMockFetch(map, callback) {
   assert.equal(isF1EventResultUrl(new URL(qualifyingUrl)), true);
   assert.equal(isF1EventResultUrl(new URL(sprintQualifyingUrl)), true);
 
+  // Regression fixture from the 2025 Australian Grand Prix CSV export. Its
+  // exact headers use driver_number and race-prefixed bonus marker columns.
+  const australiaCsv = fs.readFileSync(path.join(__dirname, "fixtures", "australia-2025-f1-grand-prix-scoring.csv"), "utf8");
+  const australiaCsvParsed = parseCsv(australiaCsv, "Round 1 Australia 2025 F1 Grand Prix", { series: "F1" });
+  assert.equal(australiaCsvParsed.rows.length, 20, "all 20 Australian GP drivers, including NC drivers, remain in source order");
+  assert.equal(australiaCsvParsed.rows.every(row => /^\d+$/.test(row.number)), true, "the driver number is populated for every classified and NC row");
+  assert.equal(new Set(australiaCsvParsed.rows.map(row => row.number)).size, 20, "all 20 distinct driver numbers are retained");
+  assert.deepEqual(australiaCsvParsed.rows.slice(0, 4).map(row => [row.displayPosition, row.number, row.name, row.team]), [
+    ["1", "4", "Lando Norris", "McLaren"],
+    ["2", "1", "Max Verstappen", "Red Bull Racing"],
+    ["3", "63", "George Russell", "Mercedes"],
+    ["4", "12", "Kimi Antonelli", "Mercedes"]
+  ], "driver_number imports the actual F1 driver number for every row");
+  assert.deepEqual(australiaCsvParsed.fastestQualifiers.map(row => [row.name, row.number]), [["Lando Norris", "4"]], "race_fastest_qualifier identifies the correct driver and number");
+  assert.deepEqual([australiaCsvParsed.fastestLap.name, australiaCsvParsed.fastestLap.number], ["Lando Norris", "4"], "race_fastest_lap identifies the correct driver and number");
+  assert.equal(australiaCsvParsed.rows[0].bestLap, "", "a checked race_fastest_lap marker is not treated as a lap time");
+  const australiaCsvImport = await fetchOfficialResults({
+    series: "F1", phase: "Grand Prix", csv: australiaCsv, csvName: "round_01_australia_2025_f1_grand_prix_scoring.csv"
+  });
+  assert.equal(australiaCsvImport.source, "Official CSV upload");
+  assert.equal(australiaCsvImport.rows.length, 20);
+  assert.deepEqual([australiaCsvImport.fastestQualifier.name, australiaCsvImport.fastestQualifier.number], ["Lando Norris", "4"]);
+  assert.deepEqual([australiaCsvImport.fastestLap.name, australiaCsvImport.fastestLap.number], ["Lando Norris", "4"]);
+
+  // Regression fixture from the supplied 2025 Chinese GP Sprint CSV. Sprint
+  // bonus markers use sprint_fastest_qualifier and sprint_fastest_lap and must
+  // only populate the Sprint scoring session.
+  const chinaSprintCsv = fs.readFileSync(path.join(__dirname, "fixtures", "china-2025-f1-sprint-scoring.csv"), "utf8");
+  const chinaSprintParsed = parseCsv(chinaSprintCsv, "Round 2 China 2025 F1 Sprint", { series: "F1", phase: "Sprint" });
+  assert.equal(chinaSprintParsed.rows.length, 20, "all 20 China Sprint drivers are imported");
+  assert.equal(chinaSprintParsed.rows.every(row => /^\d+$/.test(row.number)), true, "all Sprint driver numbers are retained");
+  assert.equal(new Set(chinaSprintParsed.rows.map(row => row.number)).size, 20, "all 20 Sprint driver numbers remain distinct");
+  assert.deepEqual(chinaSprintParsed.rows.slice(0, 4).map(row => [row.displayPosition, row.number, row.name, row.team]), [
+    ["1", "44", "Lewis Hamilton", "Ferrari"],
+    ["2", "81", "Oscar Piastri", "McLaren"],
+    ["3", "1", "Max Verstappen", "Red Bull Racing"],
+    ["4", "63", "George Russell", "Mercedes"]
+  ], "Sprint positions, driver numbers and teams are imported from the selected CSV");
+  assert.deepEqual(chinaSprintParsed.fastestQualifiers.map(row => [row.name, row.number]), [["Lewis Hamilton", "44"]], "sprint_fastest_qualifier identifies the correct Sprint qualifier and number");
+  assert.deepEqual([chinaSprintParsed.fastestLap.name, chinaSprintParsed.fastestLap.number], ["Lewis Hamilton", "44"], "sprint_fastest_lap identifies the correct Sprint fastest-lap driver and number");
+  assert.equal(chinaSprintParsed.fastestQualifierSessionTitle, "Sprint Qualifying");
+  assert.equal(chinaSprintParsed.rows[0].bestLap, "", "a checked Sprint fastest-lap marker is not treated as a lap time");
+  const chinaSprintGrandPrixPhase = parseCsv(chinaSprintCsv, "Round 2 China 2025 F1 Sprint", { series: "F1", phase: "Grand Prix" });
+  assert.equal(chinaSprintGrandPrixPhase.fastestQualifier, null, "Sprint qualifier marker does not leak into Grand Prix scoring");
+  assert.equal(chinaSprintGrandPrixPhase.fastestLap, null, "Sprint fastest-lap marker does not leak into Grand Prix scoring");
+  const chinaSprintImport = await fetchOfficialResults({
+    series: "F1", phase: "Sprint", csv: chinaSprintCsv, csvName: "round_02_china_2025_f1_sprint_scoring.csv"
+  });
+  assert.equal(chinaSprintImport.source, "Official CSV upload");
+  assert.equal(chinaSprintImport.sessionTitle, "Sprint");
+  assert.equal(chinaSprintImport.rows.length, 20);
+  assert.deepEqual([chinaSprintImport.fastestQualifier.name, chinaSprintImport.fastestQualifier.number], ["Lewis Hamilton", "44"]);
+  assert.deepEqual([chinaSprintImport.fastestLap.name, chinaSprintImport.fastestLap.number], ["Lewis Hamilton", "44"]);
+
   const directParsed = parseHtml(gpPage, "Official Formula 1 Race Result", { series: "F1", url: gpUrl });
   assert.deepEqual(directParsed.rows.map(row => [row.position, row.displayPosition, row.number, row.name]), [
     [1, "1", "1", "Lando Norris"], [2, "2", "81", "Oscar Piastri"], [3, "3", "12", "Kimi Antonelli"], [4, "NC", "27", "Nico Hulkenberg"]
@@ -167,5 +224,5 @@ async function withMockFetch(map, callback) {
     assert.deepEqual(calls, [gpUrl, sprintUrl, sprintQualifyingUrl]);
   });
 
-  console.log("F1 importer tests passed: NC retention and source order, archive event/date matching, Grand Prix and Sprint routing, separate Qualifying/Sprint Qualifying fastest-qualifier lookups, fastest-lap page mapping, direct session URL enforcement, and non-Sprint weekend validation.");
+  console.log("F1 importer tests passed: Grand Prix and Sprint CSV driver numbers with phase-specific fastest-qualifier/fastest-lap markers, NC retention and source order, archive event/date matching, Grand Prix and Sprint routing, separate Qualifying/Sprint Qualifying fastest-qualifier lookups, fastest-lap page mapping, direct session URL enforcement, and non-Sprint weekend validation.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1403,10 +1403,11 @@ function applyOfficialResults(){
    else heatWinnersNotOnGrid.push(winner.name||`Heat ${winner.heatNumber}`);
   }
  }
- // F1's Grand Prix importer and MotoGP's selected RAC/SPR session each
- // return a dedicated official fastest-lap classification. For MotoGP this is
- // the Fast Lap Rider PDF linked at the bottom of the exact selected session.
- const shouldUseOfficialFastLap=selectedScoringSeries==="MotoGP"||(selectedScoringSeries==="F1"&&config.phase==="Grand Prix");
+ // F1 Grand Prix and Sprint CSV exports can provide explicit session-specific
+ // fastest-lap flags; MotoGP's selected RAC/SPR session uses its Fast Lap Rider
+ // PDF. If the flagged driver is not already on the grid, allow the matched
+ // athlete to be placed into a free scoring row for either F1 session.
+ const shouldUseOfficialFastLap=selectedScoringSeries==="MotoGP"||selectedScoringSeries==="F1";
  if(officialImportMeta?.fastestLap&&fastestLapBonus){
   const fastestMatch=matchOfficialResultAthlete(officialImportMeta.fastestLap);
   if(fastestMatch.athlete&&fastestMatch.state==="matched"){

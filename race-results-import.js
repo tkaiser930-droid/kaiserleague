@@ -245,7 +245,7 @@ function normalizeRows(rawRows, sourceTitle, options = {}) {
     throw new Error("I couldn't identify the position and rider/driver columns. Use the official result table or a CSV with Position and Rider (or Driver) headers.");
   }
   const headers = rawRows[headerIndex].map(cell => String(cell || "").trim());
-  let numberIndex = findColumn(headers, [/^(no|nr|number|racenumber|carnumber|ridernumber|ridernum|platenumber|plate)$/]);
+  let numberIndex = findColumn(headers, [/^(no|nr|number|racenumber|carnumber|ridernumber|drivernumber|ridernum|platenumber|plate)$/]);
   if (numberIndex < 0) numberIndex = headers.findIndex(header => String(header || "").trim() === "#");
   const teamIndex = findColumn(headers, [/^team/, /^raceteam/, /^constructor$/]);
   const manufacturerIndex = findColumn(headers, [/^manufacturer$/, /^manufacturername$/, /^make$/, /^mfr$/, /^brand$/, /^bike$/, /^motorcycle$/]);
@@ -392,8 +392,27 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     raceNumber: Number(column.normalized.match(/^race([1-3])(?:fastestlap|fastlap|bestlap)$/)?.[1] || 0)
   })).filter(column => column.raceNumber);
   const heatNumberIndex = findColumn(headers, [/^heat$/, /^heatnumber$/, /^heatnum$/, /^heatno$/, /^heatname$/, /^heatsession$/]);
-  const fastestQualifierIndex = findColumn(headers, [/^(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
-  const fastestLapIndex = findColumn(headers, [/^(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
+  // F1 exports use phase-specific marker columns. Grand Prix exports use
+  // race_fastest_qualifier / race_fastest_lap; Sprint exports use
+  // sprint_fastest_qualifier / sprint_fastest_lap. Prefer the marker matching
+  // the selected scoring phase and never let a Sprint flag leak into Grand Prix
+  // scoring (or vice versa). Unprefixed aliases remain supported for older
+  // exports and other series. These are checkbox/flag fields, not lap times.
+  const isF1SprintCsv = options.series === "F1" && normalizeHeader(options.phase || "") === "sprint";
+  const genericFastestQualifierIndex = findColumn(headers, [/^(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
+  const genericFastestLapIndex = findColumn(headers, [/^(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
+  const raceFastestQualifierIndex = findColumn(headers, [/^race(?:fastestqualifier|fastqualifier)$/]);
+  const raceFastestLapIndex = findColumn(headers, [/^race(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
+  const sprintFastestQualifierIndex = findColumn(headers, [/^sprint(?:fastestqualifier|fastqualifier)$/]);
+  const sprintFastestLapIndex = findColumn(headers, [/^sprint(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
+  const fastestQualifierIndex = options.series === "F1"
+    ? (isF1SprintCsv ? (sprintFastestQualifierIndex >= 0 ? sprintFastestQualifierIndex : genericFastestQualifierIndex)
+      : (raceFastestQualifierIndex >= 0 ? raceFastestQualifierIndex : genericFastestQualifierIndex))
+    : findColumn(headers, [/^(?:race)?(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
+  const fastestLapIndex = options.series === "F1"
+    ? (isF1SprintCsv ? (sprintFastestLapIndex >= 0 ? sprintFastestLapIndex : genericFastestLapIndex)
+      : (raceFastestLapIndex >= 0 ? raceFastestLapIndex : genericFastestLapIndex))
+    : findColumn(headers, [/^(?:race)?(?:fastestlap|fastlap|fastlapwinner|bestlapwinner)$/]);
   const rowsBySourceOrder = new Map(result.rows.map(row => [row.sourceOrder, row]));
   const heatWinners = [];
   const fastestQualifiers = [];
@@ -436,11 +455,14 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
 
   return {
     ...result,
+    sessionTitle: options.series === "F1" ? (isF1SprintCsv ? "Sprint" : "Grand Prix") : "",
     heatWinners,
     heatWinnerErrors: [],
     fastestQualifiers,
     fastestQualifier: fastestQualifiers[0] || null,
-    fastestQualifierSessionTitle: fastestQualifiers.length ? "CSV upload" : "",
+    fastestQualifierSessionTitle: fastestQualifiers.length
+      ? (options.series === "F1" ? (isF1SprintCsv ? "Sprint Qualifying" : "Qualifying") : "CSV upload")
+      : "",
     fastestQualifierError: "",
     fastestLap: fastestLaps[0] || null,
     fastestLaps,
