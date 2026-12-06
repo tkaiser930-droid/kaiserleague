@@ -339,6 +339,7 @@ Triumph:{color:"#111111",logo:"triumph",image:"https://lirp.cdn-website.com/072a
 Beta:{color:"#D71920",logo:"beta",image:"https://media.cdnws.com/_i/46016/6385/1693/88/stickers-beta-ref8beta-autocollant-beta-moto-sticker-pour-moto-sport.jpeg",fit:"square"},Ducati:{color:"#800020",logo:"ducati"},
 Aprilia:{color:"#5D3A9B",logo:"aprilia",image:"https://poptuning.fr/8726-large_default/aprilia-lion-sticker-autocollant.jpg",fit:"square"},
 Ford:{color:"#00095B",logo:"ford",fit:"wide"},
+Renault:{color:"#F6D500",image:"assets/logos/race-teams/renault.svg",fit:"square"},
 "Honda Engines":{color:"#CC0000",logo:"honda",fit:"square"},
 "Red Bull Racing":{color:"#001E62",logo:"redbull",image:"https://cdn.simpleicons.org/redbull/001E62"},
 "Racing Bulls":{color:"#65C7F7",logo:"redbull",image:"https://cdn.simpleicons.org/redbull/001E62"},
@@ -353,11 +354,11 @@ Alpine:{color:"#F08ACB",logo:"alpine",image:"assets/logos/alpine-pink-a.png",fit
 };
 const MANUFACTURER_PURPLE="#8E67F2";
 const RACE_TEAM_BRANDS={
- "Renault":{"color":"#F6D500","accent":"#111318","number":"#F6D500","image":"assets/logos/race-teams/renault.svg","fit":"square"},
- "Kick Sauber":{"color":"#39FF14","accent":"#0B0D0D","number":"#39FF14","ink":"#0B0D0D","image":"assets/logos/race-teams/kick-sauber.svg","fit":"square"},
- "AlphaTauri":{"color":"#737B84","accent":"#E7EAED","number":"#AEB5BC","image":"assets/logos/race-teams/alphatauri.svg","fit":"wide"},
- "Alfa Romeo":{"color":"#8A1538","accent":"#F4E8EC","number":"#8A1538","image":"assets/logos/race-teams/alfa-romeo.svg","fit":"wide"},
- "Racing Point":{"color":"#E5007D","accent":"#77C8E8","number":"#E5007D","image":"assets/logos/race-teams/bwt-racing-point.svg","fit":"wide"},
+ "Renault":{"color":"#F6D500","accent":"#F6D500","number":"#F6D500","image":"assets/logos/race-teams/renault.svg","fit":"square"},
+ "Kick Sauber":{"color":"#39FF14","accent":"#39FF14","number":"#39FF14","ink":"#0B0D0D","image":"assets/logos/race-teams/kick-sauber.svg","fit":"square"},
+ "AlphaTauri":{"color":"#737B84","accent":"#737B84","number":"#737B84","image":"assets/logos/race-teams/alphatauri.svg","fit":"wide"},
+ "Alfa Romeo":{"color":"#8A1538","accent":"#8A1538","number":"#8A1538","image":"assets/logos/race-teams/alfa-romeo.svg","fit":"wide"},
+ "Racing Point":{"color":"#E5007D","accent":"#E5007D","number":"#E5007D","image":"assets/logos/race-teams/bwt-racing-point.svg","fit":"wide"},
  "Alpine":{"color":"#F08ACB","accent":"#F08ACB","number":"#F08ACB","image":"assets/logos/alpine-pink-a.png","fit":"wide"},
  "Aston Martin":{"color":"#004225","accent":"#004225","number":"#004225","image":"https://cdn.simpleicons.org/astonmartin/004225","fit":"square"},
  "Audi":{"color":"#444444","accent":"#444444","number":"#444444","image":"https://cdn.simpleicons.org/audi/444444","fit":"square"},
@@ -431,6 +432,7 @@ function brandKey(value){
  if(m.replace(/[^a-z]/g,"").includes("zxmoto")) return "ZXMoto";
  if(m.includes("haas")) return "Haas";
  if(m.includes("alpine")) return "Alpine";
+ if(m.includes("renault")) return "Renault";
  if(m.includes("audi")) return "Audi";
  return Object.keys(BRAND).find(k=>m.includes(k.toLowerCase()))||""
 }
