@@ -40,7 +40,7 @@ function riderFromPick(p){
  const byName=p?.athleteName?current.filter(a=>norm(name(a))===norm(p.athleteName)):[];
  const byNameAndClass=byName.find(a=>!p?.athleteClass||norm(cls(a))===norm(p.athleteClass));
  const matched=byId||byNameAndClass||(byName.length===1?byName[0]:null);
- return matched||{name:p?.athleteName||"Athlete",number:p?.riderNumber||"",class:p?.athleteClass||"",primarySeries:p?.athleteClass||"",secondarySeries:p?.athleteSecondarySeries||[],raceTeam:p?.raceTeam||p?.riderRaceTeam||"",manufacturer:p?.manufacturer||"",nationality:p?.nationality||"",nationalityRegion:p?.nationalityRegion||""};
+ return matched||{name:p?.athleteName||"Athlete",number:p?.riderNumber||"",class:p?.athleteClass||"",primarySeries:p?.athleteClass||"",secondarySeries:p?.athleteSecondarySeries||[],secondaryNumbers:p?.athleteSecondaryNumbers||{},raceTeam:p?.raceTeam||p?.riderRaceTeam||"",manufacturer:p?.manufacturer||"",nationality:p?.nationality||"",nationalityRegion:p?.nationalityRegion||"",pointsLeader:!!p?.draftPointsLeader,reigningSMXChampion:!!p?.draftReigningSMXChampion,reigningTripleCrownChampion:!!p?.draftReigningTripleCrownChampion,reigningWorldChampion:!!p?.draftReigningWorldChampion,reigningMXONChampion:!!p?.draftReigningMXONChampion};
 }
 function comparePicksByRiderNumber(a,b){return compareRiderNumbers(riderFromPick(a),riderFromPick(b))||Number(a.number||0)-Number(b.number||0)}
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -247,6 +247,51 @@ function openAthleteDetail(athleteId){
  loadPublicAthleteHistory(a,dialog);
 }
 function athleteResultDateValue(record){return Date.parse(record?.eventDate||"")||Date.parse(record?.recordedAt||"")||0}
+function athleteHistoryEventKey(record){
+ const year=String(record?.seasonYear||""),series=norm(canonicalScoreSeries(record?.series||eventRoom(record?.riderClass||record?.division||""))),division=norm(record?.division||record?.riderClass||"");
+ const scheduledId=clean(record?.scheduledEventId);
+ if(scheduledId)return `${year}|${series}|${division}|schedule:${scheduledId}`;
+ const event=norm(record?.event||""),round=clean(record?.round);
+ if(event||round)return `${year}|${series}|${division}|event:${event}|round:${round}`;
+ return `${year}|${series}|${division}|segment:${clean(record?.resultGroupId)||clean(record?.id)||clean(record?.recordedAt)}`;
+}
+function athleteHistorySessionOrder(record){
+ const series=norm(canonicalScoreSeries(record?.series||eventRoom(record?.riderClass||record?.division||""))),phase=norm(record?.scoringPhase||record?.phase||"");
+ if(series==="f1"||series==="motogp"){
+  if(phase.includes("sprint"))return 0;
+  if(phase.includes("grandprix")||phase==="gp")return 1;
+ }
+ if(series==="mxgp"){
+  if(phase.includes("qualifyingrace")||phase==="qualifying")return 0;
+  if(phase==="moto1")return 1;
+  if(phase==="moto2")return 2;
+ }
+ if(series==="mxon"){
+  if(phase.includes("mx2qualifyingrace"))return 0;
+  if(phase.includes("mxgpqualifyingrace"))return 1;
+  if(phase.includes("openqualifyingrace"))return 2;
+  if(phase==="moto1")return 3;
+  if(phase==="moto2")return 4;
+  if(phase==="moto3")return 5;
+ }
+ const moto=phase.match(/^moto([1-3])$/);if(moto)return Number(moto[1])-1;
+ const race=phase.match(/^race([1-3])$/);if(race)return Number(race[1])-1;
+ return 50;
+}
+function sortAthleteHistoryRecords(records){
+ const groups=new Map();
+ (Array.isArray(records)?records:[]).forEach(record=>{
+  const key=athleteHistoryEventKey(record);
+  if(!groups.has(key))groups.set(key,{key,records:[],dateValue:0,recordedValue:0,year:Number(record?.seasonYear||0),round:Number(record?.round||0),event:clean(record?.event||"")});
+  const group=groups.get(key);group.records.push(record);
+  group.dateValue=Math.max(group.dateValue,athleteResultDateValue(record));
+  group.recordedValue=Math.max(group.recordedValue,Date.parse(record?.recordedAt||"")||0);
+  group.year=Math.max(group.year,Number(record?.seasonYear||0));
+  group.round=Math.max(group.round,Number(record?.round||0));
+ });
+ const orderedGroups=[...groups.values()].sort((a,b)=>b.dateValue-a.dateValue||b.year-a.year||b.recordedValue-a.recordedValue||b.round-a.round||a.event.localeCompare(b.event,undefined,{sensitivity:"base"}));
+ return orderedGroups.flatMap(group=>group.records.slice().sort((a,b)=>athleteHistorySessionOrder(a)-athleteHistorySessionOrder(b)||(Date.parse(a?.recordedAt||"")||0)-(Date.parse(b?.recordedAt||"")||0)||Number(a?.place||999)-Number(b?.place||999)));
+}
 function athleteResultDateLabel(record){
  const value=String(record?.eventDate||record?.recordedAt||"");if(!value)return "—";
  const dateOnly=value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -373,7 +418,7 @@ async function loadPublicAthleteHistory(athlete,dialog){
   const result=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(result.error||"Scored results could not be loaded.");
   if(!dialog.isConnected||!target.isConnected)return;
-  const career=result.career||{},records=(Array.isArray(result.records)?result.records:[]).slice().sort((a,b)=>athleteResultDateValue(b)-athleteResultDateValue(a)||Number(b.seasonYear||0)-Number(a.seasonYear||0)||Number(a.place||999)-Number(b.place||999));
+  const career=result.career||{},records=sortAthleteHistoryRecords(result.records);
   stats.innerHTML=`<div><strong>${Number(career.currentSeasonPoints||0).toLocaleString()}</strong><span>${esc(result.activeYear||"Current")} season points</span></div><div><strong>${Number(career.average||0).toFixed(2)}</strong><span>Career average / round</span></div><div><strong>${Number(career.rounds||0).toLocaleString()}</strong><span>Career rounds scored</span></div><div><strong>${Number(career.segmentCount||records.length).toLocaleString()}</strong><span>Career scored segments</span></div>`;
   const averages=Array.isArray(career.averages)?career.averages:[];
   const averageTable=averages.length?`<h4>Career average by series and class</h4><div class="table">${table(["Series","Class","Career points","Rounds","Average / round"],averages.map(item=>`<tr><td>${esc(item.series)}</td><td>${esc(item.division)}</td><td class="points">${Number(item.total||0).toLocaleString()}</td><td>${Number(item.rounds||0).toLocaleString()}</td><td class="points">${Number(item.average||0).toFixed(2)}</td></tr>`))}</div>`:"";
@@ -1482,6 +1527,7 @@ async function previewOfficialResults(){
 }
 function shouldAutoSelectFastestQualifier(series,eventType,phase){
  if(["F1","MotoGP"].includes(series))return true;
+ if(series==="Triple Crown Series")return phase==="Moto 1";
  if(series!=="SMX")return false;
  if(eventType==="Supercross"||eventType==="SMX")return true;
  return eventType==="Motocross"&&phase==="Moto 1";
@@ -2014,6 +2060,32 @@ function renderTrades(k){const list=read(K.TR,[]).filter(t=>t.fromKey===k||t.toK
 function respondTrade(tid,status,k){renderRosterLockNotice("trades");const all=read(K.TR,[]),tr=all.find(t=>t.id===tid);if(!tr||tr.toKey!==k||tr.status!=="Pending")return;if(status==="Accepted"){const a=teams().find(t=>key(t)===tr.fromKey),b=teams().find(t=>key(t)===tr.toKey);const offered=(tr.offerIds||[]).map(i=>roster(a||{}).find(r=>id(r)===i)),requested=(tr.requestIds||[]).map(i=>roster(b||{}).find(r=>id(r)===i));if(offered.some(x=>!x)||requested.some(x=>!x)){alert("Trade could not be completed: a roster changed.");return}const locked=[...new Set([...offered,...requested].flatMap(athlete=>lockedRosterRoomsForAthlete(athlete)))];if(locked.length){alert(`This trade cannot be accepted while ${locked.join(", ")} has an active event. Other series remain open.`);renderTrades(k);return}const ar=roster(a).filter(r=>!tr.offerIds.includes(id(r))).concat(requested),br=roster(b).filter(r=>!tr.requestIds.includes(id(r))).concat(offered);const valid=r=>r.length<=MAX_ROSTER_SIZE&&Object.entries(REQ).every(([c,n])=>r.filter(x=>cls(x)===c).length<=n);if(!valid(ar)||!valid(br)){alert("Trade exceeds a roster quota.");return}a.roster=ar;b.roster=br;saveTeams(teams().map(t=>key(t)===key(a)?a:key(t)===key(b)?b:t))}tr.status=status;tr.respondedAt=new Date().toISOString();tr.respondedBy=k;write(K.TR,all);showTrades(k);refresh()}
 function draftData(){const value=read(K.D,{picks:[]});return value&&typeof value==="object"&&!Array.isArray(value)?{...value,picks:Array.isArray(value.picks)?value.picks:[]}:{picks:[]}}
 function draftRoomPicks(room,data=draftData()){return data.picks.filter(p=>p.room===room)}
+function draftPickAthleteHTML(p,room){
+ if(!p||p.passed||!p.athleteId)return "";
+ const currentSeasonAthletes=athletes();
+ // A pick can retain an older season-specific ID after a rider profile is
+ // recreated. Resolve the live profile by ID first, then by an unambiguous
+ // name/class match so its current number and Commissioner checkboxes win.
+ const byId=currentSeasonAthletes.find(item=>id(item)===String(p.athleteId)&&(!p.athleteName||norm(name(item))===norm(p.athleteName)))||null;
+ const byName=p.athleteName?currentSeasonAthletes.filter(item=>norm(name(item))===norm(p.athleteName)):[];
+ const byNameAndClass=byName.find(item=>!p.athleteClass||norm(cls(item))===norm(p.athleteClass))||null;
+ const current=byId||byNameAndClass||(byName.length===1?byName[0]:null);
+ const athlete=current||riderFromPick(p);
+ const displaySeries=current?athleteSeriesForDraftRoom(current,room):(clean(p.athleteDraftSeries||p.athleteClass)||cls(athlete));
+ const number=current?athleteNumberForSeries(current,displaySeries):(clean(p.riderNumber)||athleteNumberForSeries(athlete,displaySeries));
+ const plateAthlete={...athlete,primarySeries:displaySeries,class:displaySeries};
+ if(current){
+  // Draft picks keep the identity/team snapshot, but the visible plate must
+  // always reflect the rider's current number and current Commissioner title
+  // checkboxes rather than a stale scoring-time color snapshot.
+  delete plateAthlete.numberPlateBackgroundAtScoring;
+  delete plateAthlete.numberPlateInkAtScoring;
+  delete plateAthlete.pointsLeaderAtScoring;
+  delete plateAthlete.scoringSeries;
+  delete plateAthlete.competitionSeries;
+ }
+ return athleteNameHTML(plateAthlete,true,true,displaySeries,number);
+}
 function draftOrder(settings){const current=teams(),stored=Array.isArray(settings.orderTeamKeys)?settings.orderTeamKeys.map(String):[];return draftOrderKeysValid(stored,current)?stored.map(k=>current.find(t=>key(t)===k)):current}
 function draftTeamAtSequence(order,sequenceIndex){if(!order.length)return null;const round=Math.floor(sequenceIndex/order.length),position=sequenceIndex%order.length,index=round%2===0?position:order.length-1-position;return order[index]||null}
 function currentDraftTeam(room,settings,data=draftData()){const order=draftOrder(settings),picks=draftRoomPicks(room,data);return draftTeamAtSequence(order,picks.length)}
@@ -2022,7 +2094,7 @@ function draftEligibleForTeam(a,room,t,data){if(!a||owner(a)||!draftEligibleForR
 function draftTeamSession(){const k=sessionStorage.getItem("draftTeam");return teams().find(t=>key(t)===k)||null}
 function setDraftMessage(message){const el=$("draftMessage");if(el)el.textContent=message}
 function submitTeamDraftPick(pass=false){const room=$("draftRoom").value,settings=read(K.DS,{})[room]||{status:"Not started"},data=draftData(),picks=draftRoomPicks(room,data),expected=currentDraftTeam(room,settings,data),team=draftTeamSession();if(settings.status!=="Open"){setDraftMessage(settings.status==="Paused"?"This draft is paused by the commissioner.":settings.status==="Complete"?"This draft is complete.":"The commissioner has not started this draft yet.");return}if(!team){setDraftMessage("Sign in with your team password before making a pick.");return}if(!expected||key(expected)!==key(team)){setDraftMessage(`It is not your turn. The next pick belongs to ${expected?tname(expected):"the next team"}.`);return}let athlete=null;if(!pass){athlete=athletes().find(a=>id(a)===$("draftAthlete").value);if(!athlete||!draftEligibleForTeam(athlete,room,team,data)){setDraftMessage("Choose an available athlete who fits your team's remaining roster spots.");return}}
- const pickNumber=picks.length+1,order=draftOrder(settings),entry={id:uid(),room,number:pickNumber,round:Math.floor((pickNumber-1)/Math.max(1,order.length))+1,teamKey:key(team),teamName:tname(team),passed:!!pass,athleteId:athlete?id(athlete):"",athleteName:athlete?name(athlete):"Passed",athleteClass:athlete?cls(athlete):"",athleteSecondarySeries:athlete?[...(athlete.secondarySeries||[])]:[],athleteDraftSeries:athlete?athleteSeriesForDraftRoom(athlete,room):"",athleteSecondaryNumbers:athlete?{...(athlete.secondaryNumbers||{})}:{},riderNumber:athlete?clean(athleteNumberForDraftRoom(athlete,room)):"",raceTeam:athlete?clean(athlete.raceTeam):"",manufacturer:athlete?clean(athlete.manufacturer):"",nationality:athlete?normalizeNationality(athlete.nationality):"",nationalityRegion:athlete?normalizeRegion(athlete.nationality,athlete.nationalityRegion):"",time:new Date().toISOString()};
+ const pickNumber=picks.length+1,order=draftOrder(settings),entry={id:uid(),room,number:pickNumber,round:Math.floor((pickNumber-1)/Math.max(1,order.length))+1,teamKey:key(team),teamName:tname(team),passed:!!pass,athleteId:athlete?id(athlete):"",athleteName:athlete?name(athlete):"Passed",athleteClass:athlete?cls(athlete):"",athleteSecondarySeries:athlete?[...(athlete.secondarySeries||[])]:[],athleteDraftSeries:athlete?athleteSeriesForDraftRoom(athlete,room):"",athleteSecondaryNumbers:athlete?{...(athlete.secondaryNumbers||{})}:{},riderNumber:athlete?clean(athleteNumberForDraftRoom(athlete,room)):"",raceTeam:athlete?clean(athlete.raceTeam):"",manufacturer:athlete?clean(athlete.manufacturer):"",nationality:athlete?normalizeNationality(athlete.nationality):"",nationalityRegion:athlete?normalizeRegion(athlete.nationality,athlete.nationalityRegion):"",draftPointsLeader:athlete?!!athlete.pointsLeader:false,draftReigningSMXChampion:athlete?!!athlete.reigningSMXChampion:false,draftReigningTripleCrownChampion:athlete?!!athlete.reigningTripleCrownChampion:false,draftReigningWorldChampion:athlete?!!athlete.reigningWorldChampion:false,draftReigningMXONChampion:athlete?!!athlete.reigningMXONChampion:false,time:new Date().toISOString()};
  // Save the turn advancement first so every connected draft room sees the next team immediately.
  data.picks.push(entry);write(K.D,data);
  if(athlete){team.roster=[...roster(team),{...athlete}];saveTeams(teams().map(t=>key(t)===key(team)?team:t))}
@@ -2081,7 +2153,7 @@ function draftInit(){const room=$("draftRoom"),timeline=$("draftProjectionTimeli
 function renderDraft(){if(!$("draftStatusCard"))return;const room=$("draftRoom").value,settings=read(K.DS,{})[room]||{status:"Not started"},data=draftData(),picks=draftRoomPicks(room,data),order=draftOrder(settings),expected=currentDraftTeam(room,settings,data),team=draftTeamSession(),pickNumber=picks.length+1,round=order.length?Math.floor((pickNumber-1)/order.length)+1:1;const status=settings.status||"Not started",scheduled=clean(settings.scheduledStart||(status==="Not started"?settings.start:"")),scheduledLabel=scheduled?formatVancouverDateTime(scheduled):"Not scheduled",syncNotice=window.KFStorage?.mode==="server"&&!window.KFStorage?.lastError&&!window.KFStorage?.pendingWrites?"Connected to shared GitHub-backed league storage. This room checks for new picks every 2.5 seconds.":"GitHub storage is unavailable or a save is pending. The browser copy is retained until the connection is restored.";
  const firstRoundOrder=order.map(t=>esc(tname(t))).join(" → "),secondRoundOrder=order.slice().reverse().map(t=>esc(tname(t))).join(" → ");$("draftStatusCard").innerHTML=`<div class="summary draft-status-summary"><div><strong>${esc(room)}</strong><span>Draft room</span></div><div><strong>${esc(scheduledLabel)}</strong><span>Scheduled Start · Vancouver Time</span></div><div><strong>${esc(status)}</strong><span>Draft Room Status</span></div><div><strong>${expected?esc(tname(expected)):"—"}</strong><span>${status==="Open"?`Pick ${pickNumber} · Round ${round} · On the clock`:"Next team"}</span></div></div><p class="muted">${status==="Open"?`Round 1: ${firstRoundOrder}. Round 2: ${secondRoundOrder}. The order reverses every round. Pick ${pickNumber} is next.`:status==="Paused"?"The commissioner has paused this draft.":status==="Complete"?"The commissioner has marked this draft complete.":""} ${esc(syncNotice)}</p>`;
  options($("draftLoginTeam"),teams().filter(t=>t.passwordHash).map(t=>({value:key(t),label:tname(t)})),"Choose your team");const logged=!!team;$("draftLogin").hidden=logged;$("draftTeamPanel").hidden=!logged;if(logged){$("draftLoggedInTeam").textContent=tname(team);$("draftTurnNotice").textContent=status!=="Open"?(status==="Paused"?"Draft paused. Wait for the commissioner to resume it.":status==="Complete"?"This draft is complete.":`Draft not open yet. Scheduled for ${scheduledLabel}.`):expected&&key(expected)===key(team)?`It is your turn — Pick ${pickNumber}, Round ${round}.`:`You are signed in as ${tname(team)}. Waiting for ${expected?tname(expected):"the next team"} to pick.`;const canPick=status==="Open"&&expected&&key(expected)===key(team);$("draftPickForm").hidden=!canPick;$("draftPassButton").hidden=!canPick;const free=sortRiders(athletes().filter(a=>!a.seriesArchived&&draftEligibleForTeam(a,room,team,data)));options($("draftAthlete"),free.map(a=>({value:id(a),label:`${nationalityText(a.nationality,a.nationalityRegion)} #${clean(athleteNumberForDraftRoom(a,room))||"—"} ${name(a)} — ${seriesDisplayText(a)}`})),free.length?"Choose available athlete":"No eligible riders available");$("draftPickForm").querySelector("button[type=submit]").disabled=!free.length;$("draftPassButton").disabled=false}else{$("draftPickForm").hidden=true;$("draftPassButton").hidden=true}
- $("draftPicks").innerHTML=table(["Pick","Round","Team","Athlete","Class","Time"],picks.map(p=>{const a=p.athleteId?riderFromPick(p):null;return `<tr><td>${esc(p.number)}</td><td>${esc(p.round||Math.floor((Number(p.number)-1)/Math.max(1,order.length))+1)}</td><td>${esc(p.teamName||teams().find(t=>key(t)===p.teamKey)?.name||"Team")}</td><td>${p.passed||!p.athleteId?"Passed":athleteNameHTML(a||{name:p.athleteName,number:p.riderNumber,class:p.athleteClass,nationality:p.nationality,nationalityRegion:p.nationalityRegion},true,true,p.athleteDraftSeries||p.athleteClass,p.riderNumber)}</td><td>${p.athleteId?seriesDisplayHTML(a||{class:p.athleteClass,secondarySeries:p.athleteSecondarySeries||[]}):esc(p.athleteClass||"—")}</td><td>${formatVancouverDateTime(p.time)}</td></tr>`}))}
+ $("draftPicks").innerHTML=table(["Pick","Round","Team","Athlete","Class","Time"],picks.map(p=>{const a=p.athleteId?riderFromPick(p):null;return `<tr><td>${esc(p.number)}</td><td>${esc(p.round||Math.floor((Number(p.number)-1)/Math.max(1,order.length))+1)}</td><td>${esc(p.teamName||teams().find(t=>key(t)===p.teamKey)?.name||"Team")}</td><td>${p.passed||!p.athleteId?"Passed":draftPickAthleteHTML(p,room)}</td><td>${p.athleteId?seriesDisplayHTML(a||{class:p.athleteClass,secondarySeries:p.athleteSecondarySeries||[]}):esc(p.athleteClass||"—")}</td><td>${formatVancouverDateTime(p.time)}</td></tr>`}))}
 let draftSyncTimer=null;function startDraftSync(){if(draftSyncTimer)clearInterval(draftSyncTimer);if(!window.KFStorage||window.KFStorage.mode!=="server")return;const sync=async()=>{try{const changed=await window.KFStorage.refreshFromServer();if(changed){renderDraft();draftProjectionCache.clear();if(activeDraftTab==="projected")loadDraftProjections($("draftRoom")?.value||"SMX",true)}}catch(err){console.warn("Draft room sync failed:",err)}};draftSyncTimer=setInterval(sync,2500);window.addEventListener("focus",sync)}
 function eventRoom(series){const value=clean(series);if(["CAN","CAN 250","CAN 450"].includes(value))return "Triple Crown Series";for(const [room,classes] of Object.entries(SERIES_GROUPS)){if(classes.includes(value))return room}return value} 
 function renderSchedule(){if(!$("scheduleTable"))return;const selected=[...document.querySelectorAll("#seriesFilters input:checked")].map(x=>x.value),list=read(K.CAL,[]).filter(e=>selected.includes(eventRoom(e.series))).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));$("scheduleTable").innerHTML=table(["Date(s)","Round","Series","Event Type","Event","Country / Region","Location"],list.map(e=>`<tr><td>${esc(eventDateLabel(e))}</td><td>${clean(e.round)?esc(e.round):"—"}</td><td>${scheduleSeriesBadge(e.series)}</td><td>${esc(eventTypeLabel(e))}</td><td>${esc(e.name)}</td><td>${eventCountryHTML(e)}</td><td>${esc(e.location||"—")}</td></tr>`))}
@@ -2120,7 +2192,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-batch-points-leader-toggle-20261207m")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-athlete-history-order-tcs-qualifier-current-draft-plates-20261207n")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

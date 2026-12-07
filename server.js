@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-batch-points-leader-toggle-20261207m";
+const BUILD_ID = "kf-athlete-history-order-tcs-qualifier-current-draft-plates-20261207n";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -376,6 +376,64 @@ function scoreRoundKey(record) {
   const year = Number(record.seasonYear || (record.recordedAt ? new Date(record.recordedAt).getUTCFullYear() : activeYear));
   if (record.scheduledEventId) return `${year}|${series}|event:${record.scheduledEventId}`;
   return `${year}|${series}|event:${normalizedName(record.event || "")}|round:${record.round ?? ""}`;
+}
+function athleteHistorySeriesKey(record) {
+  const series = normalizedName(record.series || record.riderClass || record.division || "unknown");
+  return ["can", "can250", "can450", "triplecrown", "tcs"].includes(series) ? "triplecrownseries" : series;
+}
+function athleteHistoryEventKey(record) {
+  const year = String(record.seasonYear || "");
+  const series = athleteHistorySeriesKey(record);
+  const division = normalizedName(record.division || record.riderClass || "");
+  const scheduledId = String(record.scheduledEventId || "").trim();
+  if (scheduledId) return `${year}|${series}|${division}|schedule:${scheduledId}`;
+  const event = normalizedName(record.event || "");
+  const round = String(record.round ?? "").trim();
+  if (event || round) return `${year}|${series}|${division}|event:${event}|round:${round}`;
+  return `${year}|${series}|${division}|segment:${String(record.resultGroupId || record.id || record.recordedAt || "")}`;
+}
+function athleteHistorySessionOrder(record) {
+  const series = athleteHistorySeriesKey(record);
+  const phase = normalizedName(record.scoringPhase || record.phase || "");
+  if (series === "f1" || series === "motogp") {
+    if (phase.includes("sprint")) return 0;
+    if (phase.includes("grandprix") || phase === "gp") return 1;
+  }
+  if (series === "mxgp") {
+    if (phase.includes("qualifyingrace") || phase === "qualifying") return 0;
+    if (phase === "moto1") return 1;
+    if (phase === "moto2") return 2;
+  }
+  if (series === "mxon") {
+    if (phase.includes("mx2qualifyingrace")) return 0;
+    if (phase.includes("mxgpqualifyingrace")) return 1;
+    if (phase.includes("openqualifyingrace")) return 2;
+    if (phase === "moto1") return 3;
+    if (phase === "moto2") return 4;
+    if (phase === "moto3") return 5;
+  }
+  const moto = phase.match(/^moto([1-3])$/);
+  if (moto) return Number(moto[1]) - 1;
+  const race = phase.match(/^race([1-3])$/);
+  if (race) return Number(race[1]) - 1;
+  return 50;
+}
+function sortAthleteHistoryRecords(records) {
+  const groups = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const key = athleteHistoryEventKey(record);
+    if (!groups.has(key)) groups.set(key, { key, records: [], dateValue: 0, recordedValue: 0, year: Number(record.seasonYear || 0), round: Number(record.round || 0), event: String(record.event || "") });
+    const group = groups.get(key);
+    group.records.push(record);
+    group.dateValue = Math.max(group.dateValue, Date.parse(record.eventDate || "") || Date.parse(record.recordedAt || "") || 0);
+    group.recordedValue = Math.max(group.recordedValue, Date.parse(record.recordedAt || "") || 0);
+    group.year = Math.max(group.year, Number(record.seasonYear || 0));
+    group.round = Math.max(group.round, Number(record.round || 0));
+  }
+  const orderedGroups = [...groups.values()].sort((a, b) => b.dateValue - a.dateValue || b.year - a.year || b.recordedValue - a.recordedValue || b.round - a.round || a.event.localeCompare(b.event, undefined, { sensitivity: "base" }));
+  return orderedGroups.flatMap(group => group.records.slice().sort((a, b) => athleteHistorySessionOrder(a) - athleteHistorySessionOrder(b)
+    || (Date.parse(a.recordedAt || "") || 0) - (Date.parse(b.recordedAt || "") || 0)
+    || Number(a.place || 999) - Number(b.place || 999)));
 }
 const DRAFT_PROJECTION_ROOMS = {
   SMX: ["250", "450"],
@@ -822,6 +880,11 @@ async function handleApi(req, res, url) {
         primarySeries: primaryClass,
         class: primaryClass,
         secondarySeries: secondaryClasses,
+        pointsLeader: athlete.pointsLeader === true,
+        reigningSMXChampion: athlete.reigningSMXChampion === true,
+        reigningTripleCrownChampion: athlete.reigningTripleCrownChampion === true,
+        reigningWorldChampion: athlete.reigningWorldChampion === true,
+        reigningMXONChampion: athlete.reigningMXONChampion === true,
         secondaryNumbers: athlete.secondaryNumbers && typeof athlete.secondaryNumbers === "object" && !Array.isArray(athlete.secondaryNumbers)
           ? Object.fromEntries(Object.entries(athlete.secondaryNumbers).filter(([series]) => secondaryClasses.includes(String(series)) && roomClasses.includes(String(series))))
           : {},
@@ -888,11 +951,7 @@ async function handleApi(req, res, url) {
       }
     }
 
-    const records = seasons.flatMap(season => season.records || []).sort((a, b) => {
-      const dateValue = record => Date.parse(record.eventDate || "") || Date.parse(record.recordedAt || "") || 0;
-      return dateValue(b) - dateValue(a) || Number(b.seasonYear || 0) - Number(a.seasonYear || 0)
-        || Number(a.place || 999) - Number(b.place || 999);
-    });
+    const records = sortAthleteHistoryRecords(seasons.flatMap(season => season.records || []));
     const groups = new Map(), allRounds = new Set();
     for (const record of records) {
       const series = String(record.series || record.riderClass || "Unknown");

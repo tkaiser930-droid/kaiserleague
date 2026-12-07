@@ -30,5 +30,16 @@ const csv = [
   assert.equal(uploaded.fastestLap.name, "Eli Tomac");
   assert.equal(uploaded.heatWinners.length, 2);
 
-  console.log("CSV bonus importer tests passed: heat_win, fastest_qualifier, fastest_lap markers and non-time lap values.");
+  const tcsCsv = [
+    "position,number,rider,team,fastest_qualifier,fastest_lap",
+    "1,1,Ty Masterpool,Monster Energy Kawasaki,✓,",
+    "2,96,Marshal Weltin,Rockstar Energy Husqvarna,,✓",
+    "3,39,Maximus Vohland,ClubMX Yamaha,,"
+  ].join("\n");
+  const tcsParsed = parseCsv(tcsCsv, "Triple Crown Series Moto 1", { series: "Triple Crown Series", division: "CAN 250", phase: "Moto 1" });
+  assert.equal(tcsParsed.rows.length, 3, "all Triple Crown Series Moto 1 result rows should be retained");
+  assert.deepEqual(tcsParsed.fastestQualifiers.map(row => [row.name, row.number]), [["Ty Masterpool", "1"]], "Triple Crown Series CSV fastest_qualifier markers are parsed for its Moto 1 scoring phase");
+  assert.equal(tcsParsed.fastestLap.name, "Marshal Weltin", "fastest lap remains separate from fastest qualifier for Triple Crown Series");
+
+  console.log("CSV bonus importer tests passed: heat_win, fastest_qualifier, fastest_lap markers, Triple Crown Series fastest qualifier, and non-time lap values.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
