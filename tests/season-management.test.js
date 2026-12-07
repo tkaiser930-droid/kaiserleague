@@ -238,6 +238,13 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
+    const expectedStorageBuild = "kf-batch-storage-status-consistency-20261207l";
+    const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
+    const healthBody = await healthResponse.json();
+    assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
+    let liveStatus = await api(baseUrl, "/api/github/status?year=2027");
+    assert.equal(liveStatus.response.status, 200, liveStatus.body.error || "the live GitHub status endpoint should respond");
+    assert.equal(liveStatus.body.build, healthBody.build, "GitHub live-status and healthz build identifiers must match exactly");
     let result = await api(baseUrl, "/api/seasons/meta");
     assert.equal(result.response.status, 200);
     assert.equal(result.body.minYear, 2010, "the commissioner season range begins at 2010");

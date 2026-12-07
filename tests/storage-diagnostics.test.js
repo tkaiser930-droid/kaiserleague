@@ -57,17 +57,23 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-batch-historical-auto-merge-20261207j/,
+      assert.match(html, /bootstrap\.js\?v=kf-batch-storage-status-consistency-20261207l/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-batch-historical-auto-merge-20261207j/,
+  assert.match(bootstrap, /app\.js\?v=kf-batch-storage-status-consistency-20261207l/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
   assert.match(bootstrap, /fetchJson\(yearUrl\("\/api\/state\/"/, "GitHub writes should use the bounded retry wrapper");
-  assert.match(bootstrap, /status.build !== "kf-batch-historical-auto-merge-20261207j"/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /status.build !== "kf-batch-storage-status-consistency-20261207l"/, "an older cached server deployment must not be accepted as connected");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
+  const expectedBuild = "kf-batch-storage-status-consistency-20261207l";
+  assert.match(server, new RegExp(`const BUILD_ID = "${expectedBuild}"`), "the Node server must report the current storage-status build");
+  assert.match(bootstrap, new RegExp(`status\\.build !== "${expectedBuild}"`), "the startup storage check must accept exactly the current Node server build");
+  assert.match(app, new RegExp(`info\\.build!=="${expectedBuild}"`), "the Data & Backup storage check must accept exactly the same Node server build");
+  assert.match(bootstrap, new RegExp(`app\\.js\\?v=${expectedBuild}`), "the dynamically loaded app must use the current cache-busting version");
   assert.match(app, /reportStatus\(text,state,statusTicket\)/, "a failed live status probe must update the header through the authoritative status helper");
   assert.match(app, /!info\.writeReady\|\|!storageVerified/, "manual actions must be disabled when the active GitHub file cannot be verified");
   assert.match(app, /info\.autoSaveLastError/, "the status UI must surface a previous GitHub write failure instead of saying Connected");
@@ -78,7 +84,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // direct GitHub probe reports an outage.
   const unavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-batch-historical-auto-merge-20261207j", error: "Could not reach api.github.com" }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-batch-storage-status-consistency-20261207l", error: "Could not reach api.github.com" }) };
     }
     throw new Error(`Unexpected request after failed live GitHub probe: ${url}`);
   });
@@ -91,7 +97,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // the selected season state through the same Node service.
   const stateApiUnavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-batch-historical-auto-merge-20261207j", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-batch-storage-status-consistency-20261207l", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state")) throw new TypeError("Failed to fetch season state");
     throw new Error(`Unexpected request after state API failure: ${url}`);
@@ -114,7 +120,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
       json: async () => value
     });
     if (parsed.pathname === "/api/github/status" && method === "GET") {
-      return jsonResponse({ configured: true, verified: true, build: "kf-batch-historical-auto-merge-20261207j", activeYear: 2027, statusYear: 2027 });
+      return jsonResponse({ configured: true, verified: true, build: "kf-batch-storage-status-consistency-20261207l", activeYear: 2027, statusYear: 2027 });
     }
     if (parsed.pathname === "/api/state" && method === "GET") {
       return jsonResponse({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
@@ -158,7 +164,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     const parsed = new URL(String(url), "https://league.example");
     const method = String(options.method || "GET").toUpperCase();
     const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
-    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-batch-historical-auto-merge-20261207j", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-batch-storage-status-consistency-20261207l", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
     if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "PUT") {
       if (rejectFirstQuotaSave) {
