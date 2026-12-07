@@ -534,3 +534,10 @@ Storage status build synchronization fix (kf-batch-storage-status-consistency-20
 - Synchronized the Node.js BUILD_ID, bootstrap.js GitHub-status gate, app.js Data & Backup status gate, health-check guidance, and HTML/app script cache-busters.
 - Both storage status surfaces now accept the same exact deployed build identifier.
 - Added regression assertions to prevent server/client build identifier drift.
+
+Current Points Leader control in batch rider updates (kf-batch-points-leader-toggle-20261207m)
+- Added a per-rider Current Points Leader checkbox to the batch results athlete creation/update table.
+- Existing current-season profiles initialize the control from their saved pointsLeader value so leaving it untouched preserves the existing status; the commissioner can explicitly switch it on or off.
+- New athletes and profiles restored from other seasons default to not being current points leader because that designation is season-specific, but the batch toggle can explicitly enable it.
+- Applying selected batch rows writes the pointsLeader setting with the rider profile and propagates it to existing team-roster copies. Unselected rows are not changed.
+- Championship flags remain separate and are not affected by this control. Full npm run check passes.
