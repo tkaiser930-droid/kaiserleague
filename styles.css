@@ -449,7 +449,9 @@ body[data-page="home"] #topUndraftedAthletes {
 .batch-team-candidate{display:inline-block;margin:3px 4px 3px 0;padding:5px 7px;font-size:11px}
 .batch-team-research-results{margin-top:8px}
 @media(max-width:680px){.batch-season-results-tools{padding:10px}.batch-season-results-tools .edit-actions .btn{width:100%}}
-.batch-season-results-tools .batch-result-select,.batch-season-results-tools [data-batch-select-all]{width:auto;min-width:0;margin:3px;accent-color:var(--gold,#d6b45c)}
+.batch-season-results-tools .batch-result-select,.batch-season-results-tools .batch-result-points-leader,.batch-season-results-tools [data-batch-select-all]{width:auto;min-width:0;margin:3px;accent-color:var(--gold,#d6b45c)}
+.batch-points-leader-cell{text-align:center;vertical-align:middle!important;min-width:112px}
+.batch-season-results-tools table{min-width:1020px}
 .batch-season-results-tools .batch-select-all{display:flex;align-items:center;gap:6px;margin:0;font-size:10px;font-weight:800;white-space:nowrap}
 .batch-season-results-tools td:first-child,.batch-season-results-tools th:first-child{text-align:center;min-width:64px}
 
