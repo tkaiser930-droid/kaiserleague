@@ -557,4 +557,20 @@ Current Points Leader control in batch rider updates (kf-batch-points-leader-tog
 - Reversed within-event session order so later sessions display first: Moto 2 before Moto 1; F1/MotoGP Grand Prix before Sprint; MXGP Moto 2, Moto 1, then Qualifying Race; MXON Moto 3, Moto 2, Moto 1, then qualifying races.
 - Triple Crown Series legacy Race 2/Race 1 records display as Moto 2/Moto 1 and sort in that order.
 - Applied the same ordering in browser athlete profiles and the public athlete-history API.
-- Build ID: kf-athlete-history-newest-session-first-20261207p.
+- Build ID: kf-motogp-field-size-22-24-20261207r.
+
+2026-12-07 — MotoGP team-brand refinements
+- Pertamina Enduro VR46 Racing Team now uses neon yellow (#EFFF00) as its sole team/banner color. Accent and number colors are also neon yellow, with dark ink for contrast.
+- Historical athlete result color strips and selected-athlete banners override older saved black VR46 color snapshots so past results also display neon yellow.
+- MotoGP Red Bull KTM Factory Racing now uses the standard KTM manufacturer emblem in the selected-athlete history panel and athlete profile banner. The existing MotoGP KTM team banner color is preserved.
+- The MotoGP-only KTM logo rule does not affect Red Bull KTM Factory Racing in motocross or Red Bull KTM Tech3 in MotoGP.
+- Build ID: kf-motogp-field-size-22-24-20261207r.
+
+
+MotoGP 22/24 rider field-size selection
+- Added a selectable 22- or 24-rider field for MotoGP Grand Prix and Sprint scoring.
+- 22 remains the default; 24 creates two additional scoring rows.
+- Existing MotoGP Grand Prix and Sprint finish points are unchanged; places 23 and 24 score 0.
+- Existing fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged.
+- Selected field size is saved with each scoring segment and restored when editing.
+- Build ID: kf-motogp-field-size-22-24-20261207r.
