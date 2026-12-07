@@ -541,3 +541,20 @@ Current Points Leader control in batch rider updates (kf-batch-points-leader-tog
 - New athletes and profiles restored from other seasons default to not being current points leader because that designation is season-specific, but the batch toggle can explicitly enable it.
 - Applying selected batch rows writes the pointsLeader setting with the rider profile and propagates it to existing team-roster copies. Unselected rows are not changed.
 - Championship flags remain separate and are not affected by this control. Full npm run check passes.
+
+2026-12-07 — Athlete history uses scheduled event chronology; Triple Crown Moto labels
+- Historical athlete results now resolve a score's event against that season's scheduled event list by exact scheduled-event ID first, then by canonical series plus round/event name when older records lack an ID.
+- The scheduled event date is authoritative for history ordering and race-detail date labels, so results entered later cannot make an earlier event appear more recent. The same resolver covers SMX, Triple Crown Series / CAN divisions, MXGP, MXON, F1 and MotoGP.
+- When a legacy record has no resolvable scheduled date, same-series/same-season round order is used before score-entry timestamps as a fallback.
+- Triple Crown Series legacy Race 1 / Race 2 phase labels are displayed as Moto 1 / Moto 2 and always ordered Moto 1 before Moto 2 in the athlete history and race-detail heading.
+- Added regression coverage for CAN 450 Deschambault versus Walton, scheduled-date precedence over stale score-entry dates, schedule lookup across all series, and Triple Crown legacy phase display/order.
+- Synchronized the server, client, storage-status gate, and cache-busting identifiers.
+- Build ID: kf-athlete-event-date-tcs-moto-order-20261207o.
+
+
+2026-12-07 — Athlete history newest-session-first ordering
+- Kept event groups ordered by scheduled event date, newest event first.
+- Reversed within-event session order so later sessions display first: Moto 2 before Moto 1; F1/MotoGP Grand Prix before Sprint; MXGP Moto 2, Moto 1, then Qualifying Race; MXON Moto 3, Moto 2, Moto 1, then qualifying races.
+- Triple Crown Series legacy Race 2/Race 1 records display as Moto 2/Moto 1 and sort in that order.
+- Applied the same ordering in browser athlete profiles and the public athlete-history API.
+- Build ID: kf-athlete-history-newest-session-first-20261207p.
