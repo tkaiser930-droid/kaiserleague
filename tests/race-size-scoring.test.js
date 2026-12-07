@@ -50,14 +50,22 @@ const configContext = {
   $: id => ui[id] || null,
   clean: value => String(value ?? "").trim(),
   selectedScoreScheduleEvent: () => null,
+  scorePhaseOptions: () => ["Grand Prix", "Sprint"],
+  scoringPhase: "Grand Prix",
   currentSmxEventType: () => ui.scoreSmxEventType.value,
-  selectedScoringRaceSize: () => Number(ui.scoreRaceSize.value),
+  selectedScoringRaceSize: series => {
+    const allowed = series === "F1" ? [20,22,24] : series === "MotoGP" ? [22,24] : [20,22];
+    const selected = Number(ui.scoreRaceSize.value);
+    return allowed.includes(selected) ? selected : (["F1","MotoGP"].includes(series) ? 22 : 20);
+  },
   smxSupercrossPointsForRaceSize: context.__test.smxSupercrossPointsForRaceSize,
   SMX_POSITION_POINTS: context.SMX_POSITION_POINTS,
   SX_MX_POSITION_POINTS: context.SX_MX_POSITION_POINTS,
   MOTOCROSS_POSITION_POINTS: Array.from({ length: 40 }, (_, index) => index < 20 ? [25,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1][index] : 0),
   MXGP_QUALIFYING_RACE_POINTS: Array.from({ length: 40 }, (_, index) => index < 10 ? 10 - index : 0),
-  SCORE_BONUSES: {}
+  SCORE_BONUSES: {},
+  GRAND_PRIX_BONUSES: [["fastestQualifier", "Fastest qualifier", 3], ["fastestLap", "Fastest lap", 1]],
+  MOTOGP_SPRINT_POSITION_POINTS: [12,9,7,6,5,4,3,2,1,...Array(13).fill(0)]
 };
 vm.runInNewContext(`${configSource}\nglobalThis.__config = scoreFormatConfig;`, configContext);
 let smxConfig = configContext.__config();
@@ -85,7 +93,35 @@ ui.scoreSmxSupercrossFormat.value = "Triple Crown";
 smxConfig = configContext.__config();
 assert.equal(smxConfig.rowCount, 22, "Supercross still supports the 22-rider format");
 assert.equal(smxConfig.supercrossScoringFormat, "Triple Crown");
-assert.match(app, /raceSizeWrap\.hidden=!\(isSupercross\|\|isSmxMainEvent\|\|isF1\)/, "race-size selector is visible for SMX main events, Supercross, and F1");
+
+ui.scoreSeries.value = "MotoGP";
+ui.scoreRaceSize.value = "22";
+configContext.scoringPhase = "Grand Prix";
+let motogpConfig = configContext.__config();
+assert.equal(motogpConfig.rowCount, 22, "MotoGP defaults to a 22-rider field");
+assert.equal(motogpConfig.raceSize, 22, "MotoGP saves its selected 22-rider field size");
+assert.equal(Array.from(motogpConfig.positionPoints).length, 22, "MotoGP 22-rider Grand Prix creates 22 scoring rows");
+const motogpGp22 = Array.from(motogpConfig.positionPoints);
+ui.scoreRaceSize.value = "24";
+motogpConfig = configContext.__config();
+assert.equal(motogpConfig.rowCount, 24, "MotoGP 24-rider Grand Prix creates 24 scoring rows");
+assert.equal(motogpConfig.raceSize, 24, "MotoGP saves the selected 24-rider field size");
+assert.deepEqual(Array.from(motogpConfig.positionPoints).slice(0, 22), motogpGp22, "MotoGP 24-rider Grand Prix preserves all existing first-22 finish points");
+assert.deepEqual(Array.from(motogpConfig.positionPoints).slice(22), [0,0], "MotoGP Grand Prix positions 23 and 24 score zero");
+configContext.scoringPhase = "Sprint";
+motogpConfig = configContext.__config();
+assert.equal(motogpConfig.rowCount, 24, "MotoGP 24-rider Sprint creates 24 scoring rows");
+assert.deepEqual(Array.from(motogpConfig.positionPoints).slice(0, 9), [12,9,7,6,5,4,3,2,1], "MotoGP Sprint points remain unchanged through 9th");
+assert.ok(Array.from(motogpConfig.positionPoints).slice(9).every(points => points === 0), "MotoGP 24-rider Sprint awards zero after 9th");
+assert.deepEqual(JSON.parse(JSON.stringify(motogpConfig.bonuses.map(([key,label,points]) => [key,points]))), [["fastestQualifier",3],["fastestLap",1]], "MotoGP fastest-qualifier and fastest-lap bonuses remain unchanged at 24 riders");
+ui.scoreSeries.value = "SMX";
+ui.scoreRaceSize.value = "20";
+configContext.scoringPhase = "Grand Prix";
+
+assert.match(app, /raceSizeWrap\.hidden=!\(isSupercross\|\|isSmxMainEvent\|\|isF1\|\|isMotoGP\)/, "race-size selector is visible for SMX main events, Supercross, F1, and MotoGP");
+assert.match(app, /choices=isF1\?\[20,22,24\]:isMotoGP\?\[22,24\]:\[20,22\]/, "MotoGP selector offers exactly 22- and 24-rider formats");
+assert.match(app, /\[\"F1\",\"MotoGP\"\]\.includes\(series\.value\)\?\"22\":\"20\"/, "switching into MotoGP defaults the race size to 22");
+assert.match(app, /\[\"F1\",\"MotoGP\"\]\.includes\(group\.series\)\?22:20/, "editing existing MotoGP scoring restores the saved size or defaults legacy records to 22");
 assert.match(app, /first\.raceSize/, "editing a scored event restores its original field size");
 assert.match(app, /Fastest qualifier \+3 and fastest lap \+1/, "F1 bonus values remain unchanged");
 const commissioner = fs.readFileSync(require.resolve("../commissioner.html"), "utf8");
@@ -95,4 +131,4 @@ assert.match(commissioner, /id="scoredEventDivisionFilter"/, "previously scored 
 assert.match(commissioner, /id="scoredEventSearch"/, "previously scored events can be searched before editing");
 assert.match(app, /const seriesGroups=allGroups\.filter\(g=>!seriesFilter\|\|g\.series===seriesFilter\)/, "scored-event list applies the selected series filter");
 assert.match(app, /function beginEditScoring\(groupKey\)/, "filtered scored-event entries retain the normal edit workflow");
-console.log("Race size and scoring-edit filter tests passed: SMX 20/22, F1 20/22/24, Sprint table, F1 bonus preservation, and series/division/event filters.");
+console.log("Race size and scoring-edit filter tests passed: SMX 20/22, F1 20/22/24, MotoGP 22/24 Grand Prix and Sprint, bonus preservation, and series/division/event filters.");

@@ -114,6 +114,8 @@ const selectedPanelContext = {
   norm: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
   raceTeamBrand: value => ({ Ferrari:{color:"#DC0000",image:"assets/ferrari-team.svg",fit:"square"}, Ducati:{color:"#800020",image:"assets/ducati-team.svg",fit:"wide"} })[value] || null,
   historicalTeamBrandConfig: record => ({ Ferrari:{color:"#DC0000",image:"assets/ferrari-team.svg",fit:"square"}, Ducati:{color:"#800020",image:"assets/ducati-team.svg",fit:"wide"} })[record?.riderRaceTeam] || null,
+  historicalRaceTeamColor: (teamName,savedColor,fallback) => /vr46|pertaminaenduro/i.test(String(teamName||"")) ? "#EFFF00" : (/^#[0-9a-f]{6}$/i.test(String(savedColor||"")) ? savedColor : fallback),
+  isMotoGPKTMFactoryTeam: record => {const team=String(record?.riderRaceTeam||"").toLowerCase().replace(/[^a-z0-9]/g,"");return String(record?.series||record?.division||"").toUpperCase().startsWith("MOTOGP") && (team.includes("ktmfactory")||team.includes("redbullktm")) && !team.includes("tech3");},
   isHistoricalTeamColorSeries: record => [record?.series,record?.division,record?.riderClass,record?.athleteClass].some(value=>["F1","MOTOGP"].includes(String(value||"").toUpperCase())),
   isTeamColorSeries: athlete => ["F1","MOTOGP"].includes(String(athlete?.class || "").toUpperCase()),
   athleteSidebarColor: () => "#777777",
@@ -132,6 +134,11 @@ assert.doesNotMatch(f1SelectedPanel, /Mercedes-manufacturer-logo/, "F1 selected-
 const motoGpSelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"MotoGP",division:"MotoGP",riderName:"Francesco Bagnaia",riderNumber:"63",manufacturer:"Ducati",riderRaceTeam:"Ducati",riderTeamColorAtScoring:"#800020",riderManufacturerColorAtScoring:"#800020",place:2});
 assert.match(motoGpSelectedPanel, /Ducati race team logo/, "MotoGP selected-athlete panel uses the race-team logo");
 assert.doesNotMatch(motoGpSelectedPanel, /historical-race-selected-brand-name|<strong[^>]*>Ducati<\/strong>/, "MotoGP selected-athlete panel shows only the race-team logo without a visible team name");
+const vr46SelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"MotoGP",division:"MotoGP",riderName:"Fabio Di Giannantonio",riderNumber:"49",manufacturer:"Ducati",riderRaceTeam:"Pertamina Enduro VR46 Racing Team",riderTeamColorAtScoring:"#111111",place:3});
+assert.match(vr46SelectedPanel, /--historical-selected-brand-color:#EFFF00/, "VR46 selected-athlete panel normalizes old saved black color to neon yellow");
+const ktmMotoGpSelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"MotoGP",division:"MotoGP",riderName:"Brad Binder",riderNumber:"33",manufacturer:"KTM",riderRaceTeam:"Red Bull KTM Factory Racing",riderTeamColorAtScoring:"#F36C21",place:4});
+assert.match(ktmMotoGpSelectedPanel, /KTM-manufacturer-logo/, "MotoGP Red Bull KTM Factory Racing selected panel uses the standard KTM manufacturer logo");
+assert.doesNotMatch(ktmMotoGpSelectedPanel, /Red Bull KTM Factory Racing race team logo/, "MotoGP KTM selected panel does not use the combined race-team logo");
 const smxSelectedPanel = selectedPanelContext.__renderSelectedPanel({series:"SMX",division:"450",riderName:"Eli Tomac",riderNumber:"3",manufacturer:"Yamaha",riderRaceTeam:"Monster Energy Yamaha Star Racing",riderTeamColorAtScoring:"#003399",riderManufacturerColorAtScoring:"#003399",place:3});
 assert.match(smxSelectedPanel, /Yamaha-manufacturer-logo/, "SMX selected-athlete panel uses the manufacturer logo");
 assert.doesNotMatch(smxSelectedPanel, /historical-race-selected-brand-name|<strong[^>]*>Yamaha<\/strong>/, "SMX selected-athlete panel shows only the manufacturer logo without a visible manufacturer name");
@@ -154,8 +161,9 @@ assert.match(server, /api\/public\/race-results/, "the public API exposes the ra
 assert.doesNotMatch(app.match(/function historicalTeamColorHTML\(record\)\{([\s\S]*?)\n\}/)?.[1] || "", /esc\(record\?\.riderRaceTeam/, "race team names are not displayed in the color-banner component");
 const profileRenderer = app.slice(app.indexOf("function openAthleteDetail("), app.indexOf("function athleteResultDateValue("));
 assert.match(profileRenderer, /athleteBannerHTML\(a\)/, "the athlete profile uses the series-aware top banner");
-const athleteBannerHelper = app.match(/function athleteBannerHTML\(athlete\)\{([^\n]+)\}/)?.[1] || "";
-assert.match(athleteBannerHelper, /isTeamColorSeries\(athlete\).*raceTeamBannerHTML/, "F1 and MotoGP profiles use their race-team banner");
+const athleteBannerHelper = app.match(/function athleteBannerHTML\(athlete\)\{([\s\S]*?)\n\}/)?.[1] || "";
+assert.match(athleteBannerHelper, /isTeamColorSeries\(athlete\)[\s\S]*?raceTeamBannerHTML/, "F1 and MotoGP profiles use their race-team banner");
+assert.match(athleteBannerHelper, /isMotoGPKTMFactoryTeam\(athlete\)/, "MotoGP KTM factory athletes use the standard KTM logo override");
 assert.match(athleteBannerHelper, /manufacturerBannerHTML/, "other athlete profiles retain the manufacturer banner");
 const athleteListRenderer = app.match(/function renderAthletes\(\)\{([\s\S]*?)\nlet activeDirectoryPage/)?.[1] || "";
 assert.match(athleteListRenderer, /table\(\["Athlete","Series","Race Team","Manufacturer","Season Points","Fantasy Team"\]/, "the All Athletes table restores its Race Team column");

@@ -318,10 +318,21 @@ function athleteResultDateLabel(record){
  const date=new Date(value);if(Number.isNaN(date.getTime()))return value;
  return new Intl.DateTimeFormat("en-US",{timeZone:"America/Vancouver",month:"short",day:"numeric",year:"numeric"}).format(date);
 }
+function isPertaminaVR46Team(value){
+ const key=norm(typeof value==="object"?(value?.riderRaceTeam||value?.raceTeam||""):value);
+ return key.includes("vr46")||key.includes("pertaminaenduro");
+}
+function historicalRaceTeamColor(teamName,savedColor="",fallback=""){
+ // VR46's team identity is neon yellow only; older result snapshots may
+ // contain its former black banner color, so normalize those too.
+ if(isPertaminaVR46Team(teamName))return "#EFFF00";
+ const stored=String(savedColor||"");
+ if(/^#[0-9a-f]{6}$/i.test(stored))return stored;
+ return raceTeamBrand(teamName)?.color||fallback||"#6B7280";
+}
 function historicalTeamColorHTML(record,vertical=false){
- const team=raceTeamBrand(record?.riderRaceTeam||"");
- const storedColor=String(record?.riderTeamColorAtScoring||"");
- const color=/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:(team?.color||mcolor(record?.manufacturer||""));
+ const teamName=record?.riderRaceTeam||"";
+ const color=historicalRaceTeamColor(teamName,record?.riderTeamColorAtScoring,mcolor(record?.manufacturer||""));
  const variant=vertical?" historical-rider-team-colors--vertical":"";
  return `<span class="historical-rider-team-colors${variant}" style="--historic-team-color:${esc(color)}" role="img" aria-label="Rider team color" title="Rider team color"></span>`;
 }
@@ -367,8 +378,17 @@ function historicalTeamBrandConfig(record){
  }
  return canonical?raceTeamBrand(canonical):null;
 }
+function isMotoGPKTMFactoryTeam(record){
+ const seriesValues=[record?.series,record?.division,record?.riderClass,record?.athleteClass,record?.class].map(value=>norm(value));
+ const isMotoGP=seriesValues.some(value=>value==="motogp"||value.startsWith("motogp"));
+ const teamKey=norm(record?.riderRaceTeam||record?.raceTeam||"");
+ return isMotoGP&&(teamKey.includes("ktmfactory")||(teamKey.includes("redbullktm")&&!teamKey.includes("tech3")));
+}
 function historicalSelectedBrandHTML(record,useRaceTeam){
  if(useRaceTeam){
+  // For MotoGP's factory KTM entry, use the standard KTM manufacturer emblem
+  // rather than the combined Red Bull/KTM race-team mark.
+  if(isMotoGPKTMFactoryTeam(record))return `<div class="historical-race-selected-brand-logo-wrap">${manufacturerLogoHTML("KTM")}</div>`;
   const teamName=clean(record?.riderRaceTeam)||"Unknown Race Team",config=historicalTeamBrandConfig(record)||{};
   const image=config.image||"",fit=config.fit==="square"?" square":" wide";
   // Use the same actual logo source as the existing team-branding UI. Do not
@@ -387,7 +407,7 @@ function historicalSelectedAthleteHTML(record){
  const teamConfig=useRaceTeam?historicalTeamBrandConfig(record):null;
  const storedColor=String(useRaceTeam?record?.riderTeamColorAtScoring:record?.riderManufacturerColorAtScoring||"");
  const fallbackColor=useRaceTeam?(teamConfig?.color||athleteSidebarColor({class:record?.series||competition,raceTeam:teamName,manufacturer})):mcolor(manufacturer);
- const color=/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:fallbackColor;
+ const color=useRaceTeam?historicalRaceTeamColor(teamName,storedColor,fallbackColor):(/^#[0-9a-f]{6}$/i.test(storedColor)?storedColor:fallbackColor);
  const rgb=color.match(/^#([0-9a-f]{6})$/i)?.[1]||"6B7280";
  const channels=[0,2,4].map(index=>parseInt(rgb.slice(index,index+2),16));
  const brightness=(channels[0]*299+channels[1]*587+channels[2]*114)/1000;
@@ -515,7 +535,7 @@ const RACE_TEAM_BRANDS={
  "Honda HRC Castrol":{"color":"#E60012","accent":"#00529B","number":"#FF424F","image":"https://global.honda/en/wingmark/assets/img/2dlogo/7.webp","fit":"wide"},
  "Castrol Honda LCR":{"color":"#006B45","accent":"#D71920","number":"#19B56A","image":"assets/logos/race-teams/castrol-honda-lcr-user.png","fit":"wide"},
  "Monster Energy Yamaha MotoGP":{"color":"#003399","accent":"#003399","number":"#003399","image":"https://3.bp.blogspot.com/-Y_Pw6SK7wM8/VtbvwDNlfwI/AAAAAAAAOhY/n99f-418EnE/s1600/logo-yamaha-tuning_forks.jpg","fit":"square"},
- "Pertamina Enduro VR46 Racing Team":{"color":"#111111","accent":"#EFFF00","number":"#EFFF00","image":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Pertamina_Enduro_VR46_Racing_Team_-_logo_2024_updated.jpg","fallbackImage":"assets/logos/race-teams/pertamina-enduro-vr46-racing-team.svg","fit":"square"},
+ "Pertamina Enduro VR46 Racing Team":{"color":"#EFFF00","accent":"#EFFF00","number":"#EFFF00","ink":"#111318","image":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Pertamina_Enduro_VR46_Racing_Team_-_logo_2024_updated.jpg","fallbackImage":"assets/logos/race-teams/pertamina-enduro-vr46-racing-team.svg","fit":"square"},
  "Prima Pramac Yamaha MotoGP":{"color":"#573B8A","accent":"#D7193F","number":"#B59AE7","image":"https://www.yamahamotogp.com/assets/img/team/ppym-logo.png","fallbackImage":"assets/logos/race-teams/prima-pramac-yamaha-motogp.svg","fit":"square"},
  "Red Bull KTM Factory Racing":{"color":"#F36C21","accent":"#111318","number":"#FF8A3D","image":"assets/logos/race-teams/red-bull-ktm-factory-racing.svg","fit":"wide"},
  "Red Bull KTM Tech3":{"color":"#F36C21","accent":"#142448","number":"#FF8747","image":"https://www.teamtech3.fr/Tech3-team-logo-2025.jpg","fallbackImage":"assets/logos/race-teams/red-bull-ktm-tech3.svg","fit":"square"},
@@ -550,15 +570,24 @@ function raceTeamBrand(value){
 }
 function isTeamColorSeries(athlete){return ["F1","MOTOGP"].includes(cls(athlete).toUpperCase());}
 function athleteSidebarColor(athlete){if(isTeamColorSeries(athlete)&&clean(athlete?.raceTeam)){const team=raceTeamBrand(athlete.raceTeam);if(team?.color)return team.color;if(team?.accent)return team.accent;}return mcolor(athlete?.manufacturer);}
-function raceTeamBannerHTML(value,displayValue=value,kicker="RACE TEAM",variant="profile"){
- const raw=clean(value)||"Unknown Race Team",config=raceTeamBrand(raw)||{color:"#344054",accent:"#CBD5E1",image:"",fit:"wide"};
+function raceTeamBannerHTML(value,displayValue=value,kicker="RACE TEAM",variant="profile",configOverride=null){
+ const raw=clean(value)||"Unknown Race Team",config=configOverride||raceTeamBrand(raw)||{color:"#344054",accent:"#CBD5E1",image:"",fit:"wide"};
  const color=config.color||"#344054",label=esc(clean(displayValue)||raw),bannerLabel=esc(kicker);
  const image=config.image||"",hex=color.replace("#",""),rgb=hex.length===6?[parseInt(hex.slice(0,2),16),parseInt(hex.slice(2,4),16),parseInt(hex.slice(4,6),16)]:[52,64,84];
  const brightness=(rgb[0]*299+rgb[1]*587+rgb[2]*114)/1000,ink=config.ink||(brightness>160?"#111318":"#FFFFFF");
  const logoClass=config.fit==="square"?"square":"wide";
  return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo ${logoClass}" src="${image}" data-fallback="${esc(config.fallbackImage||"")}" alt="${esc(raw)} race team logo" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.dataset.fallback='';}else{this.hidden=true;}">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
 }
-function athleteBannerHTML(athlete){return isTeamColorSeries(athlete)&&clean(athlete?.raceTeam)?raceTeamBannerHTML(athlete.raceTeam):manufacturerBannerHTML(athlete?.manufacturer||"Unknown Manufacturer");}
+function athleteBannerHTML(athlete){
+ if(isTeamColorSeries(athlete)&&clean(athlete?.raceTeam)){
+  if(isMotoGPKTMFactoryTeam(athlete)){
+   const ktm=BRAND.KTM||{},team=raceTeamBrand(athlete.raceTeam)||{},image=ktm.image||(ktm.logo?`https://cdn.simpleicons.org/${ktm.logo}/${(ktm.color||MANUFACTURER_PURPLE).slice(1)}`:"");
+   return raceTeamBannerHTML(athlete.raceTeam,athlete.raceTeam,"RACE TEAM","profile",{...ktm,color:team.color||athleteSidebarColor(athlete),image,fit:ktm.fit||"square"});
+  }
+  return raceTeamBannerHTML(athlete.raceTeam);
+ }
+ return manufacturerBannerHTML(athlete?.manufacturer||"Unknown Manufacturer");
+}
 
 function brandKey(value){
  const m=clean(value).toLowerCase();
@@ -1055,8 +1084,8 @@ function normalizeScoringPhase(){
  else scoringPhase=series==="F1"?"Grand Prix":"";
 }
 function selectedScoringRaceSize(series){
- const allowed=series==="F1"?[20,22,24]:[20,22],selected=Number($("scoreRaceSize")?.value);
- return allowed.includes(selected)?selected:(series==="F1"?22:20);
+ const allowed=series==="F1"?[20,22,24]:series==="MotoGP"?[22,24]:[20,22],selected=Number($("scoreRaceSize")?.value);
+ return allowed.includes(selected)?selected:(["F1","MotoGP"].includes(series)?22:20);
 }
 function scoreFormatConfig(){
  const series=$("scoreSeries")?.value||"SMX",scheduled=selectedScoreScheduleEvent();
@@ -1089,24 +1118,28 @@ function scoreFormatConfig(){
  }
  if(series==="F1"||series==="MotoGP"){
   const phase=series==="F1"?(clean(scheduled?.eventType)==="Sprint"?(scorePhaseOptions().includes(scoringPhase)?scoringPhase:"Grand Prix"):"Grand Prix"):(scorePhaseOptions().includes(scoringPhase)?scoringPhase:"Grand Prix");
-  const sprint=phase==="Sprint",raceSize=series==="F1"?selectedScoringRaceSize("F1"):22;
-  const positionPoints=series==="F1"?f1PointsForRaceSize(raceSize,phase):(sprint?MOTOGP_SPRINT_POSITION_POINTS:SMX_POSITION_POINTS);
-  return {eventType:clean(scheduled?.eventType)||(series==="F1"?"Grand Prix":"Grand Prix"),phase,rowCount:raceSize,raceSize:series==="F1"?raceSize:22,positionPoints,multiplier:1,bonuses:GRAND_PRIX_BONUSES};
+  const sprint=phase==="Sprint",raceSize=selectedScoringRaceSize(series);
+  // MotoGP's 22-rider finish tables remain unchanged; a 24-rider field adds
+  // two extra zero-point places for both Grand Prix and Sprint sessions.
+  const positionPoints=series==="F1"
+   ?f1PointsForRaceSize(raceSize,phase)
+   :Array.from({length:raceSize},(_,index)=>Number((sprint?MOTOGP_SPRINT_POSITION_POINTS:SMX_POSITION_POINTS)[index]||0));
+  return {eventType:clean(scheduled?.eventType)||(series==="F1"?"Grand Prix":"Grand Prix"),phase,rowCount:raceSize,raceSize,positionPoints,multiplier:1,bonuses:GRAND_PRIX_BONUSES};
  }
  return {eventType:clean(scheduled?.eventType)||series,phase:"",rowCount:22,positionPoints:SMX_POSITION_POINTS,multiplier:1,bonuses:scoreBonusConfig(series,$("scoreClass")?.value||"")};
 }
 function updateScoreModeControls(){
- const series=$("scoreSeries")?.value||"SMX",smx=series==="SMX",isF1=series==="F1",wrap=$("scoreSmxEventTypeWrap"),supercrossFormatWrap=$("scoreSmxSupercrossFormatWrap"),supercrossFormat=$("scoreSmxSupercrossFormat"),raceSizeWrap=$("scoreRaceSizeWrap"),raceSizeSelect=$("scoreRaceSize"),tabs=$("scoreMotoTabs"),note=$("scoreFormatInfo");
+ const series=$("scoreSeries")?.value||"SMX",smx=series==="SMX",isF1=series==="F1",isMotoGP=series==="MotoGP",wrap=$("scoreSmxEventTypeWrap"),supercrossFormatWrap=$("scoreSmxSupercrossFormatWrap"),supercrossFormat=$("scoreSmxSupercrossFormat"),raceSizeWrap=$("scoreRaceSizeWrap"),raceSizeSelect=$("scoreRaceSize"),tabs=$("scoreMotoTabs"),note=$("scoreFormatInfo");
  if(wrap)wrap.hidden=!smx;
  const smxEventType=smx?currentSmxEventType():"",isSupercross=smx&&smxEventType==="Supercross",isSmxMainEvent=smx&&smxEventType==="SMX";
  if(supercrossFormatWrap)supercrossFormatWrap.hidden=!isSupercross;
  if(!isSupercross&&supercrossFormat)supercrossFormat.value="Standard";
  if(raceSizeSelect){
-  const prior=clean(raceSizeSelect.value),choices=isF1?[20,22,24]:[20,22],defaultSize=isF1?22:20;
+  const prior=clean(raceSizeSelect.value),choices=isF1?[20,22,24]:isMotoGP?[22,24]:[20,22],defaultSize=(isF1||isMotoGP)?22:20;
   raceSizeSelect.replaceChildren(...choices.map(size=>new Option(`${size} ${isF1?"drivers":"riders"}`,String(size))));
   raceSizeSelect.value=choices.includes(Number(prior))?prior:String(defaultSize);
  }
- if(raceSizeWrap)raceSizeWrap.hidden=!(isSupercross||isSmxMainEvent||isF1);
+ if(raceSizeWrap)raceSizeWrap.hidden=!(isSupercross||isSmxMainEvent||isF1||isMotoGP);
  normalizeScoringPhase();
  const phases=scorePhaseOptions();
  if(tabs){tabs.hidden=phases.length<2;tabs.innerHTML=phases.map(phase=>`<button aria-selected="${phase===scoringPhase?"true":"false"}" class="score-moto-tab ${phase===scoringPhase?"active":""}" data-score-phase="${esc(phase)}" role="tab" type="button">${esc(phase)}</button>`).join("");tabs.querySelectorAll("[data-score-phase]").forEach(button=>button.onclick=()=>{if(editingScoreGroupKey){$("scoreMessage").textContent="Finish or cancel the current scoring edit before switching scoring tabs.";return}scoringPhase=button.dataset.scorePhase;updateScoreModeControls();renderScoreEntryTable()})}
@@ -1120,7 +1153,7 @@ function updateScoreModeControls(){
   else if($("scoreSeries")?.value==="MXON")note.textContent=scoringPhase.includes("Qualifying Race")?"MXON qualifying race: 10 points for 1st, decreasing by 1 point per place through 10th; 0 points for 11th–40th. Bonuses remain: fastest lap +1, Nation 1st Qualifying +3, Nation 2nd Qualifying +2, Nation 3rd Qualifying +1. Only athletes affiliated with the selected MXON class are available.":"MXON moto: 40 rider slots using MXGP moto finish points. Bonuses: fastest lap +1, Nation 1st +10, Nation 2nd +5, Nation 3rd +3. Only athletes affiliated with either selected MXON class are available.";
   else if(["Triple Crown Series","MXGP"].includes($("scoreSeries")?.value))note.textContent=$("scoreSeries")?.value==="MXGP"?`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Fastest lap +1.`:`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Moto 1 bonuses: fastest qualifier +2 and fastest lap +1; Moto 2 bonus: fastest lap +1.`;
   else if($("scoreSeries")?.value==="F1")note.textContent=config.phase==="Sprint"?`F1 Sprint: ${config.rowCount} drivers; 8 points for 1st through 1 point for 8th, then 0 points. Fastest qualifier +3 and fastest lap +1.`:`F1 Grand Prix: ${config.rowCount}-driver field. ${config.rowCount===20?"Uses the existing 20-rider Supercross points table.":config.rowCount===24?"Uses the 22-driver points table; 23rd and 24th score 0.":"Uses the 22-driver points table."} Fastest qualifier +3 and fastest lap +1.`;
-  else if($("scoreSeries")?.value==="MotoGP")note.textContent=config.phase==="Sprint"?"MotoGP Sprint: 12, 9, 7 points for the top three, then 1 point less per place through 9th; 0 points for 10th–22nd. Fastest qualifier +3 and fastest lap +1.":"MotoGP Grand Prix: standard 22-position points. Fastest qualifier +3 and fastest lap +1.";
+  else if($("scoreSeries")?.value==="MotoGP")note.textContent=config.phase==="Sprint"?`MotoGP Sprint: ${config.rowCount}-rider field. 12, 9, 7 points for the top three, then 1 point less per place through 9th; remaining positions receive 0 points. Fastest qualifier +3 and fastest lap +1.`:`MotoGP Grand Prix: ${config.rowCount}-rider field using the existing 22-rider finish-points table${config.rowCount===24?"; 23rd and 24th receive 0 points":""}. Fastest qualifier +3 and fastest lap +1.`;
   else note.textContent="Select riders by finish position. Bonus checkboxes are independent for each rider, so bonuses can be assigned to multiple riders or left unused.";
  }
 }
@@ -1683,7 +1716,7 @@ function setupScoreGrid(){
  $("scoredEventDivisionFilter")?.addEventListener("change",renderScoredEventHistory);
  $("scoredEventSearch")?.addEventListener("input",renderScoredEventHistory);
  $("clearScoredEventFilters")?.addEventListener("click",()=>{if($("scoredEventSeriesFilter"))$("scoredEventSeriesFilter").value="";if($("scoredEventDivisionFilter"))$("scoredEventDivisionFilter").value="";if($("scoredEventSearch"))$("scoredEventSearch").value="";renderScoredEventHistory()});
- series.addEventListener('change',()=>{scoringPhase="";if($("scoreRaceSize"))$("scoreRaceSize").value=series.value==="F1"?"22":"20";updateScoreClass()});
+ series.addEventListener('change',()=>{scoringPhase="";if($("scoreRaceSize"))$("scoreRaceSize").value=["F1","MotoGP"].includes(series.value)?"22":"20";updateScoreClass()});
  $("scoreClass")?.addEventListener('change',renderScoreEntryTable);
  $("scoreRaceSize")?.addEventListener('change',()=>{updateScoreModeControls();renderScoreEntryTable()});
  $("scoreSmxEventType")?.addEventListener('change',()=>{scoringPhase="Moto 1";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";updateScoreModeControls();renderScoreEntryTable()});
@@ -1725,7 +1758,7 @@ function renderScoredEventHistory(){
  const summary=$("scoredEventFilterSummary");if(summary)summary.textContent=`Showing ${groups.length} of ${allGroups.length} scored event groups${seriesFilter?` · ${seriesFilter}`:""}${divisionFilter?` · ${divisionFilter}`:""}.`;
  el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring));
 }
-function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}if($("scoreRaceSize"))$("scoreRaceSize").value=String(Number(first.raceSize||0)||(group.series==="F1"?22:20));scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
+function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}if($("scoreRaceSize"))$("scoreRaceSize").value=String(Number(first.raceSize||0)||(["F1","MotoGP"].includes(group.series)?22:20));scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
 function cancelScoreEdit(){editingScoreGroupKey=null;scoringPhase="";$("scoreForm").reset();$("scoreSeries").value="SMX";$("scoreSmxEventType").value="SMX";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase==="Moto 1");b.setAttribute('aria-selected',b.dataset.scorePhase==="Moto 1"?'true':'false')});updateScoreClass();$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;$("scoreMessage").textContent="Scoring edit cancelled."}
 async function submitRaceResults(e){
  e.preventDefault();
@@ -2212,7 +2245,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-athlete-history-newest-session-first-20261207p")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-motogp-field-size-22-24-20261207r")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
