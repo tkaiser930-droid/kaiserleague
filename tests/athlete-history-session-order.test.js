@@ -12,9 +12,9 @@ const appContext = {
   clean: value => String(value ?? "").trim(),
   norm: value => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, ""),
   canonicalScoreSeries: value => String(value ?? "").trim() === "CAN" ? "Triple Crown Series" : String(value ?? "").trim(),
-  eventRoom: value => String(value ?? "").trim()
+  eventRoom: value => ["CAN", "CAN 250", "CAN 450", "CAN250", "CAN450"].includes(String(value ?? "").trim()) ? "Triple Crown Series" : (["250", "450"].includes(String(value ?? "").trim()) ? "SMX" : (["MXGP", "MX2"].includes(String(value ?? "").trim()) ? "MXGP" : String(value ?? "").trim()))
 };
-vm.runInNewContext(`${app.slice(appStart, appEnd)}\nglobalThis.__historySort = sortAthleteHistoryRecords;`, appContext);
+vm.runInNewContext(`${app.slice(appStart, appEnd)}\nglobalThis.__historySort = sortAthleteHistoryRecords; globalThis.__historyPhase = athleteHistoryDisplayPhase;`, appContext);
 
 const sourceRecords = [
   { id: "mxgp-moto2", seasonYear: 2026, series: "MXGP", division: "MXGP", event: "Great Britain", round: 8, scheduledEventId: "mxgp-gb-2026", eventDate: "2026-06-07", scoringPhase: "Moto 2", recordedAt: "2026-06-08T12:00:00Z", place: 2 },
@@ -29,18 +29,78 @@ const sourceRecords = [
 const ordered = Array.from(appContext.__historySort(sourceRecords), record => record.id);
 assert.deepEqual(ordered, [
   "latest-event",
-  "mxgp-qualifying", "mxgp-moto1", "mxgp-moto2",
-  "tcs-moto1", "tcs-moto2",
-  "f1-sprint", "f1-gp"
-], "events are ordered by event date and sessions within an event follow when they were held");
+  "mxgp-moto2", "mxgp-moto1", "mxgp-qualifying",
+  "tcs-moto2", "tcs-moto1",
+  "f1-gp", "f1-sprint"
+], "newest events appear first and later sessions appear above earlier sessions within each event");
 
+// CAN 450: a later-entered result from Deschambault must not appear newer
+// than Walton when the schedule says Deschambault was held first.
+const scheduledEvents = [
+  { id: "can-walton", series: "Triple Crown Series", round: 9, name: "Walton", date: "2026-08-16", eventType: "Stage 1" },
+  { id: "can-descha", series: "Triple Crown Series", round: 8, name: "Deschambault", date: "2026-08-09", eventType: "Stage 1" },
+  { id: "smx-final", series: "SMX", round: 3, name: "SMX Finale", date: "2026-09-20" },
+  { id: "mxgp-gp", series: "MXGP", round: 12, name: "MXGP Finale", date: "2026-09-13" },
+  { id: "f1-gp", series: "F1", round: 15, name: "Italian Grand Prix", date: "2026-09-06" },
+  { id: "motogp-gp", series: "MotoGP", round: 18, name: "San Marino Grand Prix", date: "2026-08-30" },
+  { id: "mxon-event", series: "MXON", round: 1, name: "MXON", date: "2026-09-27" }
+];
 const serverStart = server.indexOf("function athleteHistorySeriesKey(");
 const serverEnd = server.indexOf("const DRAFT_PROJECTION_ROOMS", serverStart);
 assert(serverStart >= 0 && serverEnd > serverStart, "server athlete-history ordering helpers exist");
 const serverContext = { normalizedName: value => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "") };
-vm.runInNewContext(`${server.slice(serverStart, serverEnd)}\nglobalThis.__historySort = sortAthleteHistoryRecords;`, serverContext);
+vm.runInNewContext(`${server.slice(serverStart, serverEnd)}\nglobalThis.__historySort = sortAthleteHistoryRecords; globalThis.__resolveScheduled = resolveAthleteHistoryScheduledEvent; globalThis.__historyDate = athleteHistoryEventDate; globalThis.__historyPhase = athleteHistoryDisplayPhase;`, serverContext);
+const deschambaultScheduled = serverContext.__resolveScheduled({ series: "Triple Crown Series", division: "CAN 450", event: "MX Deschambault", round: 8 }, scheduledEvents);
+const waltonScheduled = serverContext.__resolveScheduled({ series: "CAN 450", division: "CAN 450", event: "Walton", round: 9 }, scheduledEvents);
+assert.equal(deschambaultScheduled?.date, "2026-08-09", "CAN 450 Deschambault resolves to its scheduled date even without a saved scheduled-event ID");
+assert.equal(waltonScheduled?.date, "2026-08-16", "CAN 450 Walton resolves to its scheduled date even without a saved scheduled-event ID");
+assert.equal(serverContext.__historyDate({ series: "Triple Crown Series", division: "CAN 450", event: "MX Deschambault", round: 8, eventDate: "2026-08-22" }, scheduledEvents), "2026-08-09", "the scheduled date overrides a stale recorded event date");
+for (const [series, division, event, round, expectedDate] of [
+  ["SMX", "450", "SMX Finale", 3, "2026-09-20"],
+  ["MXGP", "MXGP", "MXGP Finale", 12, "2026-09-13"],
+  ["F1", "F1", "Italian Grand Prix", 15, "2026-09-06"],
+  ["MotoGP", "MotoGP", "San Marino Grand Prix", 18, "2026-08-30"],
+  ["MXON", "MXON", "MXON", 1, "2026-09-27"]
+]) {
+  assert.equal(serverContext.__historyDate({ series, division, event, round }, scheduledEvents), expectedDate, `${series} athlete history resolves its event date from the matching series schedule`);
+}
+const recoveredCanRecords = [
+  { id: "deschambault", seasonYear: 2026, series: "Triple Crown Series", division: "CAN 450", event: "MX Deschambault", round: 8, eventDate: deschambaultScheduled.date, recordedAt: "2026-08-20T18:00:00Z", scoringPhase: "Moto 2" },
+  { id: "walton", seasonYear: 2026, series: "Triple Crown Series", division: "CAN 450", event: "Walton", round: 9, eventDate: waltonScheduled.date, recordedAt: "2026-08-17T18:00:00Z", scoringPhase: "Moto 1" }
+];
+assert.deepEqual(Array.from(appContext.__historySort(recoveredCanRecords), record => record.id), ["walton", "deschambault"], "the event scheduled later is shown first even when the older event was scored later");
+
+// Older Triple Crown entries use Race 1/Race 2 labels, display as Moto 1/Moto 2,
+// and follow newest-session-first presentation (Moto 2 above Moto 1).
+assert.equal(appContext.__historyPhase({ series: "Triple Crown Series", scoringPhase: "Race 1" }), "Moto 1", "TCS Race 1 history is displayed as Moto 1");
+assert.equal(appContext.__historyPhase({ series: "CAN 450", scoringPhase: "Race 2" }), "Moto 2", "TCS Race 2 history is displayed as Moto 2");
+const legacyTcsRows = [
+  { id: "tcs-race2", seasonYear: 2026, series: "Triple Crown Series", division: "CAN 450", event: "Walton", round: 9, eventDate: "2026-08-16", scoringPhase: "Race 2", recordedAt: "2026-08-16T22:00:00Z" },
+  { id: "tcs-race1", seasonYear: 2026, series: "Triple Crown Series", division: "CAN 450", event: "Walton", round: 9, eventDate: "2026-08-16", scoringPhase: "Race 1", recordedAt: "2026-08-16T20:00:00Z" }
+];
+assert.deepEqual(Array.from(appContext.__historySort(legacyTcsRows), record => record.id), ["tcs-race2", "tcs-race1"], "Triple Crown legacy race labels sort newest-first as Moto 2 then Moto 1");
+
+const newestSessionRecords = [
+  { id: "mxon-moto3", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "Moto 3" },
+  { id: "mxon-moto2", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "Moto 2" },
+  { id: "mxon-moto1", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "Moto 1" },
+  { id: "mxon-open-qual", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "Open Qualifying Race" },
+  { id: "mxon-mxgp-qual", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "MXGP Qualifying Race" },
+  { id: "mxon-mx2-qual", seasonYear: 2026, series: "MXON", division: "MXON", event: "MXON", round: 1, eventDate: "2026-09-27", scoringPhase: "MX2 Qualifying Race" },
+  { id: "motogp-gp", seasonYear: 2026, series: "MotoGP", division: "MotoGP", event: "Italy", round: 8, eventDate: "2026-06-01", scoringPhase: "Grand Prix" },
+  { id: "motogp-sprint", seasonYear: 2026, series: "MotoGP", division: "MotoGP", event: "Italy", round: 8, eventDate: "2026-06-01", scoringPhase: "Sprint" }
+];
+assert.deepEqual(Array.from(appContext.__historySort(newestSessionRecords), record => record.id), [
+  "mxon-moto3", "mxon-moto2", "mxon-moto1", "mxon-open-qual", "mxon-mxgp-qual", "mxon-mx2-qual",
+  "motogp-gp", "motogp-sprint"
+], "MXON, MotoGP and all other sessions display in reverse chronological order within each event");
+assert.deepEqual(Array.from(serverContext.__historySort(newestSessionRecords), record => record.id), Array.from(appContext.__historySort(newestSessionRecords), record => record.id), "server and browser agree on newest-session-first order");
+
 assert.deepEqual(Array.from(serverContext.__historySort(sourceRecords), record => record.id), ordered, "the public API returns the same event/session order as the athlete profile");
 assert.match(server, /const records = sortAthleteHistoryRecords\(seasons\.flatMap\(season => season\.records \|\| \[\]\)\)/, "public athlete-history API uses the event-aware ordering");
+assert.match(server, /resolveAthleteHistoryScheduledEvent\(record, scheduledEvents\)/, "history API recovers event dates from the season schedule when score snapshots are missing");
+assert.match(server, /eventDate: athleteHistoryEventDate\(record, scheduledEvents\)/, "history records use the scheduled event date before a stale scoring timestamp");
+assert.match(app, /const historyPhase=athleteHistoryDisplayPhase\(record\)/, "athlete history displays normalized TCS Moto 1 and Moto 2 labels");
 assert.match(app, /records=sortAthleteHistoryRecords\(result\.records\)/, "athlete profile applies the event-aware ordering consistently");
 
 // Triple Crown Series Moto 1 is the only Canadian TCS session with the

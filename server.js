@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-athlete-history-order-tcs-qualifier-current-draft-plates-20261207n";
+const BUILD_ID = "kf-athlete-history-newest-session-first-20261207p";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -392,45 +392,100 @@ function athleteHistoryEventKey(record) {
   if (event || round) return `${year}|${series}|${division}|event:${event}|round:${round}`;
   return `${year}|${series}|${division}|segment:${String(record.resultGroupId || record.id || record.recordedAt || "")}`;
 }
+function athleteHistoryDisplayPhase(record) {
+  const series = athleteHistorySeriesKey(record);
+  const raw = String(record?.scoringPhase || record?.phase || "").trim();
+  const phase = normalizedName(raw);
+  if (series === "triplecrownseries") {
+    if (phase === "race1" || phase === "moto1" || phase.endsWith("moto1")) return "Moto 1";
+    if (phase === "race2" || phase === "moto2" || phase.endsWith("moto2")) return "Moto 2";
+  }
+  return raw;
+}
 function athleteHistorySessionOrder(record) {
   const series = athleteHistorySeriesKey(record);
-  const phase = normalizedName(record.scoringPhase || record.phase || "");
+  const phase = normalizedName(athleteHistoryDisplayPhase(record));
+  // Newest-session-first rank: later sessions within an event appear above earlier sessions.
   if (series === "f1" || series === "motogp") {
-    if (phase.includes("sprint")) return 0;
-    if (phase.includes("grandprix") || phase === "gp") return 1;
+    if (phase.includes("grandprix") || phase === "gp") return 0;
+    if (phase.includes("sprint")) return 1;
   }
   if (series === "mxgp") {
-    if (phase.includes("qualifyingrace") || phase === "qualifying") return 0;
+    if (phase === "moto2") return 0;
     if (phase === "moto1") return 1;
-    if (phase === "moto2") return 2;
+    if (phase.includes("qualifyingrace") || phase === "qualifying") return 2;
   }
   if (series === "mxon") {
-    if (phase.includes("mx2qualifyingrace")) return 0;
-    if (phase.includes("mxgpqualifyingrace")) return 1;
-    if (phase.includes("openqualifyingrace")) return 2;
-    if (phase === "moto1") return 3;
-    if (phase === "moto2") return 4;
-    if (phase === "moto3") return 5;
+    if (phase === "moto3") return 0;
+    if (phase === "moto2") return 1;
+    if (phase === "moto1") return 2;
+    if (phase.includes("openqualifyingrace")) return 3;
+    if (phase.includes("mxgpqualifyingrace")) return 4;
+    if (phase.includes("mx2qualifyingrace")) return 5;
+  }
+  if (series === "triplecrownseries") {
+    if (phase === "moto2" || phase === "race2" || phase.endsWith("moto2")) return 0;
+    if (phase === "moto1" || phase === "race1" || phase.endsWith("moto1")) return 1;
   }
   const moto = phase.match(/^moto([1-3])$/);
-  if (moto) return Number(moto[1]) - 1;
+  if (moto) return 3 - Number(moto[1]);
   const race = phase.match(/^race([1-3])$/);
-  if (race) return Number(race[1]) - 1;
+  if (race) return 3 - Number(race[1]);
   return 50;
+}
+function athleteHistoryScheduledSeriesKey(value) {
+  return athleteHistorySeriesKey({ series: value || "" });
+}
+function resolveAthleteHistoryScheduledEvent(record, scheduledEvents) {
+  const events = Array.isArray(scheduledEvents) ? scheduledEvents : [];
+  const id = String(record?.scheduledEventId || "").trim();
+  if (id) {
+    const exact = events.find(event => String(event?.id || "") === id);
+    if (exact) return exact;
+  }
+  const series = athleteHistorySeriesKey(record || {});
+  const candidates = events.filter(event => athleteHistoryScheduledSeriesKey(event?.series) === series);
+  if (!candidates.length) return null;
+  const recordRound = String(record?.round ?? "").trim();
+  const recordEvent = normalizedName(record?.event || "");
+  const sameRound = recordRound ? candidates.filter(event => String(event?.round ?? "").trim() === recordRound) : candidates;
+  const roundAndName = recordEvent ? sameRound.filter(event => normalizedName(event?.name || "") === recordEvent) : [];
+  if (roundAndName.length === 1) return roundAndName[0];
+  if (sameRound.length === 1) return sameRound[0];
+  const sameName = recordEvent ? candidates.filter(event => normalizedName(event?.name || "") === recordEvent) : [];
+  if (sameName.length === 1) return sameName[0];
+  // If an older result has neither a reliable event name nor round, never
+  // guess among multiple same-series scheduled events.
+  return null;
+}
+function athleteHistoryEventDate(record, scheduledEvents) {
+  const scheduled = resolveAthleteHistoryScheduledEvent(record, scheduledEvents);
+  // The season schedule is authoritative for chronological placement. Older
+  // records may have been entered later or may carry a stale/incorrect date.
+  return String(scheduled?.date || record?.eventDate || "");
 }
 function sortAthleteHistoryRecords(records) {
   const groups = new Map();
   for (const record of Array.isArray(records) ? records : []) {
     const key = athleteHistoryEventKey(record);
-    if (!groups.has(key)) groups.set(key, { key, records: [], dateValue: 0, recordedValue: 0, year: Number(record.seasonYear || 0), round: Number(record.round || 0), event: String(record.event || "") });
+    const seriesKey = athleteHistorySeriesKey(record);
+    if (!groups.has(key)) groups.set(key, { key, records: [], dateValue: 0, recordedValue: 0, year: Number(record.seasonYear || 0), round: Number(record.round || 0), seriesKey, event: String(record.event || "") });
     const group = groups.get(key);
     group.records.push(record);
-    group.dateValue = Math.max(group.dateValue, Date.parse(record.eventDate || "") || Date.parse(record.recordedAt || "") || 0);
+    // eventDate is the event's scheduled/held date. recordedAt is only a
+    // fallback for events with no recoverable date; it must not outrank a
+    // later scheduled event merely because that result was entered later.
+    group.dateValue = Math.max(group.dateValue, Date.parse(record.eventDate || "") || 0);
     group.recordedValue = Math.max(group.recordedValue, Date.parse(record.recordedAt || "") || 0);
     group.year = Math.max(group.year, Number(record.seasonYear || 0));
     group.round = Math.max(group.round, Number(record.round || 0));
   }
-  const orderedGroups = [...groups.values()].sort((a, b) => b.dateValue - a.dateValue || b.year - a.year || b.recordedValue - a.recordedValue || b.round - a.round || a.event.localeCompare(b.event, undefined, { sensitivity: "base" }));
+  const orderedGroups = [...groups.values()].sort((a, b) => {
+    if (a.dateValue && b.dateValue && a.dateValue !== b.dateValue) return b.dateValue - a.dateValue;
+    if (a.year === b.year && a.seriesKey === b.seriesKey && a.round && b.round && a.round !== b.round) return b.round - a.round;
+    if (a.dateValue !== b.dateValue) return b.dateValue - a.dateValue;
+    return b.year - a.year || b.recordedValue - a.recordedValue || b.round - a.round || a.event.localeCompare(b.event, undefined, { sensitivity: "base" });
+  });
   return orderedGroups.flatMap(group => group.records.slice().sort((a, b) => athleteHistorySessionOrder(a) - athleteHistorySessionOrder(b)
     || (Date.parse(a.recordedAt || "") || 0) - (Date.parse(b.recordedAt || "") || 0)
     || Number(a.place || 999) - Number(b.place || 999)));
@@ -465,13 +520,13 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
   const scheduledEvents = Array.isArray(state.kaiserFantasySchedule) ? state.kaiserFantasySchedule : [];
   const eventById = new Map(scheduledEvents.map(event => [String(event.id || ""), event]));
   const records = scores.filter(record => scoreMatchesRider(record, riderId, riderName, riderClass)).map(record => {
-    const scheduled = eventById.get(String(record.scheduledEventId || ""));
+    const scheduled = resolveAthleteHistoryScheduledEvent(record, scheduledEvents) || eventById.get(String(record.scheduledEventId || ""));
     return {
       id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || riderId || "", riderName: record.riderName || record.athleteName || athlete?.name || riderName || "",
       riderClass: record.riderClass || record.athleteClass || athlete?.primarySeries || athlete?.class || riderClass || "",
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
-      event: record.event || scheduled?.name || "", eventDate: record.eventDate || scheduled?.date || "", round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: record.scoringPhase || "",
+      event: record.event || scheduled?.name || "", eventDate: athleteHistoryEventDate(record, scheduledEvents), round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: athleteHistoryDisplayPhase(record),
       scheduledEventId: record.scheduledEventId || "", place: record.place || 0, basePoints: Number(record.basePoints || 0), bonusPoints: Number(record.bonusPoints || 0), pointMultiplier: Number(record.pointMultiplier || 1), points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
       raceSize: Number(record.raceSize || 0) || 0,
       riderTeamColorAtScoring: record.riderTeamColorAtScoring || "", riderTeamAccentAtScoring: record.riderTeamAccentAtScoring || "", riderManufacturerColorAtScoring: record.riderManufacturerColorAtScoring || "",
@@ -536,7 +591,7 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
   }
 
   const results = group.map(record => {
-    const scheduled = eventById.get(String(record.scheduledEventId || ""));
+    const scheduled = resolveAthleteHistoryScheduledEvent(record, scheduledEvents) || eventById.get(String(record.scheduledEventId || ""));
     const riderName = record.riderName || record.athleteName || "Unknown athlete";
     const riderClass = record.riderClass || record.athleteClass || record.division || "";
     // Older saved score records may predate the race-team snapshot fields. In
@@ -561,9 +616,9 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
       riderClass,
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || athlete?.primarySeries || athlete?.class || "",
-      event: record.event || scheduled?.name || anchor.event || "", eventDate: record.eventDate || scheduled?.date || anchor.eventDate || "",
+      event: record.event || scheduled?.name || anchor.event || "", eventDate: athleteHistoryEventDate(record, scheduledEvents) || anchor.eventDate || "",
       round: record.round ?? scheduled?.round ?? anchor.round ?? "", eventType: record.eventType || scheduled?.eventType || anchor.eventType || "",
-      scoringPhase: record.scoringPhase || "", place: Number(record.place || 0), basePoints, bonusPoints,
+      scoringPhase: athleteHistoryDisplayPhase(record), place: Number(record.place || 0), basePoints, bonusPoints,
       bonuses: Array.isArray(record.bonuses) ? record.bonuses : [], points,
       riderTeamColorAtScoring: record.riderTeamColorAtScoring || "", riderTeamAccentAtScoring: record.riderTeamAccentAtScoring || "", riderManufacturerColorAtScoring: record.riderManufacturerColorAtScoring || "",
       riderNumberPlateBackgroundAtScoring: record.riderNumberPlateBackgroundAtScoring || "", riderNumberPlateInkAtScoring: record.riderNumberPlateInkAtScoring || "",
@@ -576,14 +631,15 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
   }).sort((a, b) => Number(a.place || 999) - Number(b.place || 999)
     || a.riderName.localeCompare(b.riderName, undefined, { sensitivity: "base" }));
 
+  const anchorScheduled = resolveAthleteHistoryScheduledEvent(anchor, scheduledEvents) || eventById.get(String(anchor.scheduledEventId || ""));
   return {
     seasonYear: Number(year), resultGroupId: anchor.resultGroupId || "",
     series: anchor.series || "", division: anchor.division || anchor.riderClass || "",
-    event: anchor.event || eventById.get(String(anchor.scheduledEventId || ""))?.name || "",
-    eventDate: anchor.eventDate || eventById.get(String(anchor.scheduledEventId || ""))?.date || "",
-    round: anchor.round ?? eventById.get(String(anchor.scheduledEventId || ""))?.round ?? "",
-    eventType: anchor.eventType || eventById.get(String(anchor.scheduledEventId || ""))?.eventType || "",
-    scoringPhase: anchor.scoringPhase || "", results
+    event: anchor.event || anchorScheduled?.name || "",
+    eventDate: athleteHistoryEventDate(anchor, scheduledEvents) || "",
+    round: anchor.round ?? anchorScheduled?.round ?? "",
+    eventType: anchor.eventType || anchorScheduled?.eventType || "",
+    scoringPhase: athleteHistoryDisplayPhase(anchor), results
   };
 }
 

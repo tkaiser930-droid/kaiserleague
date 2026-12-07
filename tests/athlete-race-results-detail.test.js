@@ -4,13 +4,16 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const server = fs.readFileSync(require.resolve("../server.js"), "utf8");
+const historyHelperStart = server.indexOf("function athleteHistorySeriesKey(");
+const historyHelperEnd = server.indexOf("const DRAFT_PROJECTION_ROOMS", historyHelperStart);
 const helperStart = server.indexOf("function buildPublicRaceResults(");
 const helperEnd = server.indexOf("async function handleApi(", helperStart);
+assert(historyHelperStart >= 0 && historyHelperEnd > historyHelperStart, "public athlete-history schedule helpers exist");
 assert(helperStart >= 0 && helperEnd > helperStart, "public race-result grouping helper exists");
 const serverContext = {
   normalizedName: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
 };
-vm.runInNewContext(`${server.slice(helperStart, helperEnd)}\nglobalThis.__test={buildPublicRaceResults};`, serverContext);
+vm.runInNewContext(`${server.slice(historyHelperStart, historyHelperEnd)}\n${server.slice(helperStart, helperEnd)}\nglobalThis.__test={buildPublicRaceResults};`, serverContext);
 
 const database = {
   state: {
@@ -62,6 +65,15 @@ assert.equal(race.results[0].bonusPoints, 4);
 assert.deepEqual(JSON.parse(JSON.stringify(race.results[0].bonuses)), ["Race 3 Winner", "Race 3 Fastest Lap"]);
 assert.equal(race.results[1].riderName, "Michael Mosiman");
 assert.equal(serverContext.__test.buildPublicRaceResults(database, "missing", "missing", 2026), null);
+const tcsLegacyDatabase = {state:{
+  kaiserFantasyScores:[
+    {id:"tcs-race-2",resultGroupId:"tcs-walton-r2",riderId:"rider-tcs",riderName:"Test Rider",riderClass:"CAN 450",division:"CAN 450",series:"Triple Crown Series",event:"Walton",round:9,scoringPhase:"Race 2",eventDate:"2026-08-22",place:1,points:25}
+  ],
+  kaiserFantasySchedule:[{id:"walton-schedule",series:"Triple Crown Series",name:"Walton",round:9,date:"2026-08-16",eventType:"Stage 1"}]
+}};
+const tcsLegacyRace=serverContext.__test.buildPublicRaceResults(tcsLegacyDatabase,"tcs-race-2","",2026);
+assert.equal(tcsLegacyRace.eventDate,"2026-08-16","TCS race detail uses the scheduled Walton date instead of a stale score-entry date");
+assert.equal(tcsLegacyRace.scoringPhase,"Moto 2","legacy TCS Race 2 details display as Moto 2");
 const legacyLogoDatabase = {state:{
   kaiserFantasyScores:[
     {id:"legacy-f1",resultGroupId:"legacy-f1-group",riderId:"f1-1",riderName:"Lewis Hamilton",riderClass:"F1",division:"F1",series:"F1",manufacturer:"Mercedes",place:1,points:25},

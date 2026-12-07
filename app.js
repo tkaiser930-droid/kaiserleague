@@ -246,51 +246,70 @@ function openAthleteDetail(athleteId){
  if(typeof dialog.showModal==="function"){if(!dialog.open)dialog.showModal()}else dialog.setAttribute("open","");
  loadPublicAthleteHistory(a,dialog);
 }
-function athleteResultDateValue(record){return Date.parse(record?.eventDate||"")||Date.parse(record?.recordedAt||"")||0}
+function athleteResultDateValue(record){return Date.parse(record?.eventDate||"")||0}
+function athleteHistorySeriesKey(record){const raw=clean(record?.series||record?.riderClass||record?.division||"");return norm(canonicalScoreSeries(eventRoom(raw)))}
 function athleteHistoryEventKey(record){
- const year=String(record?.seasonYear||""),series=norm(canonicalScoreSeries(record?.series||eventRoom(record?.riderClass||record?.division||""))),division=norm(record?.division||record?.riderClass||"");
+ const year=String(record?.seasonYear||""),series=athleteHistorySeriesKey(record),division=norm(record?.division||record?.riderClass||"");
  const scheduledId=clean(record?.scheduledEventId);
  if(scheduledId)return `${year}|${series}|${division}|schedule:${scheduledId}`;
  const event=norm(record?.event||""),round=clean(record?.round);
  if(event||round)return `${year}|${series}|${division}|event:${event}|round:${round}`;
  return `${year}|${series}|${division}|segment:${clean(record?.resultGroupId)||clean(record?.id)||clean(record?.recordedAt)}`;
 }
+function athleteHistoryDisplayPhase(record){
+ const series=athleteHistorySeriesKey(record),raw=clean(record?.scoringPhase||record?.phase||""),phase=norm(raw);
+ if(series==="triplecrownseries"){
+  if(phase==="race1"||phase==="moto1"||phase.endsWith("moto1"))return "Moto 1";
+  if(phase==="race2"||phase==="moto2"||phase.endsWith("moto2"))return "Moto 2";
+ }
+ return raw;
+}
 function athleteHistorySessionOrder(record){
- const series=norm(canonicalScoreSeries(record?.series||eventRoom(record?.riderClass||record?.division||""))),phase=norm(record?.scoringPhase||record?.phase||"");
+ const series=athleteHistorySeriesKey(record),phase=norm(athleteHistoryDisplayPhase(record));
+ // This is a newest-session-first rank: later sessions within an event appear above earlier sessions.
  if(series==="f1"||series==="motogp"){
-  if(phase.includes("sprint"))return 0;
-  if(phase.includes("grandprix")||phase==="gp")return 1;
+  if(phase.includes("grandprix")||phase==="gp")return 0;
+  if(phase.includes("sprint"))return 1;
  }
  if(series==="mxgp"){
-  if(phase.includes("qualifyingrace")||phase==="qualifying")return 0;
+  if(phase==="moto2")return 0;
   if(phase==="moto1")return 1;
-  if(phase==="moto2")return 2;
+  if(phase.includes("qualifyingrace")||phase==="qualifying")return 2;
  }
  if(series==="mxon"){
-  if(phase.includes("mx2qualifyingrace"))return 0;
-  if(phase.includes("mxgpqualifyingrace"))return 1;
-  if(phase.includes("openqualifyingrace"))return 2;
-  if(phase==="moto1")return 3;
-  if(phase==="moto2")return 4;
-  if(phase==="moto3")return 5;
+  if(phase==="moto3")return 0;
+  if(phase==="moto2")return 1;
+  if(phase==="moto1")return 2;
+  if(phase.includes("openqualifyingrace"))return 3;
+  if(phase.includes("mxgpqualifyingrace"))return 4;
+  if(phase.includes("mx2qualifyingrace"))return 5;
  }
- const moto=phase.match(/^moto([1-3])$/);if(moto)return Number(moto[1])-1;
- const race=phase.match(/^race([1-3])$/);if(race)return Number(race[1])-1;
+ if(series==="triplecrownseries"){
+  if(phase==="moto2"||phase==="race2"||phase.endsWith("moto2"))return 0;
+  if(phase==="moto1"||phase==="race1"||phase.endsWith("moto1"))return 1;
+ }
+ const moto=phase.match(/^moto([1-3])$/);if(moto)return 3-Number(moto[1]);
+ const race=phase.match(/^race([1-3])$/);if(race)return 3-Number(race[1]);
  return 50;
 }
 function sortAthleteHistoryRecords(records){
  const groups=new Map();
  (Array.isArray(records)?records:[]).forEach(record=>{
-  const key=athleteHistoryEventKey(record);
-  if(!groups.has(key))groups.set(key,{key,records:[],dateValue:0,recordedValue:0,year:Number(record?.seasonYear||0),round:Number(record?.round||0),event:clean(record?.event||"")});
+  const key=athleteHistoryEventKey(record),seriesKey=athleteHistorySeriesKey(record);
+  if(!groups.has(key))groups.set(key,{key,records:[],dateValue:0,recordedValue:0,year:Number(record?.seasonYear||0),round:Number(record?.round||0),seriesKey,event:clean(record?.event||"")});
   const group=groups.get(key);group.records.push(record);
   group.dateValue=Math.max(group.dateValue,athleteResultDateValue(record));
   group.recordedValue=Math.max(group.recordedValue,Date.parse(record?.recordedAt||"")||0);
   group.year=Math.max(group.year,Number(record?.seasonYear||0));
   group.round=Math.max(group.round,Number(record?.round||0));
  });
- const orderedGroups=[...groups.values()].sort((a,b)=>b.dateValue-a.dateValue||b.year-a.year||b.recordedValue-a.recordedValue||b.round-a.round||a.event.localeCompare(b.event,undefined,{sensitivity:"base"}));
- return orderedGroups.flatMap(group=>group.records.slice().sort((a,b)=>athleteHistorySessionOrder(a)-athleteHistorySessionOrder(b)||(Date.parse(a?.recordedAt||"")||0)-(Date.parse(b?.recordedAt||"")||0)||Number(a?.place||999)-Number(b?.place||999)));
+ const orderedGroups=[...groups.values()].sort((a,b)=>{
+  if(a.dateValue&&b.dateValue&&a.dateValue!==b.dateValue)return b.dateValue-a.dateValue;
+  if(a.year===b.year&&a.seriesKey===b.seriesKey&&a.round&&b.round&&a.round!==b.round)return b.round-a.round;
+  if(a.dateValue!==b.dateValue)return b.dateValue-a.dateValue;
+  return b.year-a.year||b.recordedValue-a.recordedValue||b.round-a.round||a.event.localeCompare(b.event,undefined,{sensitivity:"base"});
+ });
+ return orderedGroups.flatMap(group=>group.records.slice().sort((a,b)=>athleteHistorySessionOrder(a)-athleteHistorySessionOrder(b)||(Date.parse(b?.recordedAt||"")||0)-(Date.parse(a?.recordedAt||"")||0)||Number(a?.place||999)-Number(b?.place||999)));
 }
 function athleteResultDateLabel(record){
  const value=String(record?.eventDate||record?.recordedAt||"");if(!value)return "—";
@@ -395,7 +414,7 @@ async function loadPublicRaceResults(athlete,dialog,trigger){
   const race=payload.race||{},results=Array.isArray(race.results)?race.results:[];
   const selected=results.find(record=>(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete)));
   const eventLabel=scoreEventLabel({event:race.event,round:race.round});
-  const heading=[race.series,race.division,race.eventType,race.scoringPhase].filter(Boolean).join(" · ");
+  const heading=[race.series,race.division,race.eventType,athleteHistoryDisplayPhase(race)].filter(Boolean).join(" · ");
   const selectedBanner=selected?historicalSelectedAthleteHTML(selected):"";
   const rows=results.map(record=>{
    const isSelected=(record.riderId&&String(record.riderId)===id(athlete))||norm(record.riderName)===norm(name(athlete));
@@ -425,7 +444,8 @@ async function loadPublicAthleteHistory(athlete,dialog){
   const row=record=>{
    const series=canonicalScoreSeries(record.series||eventRoom(record.riderClass||record.division||""));
    const resultClass=clean(record.division||record.riderClass||cls(athlete));
-   const segment=[resultClass,record.scoringPhase].filter(Boolean).join(" · ")||"—";
+   const historyPhase=athleteHistoryDisplayPhase(record);
+   const segment=[resultClass,historyPhase].filter(Boolean).join(" · ")||"—";
    const number=clean(record.riderNumber)||athleteNumberForSeries(athlete,resultClass);
    const numberAthlete=athletePlateSnapshotFromRecord({...athlete,primarySeries:resultClass,class:resultClass},record);
    const plate=numberHTML(number,numberAthlete.manufacturer,numberAthlete)||"—";
@@ -2192,7 +2212,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-athlete-history-order-tcs-qualifier-current-draft-plates-20261207n")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-athlete-history-newest-session-first-20261207p")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
