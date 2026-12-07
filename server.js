@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-series-roster-lock-20261206g";
+const BUILD_ID = "kf-batch-cross-season-rider-restore-20261206h";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -529,6 +529,58 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
   };
 }
 
+function normalizeBatchHistoryName(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function normalizeBatchHistoryNumber(value) {
+  return String(value ?? "").replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "");
+}
+function batchHistoryAthleteSeries(athlete) {
+  const primary = String(athlete?.primarySeries || athlete?.class || "").trim();
+  return [...new Set([primary, ...(Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries : [])].map(value => String(value || "").trim()).filter(Boolean))];
+}
+function batchHistoryNumberForSeries(athlete, division) {
+  const primary = String(athlete?.primarySeries || athlete?.class || "").trim();
+  if (primary === division) return String(athlete?.number ?? "");
+  return String(athlete?.secondaryNumbers?.[division] ?? "");
+}
+function serializeBatchHistoryAthlete(athlete) {
+  const primary = String(athlete?.primarySeries || athlete?.class || "").trim();
+  const secondarySeries = Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries.map(value => String(value || "").trim()).filter(Boolean) : [];
+  const secondaryNumbers = athlete?.secondaryNumbers && typeof athlete.secondaryNumbers === "object" && !Array.isArray(athlete.secondaryNumbers) ? { ...athlete.secondaryNumbers } : {};
+  return {
+    name: String(athlete?.name || ""), number: String(athlete?.number ?? ""), primarySeries: primary, class: primary,
+    secondarySeries, secondaryNumbers, raceTeam: String(athlete?.raceTeam || ""), manufacturer: String(athlete?.manufacturer || ""),
+    hometown: String(athlete?.hometown || ""), nationality: String(athlete?.nationality || ""),
+    nationalityRegion: String(athlete?.nationalityRegion || "")
+  };
+}
+function resolveBatchHistoryCandidate(candidates, request = {}) {
+  const nameKey = normalizeBatchHistoryName(request.name);
+  const matches = (Array.isArray(candidates) ? candidates : []).filter(item => normalizeBatchHistoryName(item?.athlete?.name) === nameKey);
+  if (!matches.length) return { found: false };
+  const newestYear = Math.max(...matches.map(item => Number(item.sourceYear) || 0));
+  let newest = matches.filter(item => Number(item.sourceYear) === newestYear);
+  // Use class and current plate only to disambiguate duplicate names within
+  // the newest season; an old plate match must never override a newer profile.
+  const division = String(request.division || "").trim();
+  if (newest.length > 1 && division) {
+    const sameDivision = newest.filter(item => batchHistoryAthleteSeries(item.athlete).includes(division));
+    if (sameDivision.length) newest = sameDivision;
+  }
+  if (newest.length > 1) {
+    const number = normalizeBatchHistoryNumber(request.number);
+    if (number) {
+      const exactNumber = newest.filter(item => normalizeBatchHistoryNumber(batchHistoryNumberForSeries(item.athlete, division)) === number);
+      if (exactNumber.length) newest = exactNumber;
+    }
+  }
+  if (newest.length === 1) return { found: true, sourceYear: newest[0].sourceYear, athlete: newest[0].athlete };
+  const ids = new Set(newest.map(item => String(item.sourceId || "")).filter(Boolean));
+  if (ids.size === 1 && newest[0]) return { found: true, sourceYear: newest[0].sourceYear, athlete: newest[0].athlete };
+  return { found: false, conflict: true, sourceYear: newestYear, message: `Multiple historical profiles named ${String(request.name || "this athlete")} exist in ${newestYear}; resolve the matching profile before creating a new one.` };
+}
+
 async function handleApi(req, res, url) {
   if (url.pathname === "/api/commissioner/login" && req.method === "POST") {
     const body = await readBody(req);
@@ -865,6 +917,46 @@ async function handleApi(req, res, url) {
       activeYear, seasons, records,
       career: { totalPoints, rounds, average: rounds ? totalPoints / rounds : 0, segmentCount: records.length, currentSeasonPoints, averages }
     });
+  }
+
+  if (url.pathname === "/api/commissioner/batch-athlete-history" && req.method === "POST") {
+    requireCommissioner(req);
+    await ensureGithubReady();
+    const body = await readBody(req);
+    const year = Number(body.year || activeYear);
+    if (!validYear(year)) throw new Error("Choose a valid destination season before searching previous seasons.");
+    requireYearAccess(req, year);
+    const riders = Array.isArray(body.riders) ? body.riders.slice(0, 100) : [];
+    if (!riders.length) throw new Error("No result riders were supplied for historical lookup.");
+    const requests = riders.map((rider, index) => ({
+      index, name: String(rider?.name || "").trim().slice(0, 100),
+      number: String(rider?.number || "").trim().slice(0, 16), division: String(rider?.division || "").trim().slice(0, 40)
+    }));
+    const wantedNames = new Set(requests.map(row => normalizeBatchHistoryName(row.name)).filter(Boolean));
+    const byName = new Map();
+    const sourceYears = Array.from({ length: Math.max(0, year - MIN_SEASON_YEAR) }, (_, index) => year - index - 1);
+    let nextYearIndex = 0;
+    const worker = async () => {
+      while (true) {
+        const sourceYear = sourceYears[nextYearIndex++];
+        if (!sourceYear) return;
+        const database = await loadSeasonDatabase(sourceYear);
+        const sourceAthletes = Array.isArray(database.state?.kaiserFantasyAthletes) ? database.state.kaiserFantasyAthletes : [];
+        for (const athlete of sourceAthletes) {
+          if (!athlete || athlete.seriesArchived) continue;
+          const key = normalizeBatchHistoryName(athlete.name);
+          if (!key || !wantedNames.has(key)) continue;
+          if (!byName.has(key)) byName.set(key, []);
+          byName.get(key).push({ sourceYear, sourceId: String(athlete.id || ""), athlete: serializeBatchHistoryAthlete(athlete) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, sourceYears.length || 1) }, () => worker()));
+    const results = requests.map(request => {
+      const resolved = resolveBatchHistoryCandidate(byName.get(normalizeBatchHistoryName(request.name)) || [], request);
+      return { index: request.index, name: request.name, division: request.division, ...resolved };
+    });
+    return send(res, 200, { ok: true, year, sourceYearsScanned: sourceYears.length, results });
   }
 
   if (url.pathname === "/api/commissioner/team-research" && req.method === "POST") {

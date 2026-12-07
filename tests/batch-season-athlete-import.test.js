@@ -14,11 +14,14 @@ assert(html.includes("Load Matched Positions into Scoring Table") && html.includ
 assert(app.includes("function batchResultDivision"), "batch athlete import resolves the active scoring class");
 assert(app.includes("function batchResultAthleteMatch"), "batch athlete import matches existing athletes before creating new profiles");
 assert(app.includes("function applyBatchSeasonAthletesFromResults"), "batch application creates new athletes and updates existing ones");
+assert(app.includes("/api/commissioner/batch-athlete-history") && app.includes("lookupBatchHistoricalAthletes"), "batch preview searches other seasons before treating a missing rider as new");
+assert(app.includes("state===\"restore\"") && app.includes("buildBatchAthleteProfile"), "historical matches are restored into the selected season using current result details");
+assert(app.includes("if(created||restored||updatedCount)"), "historically restored profiles are committed to current-season storage");
 assert(app.includes("data-batch-select-all") && app.includes("class=\"batch-result-select\""), "batch preview provides per-rider selection and a select-all control");
 assert(app.includes("const selectedRows=officialImportRows.map") && app.includes("for(const {row,index,analysis:plannedAnalysis} of selectedRows)"), "only selected eligible riders are created or updated");
 assert(html.includes("Eligible create/update rows start selected") && html.includes("Create / Update Selected Riders"), "commissioner UI explains the per-rider selection workflow");
 assert(app.includes("function batchSeasonImportScope()"), "batch changes are tied to the exact season and scoring scope used for the imported results");
-assert(app.includes("batchSeasonScopeSnapshot=batchSeasonImportScope()"), "the batch scope is captured when a result preview successfully loads");
+assert(app.includes("const requestedBatchScope=batchSeasonImportScope()") && app.includes("batchSeasonScopeSnapshot=requestedBatchScope"), "the batch scope is captured before and after previous-season rider lookup");
 assert(app.includes("batchSeasonScopeSnapshot!==batchSeasonImportScope()"), "team research and athlete changes are blocked if the year, series, class, event, round or session changes after preview");
 assert(app.includes("changed.set(oldId,updated)"), "updates are collected by stable athlete ID");
 assert(app.includes("changed.get(id(rider))"), "batch changes propagate to team-roster copies");
@@ -28,6 +31,8 @@ assert(app.includes("function inferBatchHometownLocation"), "hometown state, pro
 assert(app.includes("/api/commissioner/hometown-research"), "unresolved hometowns are looked up online before applying the batch");
 assert(app.includes("athleteDetailButtonHTML(a,true,true,displaySeries)"), "series-filtered athlete lists display the plate belonging to that selected series");
 assert(server.includes("/api/commissioner/team-research") && server.includes("requireCommissioner(req)"), "online team research is commissioner-authenticated");
+assert(server.includes("/api/commissioner/batch-athlete-history") && server.includes("loadSeasonDatabase(sourceYear)"), "historical batch lookup reads separate previous-season GitHub files");
+assert(server.includes("requireCommissioner(req)") && server.includes("sourceYearsScanned"), "cross-season rider lookup is commissioner-only and reports the seasons searched");
 assert(server.includes("/api/commissioner/hometown-research") && server.includes("researchHometown(hometown)"), "online hometown lookup is commissioner-authenticated and year-scoped");
 assert(server.includes("researchRaceTeam({ name, number, series, division, year, knownTeams })"), "team research includes season, series, class, number and existing team names");
 assert(resultsSource.includes("manufacturer: manufacturerIndex >= 0") && resultsSource.includes("hometown: hometownIndex >= 0") && resultsSource.includes("division: divisionIndex >= 0"), "official CSV parsing preserves manufacturer, hometown and row class for batch creation");
@@ -49,7 +54,12 @@ const context = {
   id: athlete => String(athlete.id || `${athlete.name}-${athlete.primarySeries || athlete.class}`),
   name: athlete => String(athlete.name || ""),
   cls: athlete => String(athlete.primarySeries || athlete.class || ""),
-  SERIES: ["250", "450", "MXGP", "MX2", "CAN 250", "CAN 450", "F1", "MotoGP"]
+  canonicalImportedManufacturer: value => String(value || "").trim(),
+  normalizeNationality: value => String(value || "").toUpperCase(),
+  normalizeRegion: (country, value) => String(value || ""),
+  uid: (() => { let value = 0; return () => `new-${++value}`; })(),
+  SERIES: ["250", "450", "MXGP", "MX2", "CAN 250", "CAN 450", "F1", "MotoGP"],
+  MXON_SUB_SERIES: ["MXON MXGP", "MXON MX2", "MXON Open"]
 };
 context.currentAthletes = [
   { id: "rider-1", name: "Rider One", number: "5", primarySeries: "250", class: "250", secondarySeries: ["450"], secondaryNumbers: { "450": "105" }, raceTeam: "Old Team" },
@@ -59,9 +69,10 @@ context.currentAthletes = [
 ];
 const helpers = app.slice(app.indexOf("function batchResultDivision("), app.indexOf("function renderBatchSeasonResultsTools("));
 assert(helpers.includes("function batchResultDivision") && helpers.includes("function batchResultAthleteMatch"), "batch matching helper source is available");
-vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch; globalThis.batchResultRowSelected=batchResultRowSelected;`, context);
+vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch; globalThis.batchResultRowSelected=batchResultRowSelected; globalThis.buildBatchAthleteProfile=buildBatchAthleteProfile;`, context);
 assert.equal(context.batchResultRowSelected({}, { state: "create" }), true, "eligible new riders start selected for the existing one-click batch workflow");
 assert.equal(context.batchResultRowSelected({}, { state: "update" }), true, "eligible existing riders start selected by default");
+assert.equal(context.batchResultRowSelected({}, { state: "restore" }), true, "riders found in previous seasons start selected for restoration into the selected season");
 assert.equal(context.batchResultRowSelected({}, { state: "conflict" }), false, "rows needing attention start unselected");
 const manuallyDeselected = { batchSelected: false };
 assert.equal(context.batchResultRowSelected(manuallyDeselected, { state: "update" }), false, "manual per-rider deselection persists across preview rerenders");
@@ -84,6 +95,43 @@ assert.equal(result.updateNumber, true, "Drew Adams' new 250 plate is planned fo
 result = context.batchResultAthleteMatch({ name: "Rider Two", number: "111" });
 assert.equal(result.oldNumber, "109", "secondary-series matching reads the existing selected-series number, not the primary plate");
 assert.equal(result.updateNumber, true, "a changed secondary-series plate is planned for the selected series only");
+const historicalProfile = { name: "Historical Rider", number: "5", primarySeries: "450", class: "450", secondarySeries: ["250"], secondaryNumbers: { "250": "19" }, raceTeam: "Past Factory Team", manufacturer: "Yamaha", hometown: "Chattanooga,TN", nationality: "US", nationalityRegion: "US-TN", pointsLeader: true, reigningSMXChampion: true };
+result = context.batchResultAthleteMatch({ name: "Historical Rider", number: "28", batchHistoricalLookupName: "historicalrider", batchHistoricalMatch: { found: true, sourceYear: 2026, athlete: historicalProfile } });
+assert.equal(result.state, "restore", "a rider missing from the current season but found in a previous season is marked for restoration, not new blank creation");
+assert.equal(result.sourceYear, 2026, "historical match identifies its source season");
+const restoredProfile = context.buildBatchAthleteProfile({ name: "Historical Rider", number: "28", division: "250", teamName: "Current Result Team", manufacturer: "Honda", location: { hometown: "Chattanooga,TN", nationality: "US", nationalityRegion: "US-TN" }, history: historicalProfile });
+assert.equal(restoredProfile.id, "new-1", "historical restoration receives a fresh destination-season athlete ID");
+assert.equal(restoredProfile.number, "28", "the current result number overrides the previous-season plate");
+assert.equal(restoredProfile.primarySeries, "250", "the imported current-season division becomes the destination primary series");
+assert.equal(restoredProfile.secondaryNumbers["450"], "5", "other historical series affiliations and their distinct plate numbers are retained");
+assert.equal(restoredProfile.raceTeam, "Current Result Team", "current result team overrides the historical race team");
+assert.equal(restoredProfile.manufacturer, "Honda", "current result manufacturer overrides the historical manufacturer");
+assert.equal(restoredProfile.nationality, "US", "nationality is retained when restoring a historical rider profile");
+assert.equal(restoredProfile.pointsLeader, false, "season-specific points-leader status is not copied from a previous season");
+assert.equal(restoredProfile.reigningSMXChampion, false, "season-specific championship status is not copied from a previous season");
+result = context.batchResultAthleteMatch({ name: "Unavailable Rider", number: "8", batchHistoricalLookupName: "unavailablerider", batchHistoricalLookupUnavailable: true });
+assert.equal(result.state, "conflict", "a failed previous-season lookup blocks creating a potentially duplicate rider");
+result = context.batchResultAthleteMatch({ name: "Rider One", number: "8", batchHistoricalLookupUnavailable: true });
+assert.equal(result.state, "update", "an exact current-season match can still be updated when historical lookup is unavailable");
+
+const historyHelpers = server.slice(server.indexOf("function normalizeBatchHistoryName("), server.indexOf("async function handleApi(req, res, url)"));
+const historyContext = {};
+vm.runInNewContext(`${historyHelpers}; globalThis.resolve=resolveBatchHistoryCandidate;`, historyContext);
+let historicalChoice = historyContext.resolve([
+  { sourceYear: 2025, sourceId: "lucas", athlete: { name: "Lucas Coenen", number: "4", primarySeries: "MXGP" } },
+  { sourceYear: 2026, sourceId: "lucas", athlete: { name: "Lucas Coenen", number: "5", primarySeries: "MXGP" } }
+], { name: "Lucas Coenen", number: "104", division: "MXGP" });
+assert.equal(historicalChoice.found, true, "historical lookup finds a name across prior season profiles even when the number changed");
+assert.equal(historicalChoice.sourceYear, 2026, "the newest historical season profile is preferred");
+const duplicateProfiles = [
+  { sourceYear: 2026, sourceId: "r1", athlete: { name: "Same Name", number: "5", primarySeries: "250" } },
+  { sourceYear: 2026, sourceId: "r2", athlete: { name: "Same Name", number: "28", primarySeries: "250" } }
+];
+historicalChoice = historyContext.resolve(duplicateProfiles, { name: "Same Name", number: "28", division: "250" });
+assert.equal(historicalChoice.found, true, "the imported class number can disambiguate multiple same-name historical profiles");
+assert.equal(historicalChoice.athlete.number, "28");
+historicalChoice = historyContext.resolve(duplicateProfiles, { name: "Same Name", number: "99", division: "250" });
+assert.equal(historicalChoice.conflict, true, "ambiguous historical names are not silently merged");
 
 const parser = require("../race-results-import");
 const importedWithHometown = parser.parseCsv('Pos,No,Rider,Manufacturer\n1,35,"Drew Adams Chattanooga,TN",GASGAS', "Official CSV", { series: "SMX", division: "250" });
