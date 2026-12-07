@@ -1216,10 +1216,10 @@ function batchResultAthleteMatch(row={}){
   const updateNumber=numberValue&&importedAthleteNumber(oldNumber)!==importedAthleteNumber(numberValue);
   return {state:"update",athlete:match,division,updateNumber,oldNumber,status:updateNumber?`Update ${name(match)}: #${oldNumber||"—"} → #${numberValue}`:`Update existing ${name(match)}${athleteSeries(match).includes(division)?"":" · add " + division + " affiliation"}`};
  }
- if(row.batchHistoricalLookupName&&row.batchHistoricalLookupName!==nameKey)return {state:"conflict",athlete:null,status:"The rider name changed after the previous-season lookup. Fetch the results again before applying."};
- if(row.batchHistoricalLookupUnavailable)return {state:"conflict",athlete:null,status:"Previous-season lookup could not be completed. Fetch the results again before creating this rider."};
+ if(row.batchHistoricalLookupName&&row.batchHistoricalLookupName!==nameKey)return {state:"conflict",athlete:null,status:"The rider name changed after the all-season lookup. Fetch the results again before applying."};
+ if(row.batchHistoricalLookupUnavailable)return {state:"conflict",athlete:null,status:"All-season lookup could not be completed. Fetch the results again before creating this rider."};
  const historical=row.batchHistoricalMatch;
- if(historical&&historical.conflict)return {state:"conflict",athlete:null,status:historical.message||"Multiple previous-season profiles match this rider. Resolve the historical match before applying."};
+ if(historical&&historical.conflict)return {state:"conflict",athlete:null,status:historical.message||"Multiple season profiles match this rider. Resolve the historical match before applying."};
  if(historical?.found&&historical.athlete){
   const sourceYear=Number(historical.sourceYear)||"previous";
   return {state:"restore",athlete:historical.athlete,division,sourceYear,status:`Found in ${sourceYear}; profile will be added automatically using current result details for ${division} (#${numberValue||"—"})`};
@@ -1269,10 +1269,10 @@ async function lookupBatchHistoricalAthletes(rows){
  const riders=requests.filter(item=>item.name).map(item=>({name:item.name,number:item.number,division:item.division}));
  if(!riders.length)return {matched:0,scanned:0};
  const response=await fetch("/api/commissioner/batch-athlete-history",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({year:Number(selectedSeasonYear||activeSeasonYear()),riders})});
- const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.error||`Previous-season athlete lookup failed (HTTP ${response.status}).`);
+ const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.error||`All-season athlete lookup failed (HTTP ${response.status}).`);
  const byIndex=new Map((payload.results||[]).map(result=>[Number(result.index),result]));let matched=0,requestIndex=0;
  for(const item of requests){if(!item.name)continue;const result=byIndex.get(requestIndex++);if(result){item.row.batchHistoricalMatch=result;item.row.batchHistoricalLookupUnavailable=false;if(result.found)matched++;}}
- return {matched,scanned:Number(payload.sourceYearsScanned)||0};
+ return {matched,scanned:Number(payload.sourceYearsScanned)||0,years:Array.isArray(payload.sourceYears)?payload.sourceYears:[]};
 }
 function renderBatchSeasonResultsTools(){
  const tools=$("batchSeasonResultsTools"),tableNode=$("batchSeasonResultsTable"),summary=$("batchSeasonResultsSummary"),researchNode=$("batchTeamResearchResults");
@@ -1283,7 +1283,7 @@ function renderBatchSeasonResultsTools(){
  const creates=analyses.filter(item=>item.state==="create").length,updates=analyses.filter(item=>item.state==="update").length,restores=analyses.filter(item=>item.state==="restore").length,conflicts=analyses.filter(item=>item.state==="conflict").length;
  const selected=analyses.reduce((count,item,index)=>count+(batchResultRowSelected(officialImportRows[index],item)&&item.state!=="conflict"?1:0),0);
  const eligible=creates+updates+restores;
- summary.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} · ${creates} brand-new athletes · ${restores} profiles found in previous seasons and ready to add automatically · ${updates} current-season athletes to update · ${selected} selected of ${eligible} eligible · ${conflicts} rows need attention. For historical matches, the previous profile fills missing details while the editable result row supplies the current name, class number, hometown, team and manufacturer. A plate number alone never matches a different rider. ${batchSeasonHistoricalLookupError?`Previous-season lookup warning: ${batchSeasonHistoricalLookupError}. Unmatched riders are held instead of being created.`:""}`;
+ summary.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} · ${creates} brand-new athletes · ${restores} profiles found in other seasons and ready to add automatically · ${updates} current-season athletes to update · ${selected} selected of ${eligible} eligible · ${conflicts} rows need attention. For cross-season matches, the matching profile fills missing details while the editable result row supplies the current name, class number, hometown, team and manufacturer. A plate number alone never matches a different rider. ${batchSeasonHistoricalLookupError?`All-season lookup warning: ${batchSeasonHistoricalLookupError}. Unmatched riders are held instead of being created.`:""}`;
  tableNode.innerHTML=table([`<label class="batch-select-all"><input type="checkbox" data-batch-select-all aria-label="Select all eligible riders"> Select</label>`,"Number","Athlete","Hometown","Country / region","Planned action","Race team (editable)","Manufacturer (editable)","Online team research"],officialImportRows.map((row,index)=>{
   const analysis=analyses[index],isSelected=batchResultRowSelected(row,analysis),number=clean(row.batchNumber??row.number),riderName=clean(row.batchName??row.name),team=batchResultTeamValue(row),research=batchTeamResearchResults[index],manufacturer=batchResultManufacturer(row,analysis.athlete),location=batchRowLocation(row,analysis.athlete);
   const candidates=(research?.teamCandidates||[]).map(candidate=>`<button class="inline batch-team-candidate" type="button" data-team-candidate-index="${index}" data-team-candidate="${esc(candidate)}">Use ${esc(candidate)}</button>`).join(" ");
@@ -1392,7 +1392,7 @@ async function applyBatchSeasonAthletesFromResults(){
  const nextTeams=currentTeams.map(team=>({...team,roster:roster(team).map(rider=>changed.get(id(rider))?{...rider,...changed.get(id(rider))}:rider)}));
  if(created||restored||updatedCount){saveAthletes(current);saveTeams(nextTeams);}
  const notSelected=officialImportRows.length-selectedRows.length;
- message.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} updated: ${created} new profiles created, ${restored} historical profiles automatically added using the current result form, and ${updatedCount} existing profiles updated (including current roster copies). ${skipped} selected rows were skipped; ${notSelected} rows were unselected or unresolved. Current result numbers, teams and manufacturers were applied to the relevant series while historical primary / secondary affiliations and numbers were preserved. Hometowns populated country / region details for ${locationUpdated} riders (${hometownResearchCount} hometowns found online). Previous-season points, fantasy ownership, roster assignments, draft history and championship status were not copied. No race scores were recorded yet.${hometownLookupWarning}`;
+ message.textContent=`Season ${selectedSeasonYear||activeSeasonYear()} updated: ${created} new profiles created, ${restored} historical profiles automatically added using the current result form, and ${updatedCount} existing profiles updated (including current roster copies). ${skipped} selected rows were skipped; ${notSelected} rows were unselected or unresolved. Current result numbers, teams and manufacturers were applied to the relevant series while historical primary / secondary affiliations and numbers were preserved. Hometowns populated country / region details for ${locationUpdated} riders (${hometownResearchCount} hometowns found online). Other-season points, fantasy ownership, roster assignments, draft history and championship status were not copied. No race scores were recorded yet.${hometownLookupWarning}`;
  rematchOfficialResults();renderBatchSeasonResultsTools();renderComm();refresh();
 }
 
@@ -1466,11 +1466,11 @@ async function previewOfficialResults(){
   officialImportMeta=payload;officialImportRows=(payload.rows||[]).map(row=>({...row,match:matchOfficialResultAthlete(row)}));officialImportScopeSnapshot=officialImportScope();const requestedBatchScope=batchSeasonImportScope();
   if(!officialImportRows.length)throw new Error("No driver rows were returned by that source.");
   try{await lookupBatchHistoricalAthletes(officialImportRows);if(requestedBatchScope!==batchSeasonImportScope())throw new Error("The selected season or scoring scope changed during historical rider lookup.");batchSeasonScopeSnapshot=requestedBatchScope;officialImportRows=officialImportRows.map(row=>({...row,match:matchOfficialResultAthlete(row)}));batchSeasonHistoricalLookupError="";}
-  catch(historyError){batchSeasonHistoricalLookupError=historyError.message||"Previous-season lookup failed.";for(const row of officialImportRows){row.batchHistoricalLookupName=normalizeImportedRiderName(clean(row.batchName??row.name));row.batchHistoricalLookupUnavailable=true;}batchSeasonScopeSnapshot=requestedBatchScope;}
+  catch(historyError){batchSeasonHistoricalLookupError=historyError.message||"All-season lookup failed.";for(const row of officialImportRows){row.batchHistoricalLookupName=normalizeImportedRiderName(clean(row.batchName??row.name));row.batchHistoricalLookupUnavailable=true;}batchSeasonScopeSnapshot=requestedBatchScope;}
   renderOfficialResultsPreview();
   const importedClass=payload.division?` for the ${payload.division} class`:"";
   const importedSession=payload.sessionTitle?` (${payload.sessionTitle})`:"";
-  message.textContent=`Preview loaded${importedClass}${importedSession} from ${payload.title||"the official source"}. ${batchSeasonHistoricalLookupError?`Previous-season lookup failed: ${batchSeasonHistoricalLookupError}. Riders not found in this season are held until lookup succeeds.`:"Previous seasons were searched for missing riders."} Review the matches below, then load positions into the scoring grid.`;
+  message.textContent=`Preview loaded${importedClass}${importedSession} from ${payload.title||"the official source"}. ${batchSeasonHistoricalLookupError?`All-season lookup failed: ${batchSeasonHistoricalLookupError}. Riders not found in this season are held until lookup succeeds.`:"All available season files were searched for missing riders."} Review the matches below, then load positions into the scoring grid.`;
  }catch(error){batchSeasonScopeSnapshot=null;message.textContent=error.message||"Could not import the official results.";if(String(error.message||"").includes("Failed to fetch"))message.textContent="Could not reach the results-import endpoint. Run the site with npm start (not VS Code Live Server) and try again."}
  finally{button.disabled=false}
 }

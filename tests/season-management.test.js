@@ -89,6 +89,12 @@ async function createFakeGithub(initialFiles) {
       if (url.pathname === `${REPO_PREFIX}/git/ref/heads/main` && method === "GET") return jsonResponse(res, 200, { ref: "refs/heads/main", object: { sha: "main-sha" } });
       if (url.pathname.startsWith(`${REPO_PREFIX}/contents/`)) {
         const filePath = decodeURIComponent(url.pathname.slice(`${REPO_PREFIX}/contents/`.length));
+        if (method === "GET" && filePath === "league-data/seasons") {
+          const prefix = `${filePath}/`;
+          const entries = [...files.keys()].filter(candidate => candidate.startsWith(prefix) && !candidate.slice(prefix.length).includes("/"))
+            .map(candidate => ({ name: candidate.slice(prefix.length), path: candidate, type: "file", size: Buffer.byteLength(files.get(candidate) || "", "utf8") }));
+          return jsonResponse(res, 200, entries);
+        }
         if (method === "GET") {
           if (!files.has(filePath)) return jsonResponse(res, 404, { message: "Not Found" });
           const body = JSON.parse(files.get(filePath));
@@ -185,6 +191,14 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     },
     keyUpdatedAt: {}
   };
+  const future2029 = {
+    version: 1, seasonYear: 2029, archived: false, savedAt: 1_830_000_000_000,
+    state: {
+      kaiserFantasyAthletes: [{ id: "future-rider-2029", name: "Future Season Rider", number: "77", class: "450", primarySeries: "450", secondarySeries: ["250"], secondaryNumbers: { "250": "177" }, raceTeam: "Future Factory Team", manufacturer: "Yamaha", nationality: "NZ" }],
+      kaiserFantasyTeams: [], kaiserFantasyScores: [], kaiserFantasyTrades: [],
+      kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: []
+    }, keyUpdatedAt: {}
+  };
   const initialSeasonIndex = { version: 1, activeYear: 2027, seasons: {
     "2021": { year: 2021, status: "archived", archived: true, archivedAt: "2021-12-01T00:00:00.000Z" },
     "2025": { year: 2025, status: "archived", archived: true, archivedAt: "2025-12-01T00:00:00.000Z" },
@@ -197,7 +211,10 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     "league-data/league-data.json": initialLegacy,
     "league-data/season-index.json": initialSeasonIndex,
     "league-data/seasons/2025.json": historical2025,
-    "league-data/seasons/2021.json": historical2021
+    "league-data/seasons/2021.json": historical2021,
+    // This future season file is intentionally absent from the season index;
+    // all-season lookup must discover it by listing the season directory.
+    "league-data/seasons/2029.json": future2029
   });
   const appPort = await freePort();
   const baseUrl = `http://127.0.0.1:${appPort}`;
@@ -245,6 +262,21 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.response.status, 200, result.body.error || "commissioner login should succeed");
     const cookie = String(result.response.headers.get("set-cookie") || "").split(";")[0];
     assert.match(cookie, /^kf_commissioner_session=/);
+
+    result = await api(baseUrl, "/api/commissioner/batch-athlete-history", {
+      method: "POST", body: JSON.stringify({ year: 2027, riders: [
+        { name: "Future Season Rider", number: "5", division: "450" },
+        { name: "Historic Racer", number: "12", division: "250" }
+      ] })
+    }, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "batch lookup should scan all available season files");
+    assert.ok(result.body.sourceYears.includes(2029), "batch lookup searches a later season file, even when it is not listed in the season index");
+    assert.ok(result.body.sourceYears.includes(2025), "batch lookup continues to search earlier season files");
+    assert.ok(!result.body.sourceYears.includes(2027), "the selected destination season is excluded from cross-season profile lookup");
+    const futureMatch = result.body.results.find(item => item.name === "Future Season Rider");
+    assert.equal(futureMatch.found, true, "a rider found only in a later season is available for current-season profile restoration");
+    assert.equal(futureMatch.sourceYear, 2029, "later-season matches report their source season");
+    assert.equal(futureMatch.athlete.raceTeam, "Future Factory Team", "later-season profile details are supplied to the batch editor");
 
     result = await api(baseUrl, "/api/state?year=2026", {}, cookie);
     assert.equal(result.response.status, 200);
@@ -507,7 +539,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
     // Separate save files are the only league-data JSON persistence destinations.
     const seasonFiles = [...fakeGithub.files.keys()].filter(file => /^league-data\/seasons\/\d{4}\.json$/.test(file)).sort();
-    assert.deepEqual(seasonFiles, ["league-data/seasons/2021.json", "league-data/seasons/2024.json", "league-data/seasons/2025.json", "league-data/seasons/2026.json", "league-data/seasons/2027.json", "league-data/seasons/2028.json"]);
+    assert.deepEqual(seasonFiles, ["league-data/seasons/2021.json", "league-data/seasons/2024.json", "league-data/seasons/2025.json", "league-data/seasons/2026.json", "league-data/seasons/2027.json", "league-data/seasons/2028.json", "league-data/seasons/2029.json"]);
     console.log("Historical season integration tests passed: per-year GitHub files, workspace-to-archive normalization, commissioner-only archived season editing/scoring, isolated rider edits, all-series and series-scoped athlete/schedule transfers with preservation of other series, event-round averages, public history for every archived season, and archive/new-season reset behavior.");
   } finally {
     child.kill("SIGTERM");

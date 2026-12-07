@@ -89,6 +89,14 @@ async function testGithubBackupRoundTrip() {
     if (url.pathname === "/repos/test-owner/test-league/git/ref/heads/main" && method === "GET") {
       return branchExists ? response(200, { ref: "refs/heads/main", object: { sha: "branch-sha" } }) : response(404, { message: "Not Found" });
     }
+    if (url.pathname === "/repos/test-owner/test-league/contents/league-data/seasons" && method === "GET") {
+      return response(200, [
+        { name: "2024.json", path: "league-data/seasons/2024.json", type: "file", size: 120 },
+        { name: "2029.json", path: "league-data/seasons/2029.json", type: "file", size: 240 },
+        { name: "notes.txt", path: "league-data/seasons/notes.txt", type: "file", size: 12 },
+        { name: "nested", path: "league-data/seasons/nested", type: "dir", size: 0 }
+      ]);
+    }
     if (url.pathname.startsWith("/repos/test-owner/test-league/contents/") && url.pathname.endsWith(".json") && method === "GET") {
       if (!storedContent) return response(404, { message: "Not Found" });
       return response(200, {
@@ -142,6 +150,10 @@ async function testGithubBackupRoundTrip() {
     const loaded = await github.getLatestLeagueData();
     assert.equal(loaded.found, true);
     assert.deepEqual(loaded.data, initial);
+
+    const seasonDirectory = await github.listDirectory("league-data/seasons");
+    assert.equal(seasonDirectory.found, true, "GitHub storage can list the available season directory");
+    assert.deepEqual(seasonDirectory.entries.map(entry => entry.name), ["2024.json", "2029.json", "notes.txt", "nested"], "directory listing exposes the entries needed to discover both older and newer season files");
 
     const changed = {
       ...initial,

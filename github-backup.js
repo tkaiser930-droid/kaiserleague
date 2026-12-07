@@ -181,6 +181,32 @@ function createGithubBackup(root) {
     }
   }
 
+  async function listDirectory(dataPathOverride) {
+    if (!configured()) return { configured: false, found: false, entries: [], branchExists: false };
+    const dataPath = resolvedDataPath(dataPathOverride);
+    const branchInfo = await resolveBranch();
+    if (!branchInfo.branchExists) {
+      return { configured: true, found: false, entries: [], path: dataPath, branch: branchInfo.branch, branchExists: false };
+    }
+    let entries;
+    try {
+      entries = await api(repoApi(`/contents/${encodedDataPath(dataPath)}?ref=${encodeURIComponent(branchInfo.branch)}&per_page=1000`));
+    } catch (error) {
+      if (error.status === 404) {
+        return { configured: true, found: false, entries: [], path: dataPath, branch: branchInfo.branch, branchExists: true };
+      }
+      throw error;
+    }
+    if (!Array.isArray(entries)) {
+      const receivedType = entries?.type || typeof entries;
+      throw new Error(`GitHub did not return a directory listing for ${dataPath} (received ${receivedType}).`);
+    }
+    return {
+      configured: true, found: true, path: dataPath, branch: branchInfo.branch, branchExists: true,
+      entries: entries.map(entry => ({ name: String(entry?.name || ""), path: String(entry?.path || ""), type: String(entry?.type || ""), size: Number(entry?.size || 0) }))
+    };
+  }
+
   async function getJsonFile(dataPathOverride) {
     if (!configured()) return { configured: false, found: false, data: null, savedAt: 0, sha: null, commit: null, branchExists: false };
     const dataPath = resolvedDataPath(dataPathOverride);
@@ -381,6 +407,7 @@ function createGithubBackup(root) {
     isAutoEnabled: () => { try { return configured(); } catch { return false; } },
     authorize,
     getJsonFile,
+    listDirectory,
     saveJsonFile,
     getLatestLeagueData,
     saveLeagueData,

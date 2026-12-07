@@ -17,7 +17,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-batch-historical-auto-merge-20261207j";
+const BUILD_ID = "kf-batch-all-seasons-athlete-lookup-20261207k";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -924,17 +924,29 @@ async function handleApi(req, res, url) {
     await ensureGithubReady();
     const body = await readBody(req);
     const year = Number(body.year || activeYear);
-    if (!validYear(year)) throw new Error("Choose a valid destination season before searching previous seasons.");
+    if (!validYear(year)) throw new Error("Choose a valid destination season before searching other seasons.");
     requireYearAccess(req, year);
     const riders = Array.isArray(body.riders) ? body.riders.slice(0, 100) : [];
-    if (!riders.length) throw new Error("No result riders were supplied for historical lookup.");
+    if (!riders.length) throw new Error("No result riders were supplied for cross-season lookup.");
     const requests = riders.map((rider, index) => ({
       index, name: String(rider?.name || "").trim().slice(0, 100),
       number: String(rider?.number || "").trim().slice(0, 16), division: String(rider?.division || "").trim().slice(0, 40)
     }));
     const wantedNames = new Set(requests.map(row => normalizeBatchHistoryName(row.name)).filter(Boolean));
     const byName = new Map();
-    const sourceYears = Array.from({ length: Math.max(0, year - MIN_SEASON_YEAR) }, (_, index) => year - index - 1);
+    // Search every season file that exists in the configured GitHub season
+    // directory, not only years earlier than the selected destination. This
+    // allows current-season imports to reuse a rider profile from a later
+    // workspace or a newer season. The selected destination itself is omitted
+    // because its athletes were already checked by the normal client-side match.
+    const indexedYears = Object.keys(seasonIndex.seasons || {}).map(Number).filter(validYear);
+    const directory = await githubBackup.listDirectory(SEASON_DIRECTORY);
+    const directoryYears = (directory.entries || []).filter(entry => entry.type === "file")
+      .map(entry => String(entry.name || "").match(/^(\d{4})\.json$/))
+      .filter(Boolean).map(match => Number(match[1])).filter(validYear);
+    const sourceYears = [...new Set([...indexedYears, ...directoryYears, activeYear])]
+      .filter(sourceYear => validYear(sourceYear) && sourceYear !== year)
+      .sort((a, b) => b - a);
     let nextYearIndex = 0;
     const worker = async () => {
       while (true) {
@@ -956,7 +968,7 @@ async function handleApi(req, res, url) {
       const resolved = resolveBatchHistoryCandidate(byName.get(normalizeBatchHistoryName(request.name)) || [], request);
       return { index: request.index, name: request.name, division: request.division, ...resolved };
     });
-    return send(res, 200, { ok: true, year, sourceYearsScanned: sourceYears.length, results });
+    return send(res, 200, { ok: true, year, sourceYearsScanned: sourceYears.length, sourceYears, results });
   }
 
   if (url.pathname === "/api/commissioner/team-research" && req.method === "POST") {
