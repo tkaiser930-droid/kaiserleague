@@ -268,7 +268,7 @@ Large scoring save request fix (kf-github-status-consistency-20261123e)
 - Normal saves remain awaited, serialized, retried, and retained in the browser copy if the request fails.
 - Added a regression test that sends a score payload larger than 64 KiB and asserts keepalive is not enabled.
 
-Projected Draft Pick tab (kf-draft-team-number-colors-20261123b)
+Projected Draft Pick tab (kf-batch-storage-status-consistency-20261207l)
 - Added a second Draft page tab titled “Projected Draft Pick”; the existing draft room workflow remains under the “Draft” tab.
 - The shared draft-room selector drives both tabs for SMX, Triple Crown Series, MXGP, MotoGP, and F1.
 - Added a public aggregate endpoint that ranks current athletes by career average points per round in their draft-eligible primary class, using active and archived season files.
@@ -276,7 +276,7 @@ Projected Draft Pick tab (kf-draft-team-number-colors-20261123b)
 - The projected table shows Projected Pick Number, Athlete, and Average Points / Round, ordered by average descending. Ties are resolved by rounds scored, total points, then athlete name.
 - The endpoint returns only public athlete identity fields and scoring aggregates; it does not expose team owners, passwords, rosters, or archived workspaces.
 
-F1 / MotoGP draft number-plate team-color correction (kf-draft-team-number-colors-20261123b)
+F1 / MotoGP draft number-plate team-color correction (kf-batch-storage-status-consistency-20261207l)
 - F1 and MotoGP number plates now use only the rider's race-team palette (team number/accent/primary color) on the black plate background; manufacturer colors are never used as a fallback for these two series.
 - Unknown or unmatched team labels use a neutral plate ink rather than incorrectly borrowing the manufacturer color.
 - Expanded race-team name resolution for sponsor prefixes and series suffixes, including Oracle Red Bull Racing, Visa Cash App Racing Bulls, Mercedes-AMG Petronas, and common MotoGP factory/satellite team names.
@@ -527,4 +527,10 @@ F1 CSV driver-number and bonus-header compatibility (2026-12-05)
 - Build ID: kf-batch-cross-season-rider-restore-20261206h.
 
 
-Build kf-batch-historical-auto-merge-20261207j — Historical batch matches are now added automatically through the same Apply Rider Data action used for new and current-season athletes. The editable result row supplies the current rider name, division-specific number, hometown, race team, and manufacturer; the matched previous-season profile fills missing details and preserves other series affiliations and numbers. No separate Edit Rider form or per-rider restore action is required. Historical matches start selected by default; after applying, the new profile is rematched as a normal current-season athlete for scoring-position loading and future batch updates. Multiple rows for the same rider converge on one destination-season profile, while ambiguous cross-season matches remain blocked for review. Prior-season points/scores, roster ownership, draft history, trades, and season-specific championship / points-leader flags are not copied. Full `npm run check` passes; the optional MotoGP PDF integration test is skipped locally when `pdfjs-dist` is not installed.
+Build kf-batch-storage-status-consistency-20261207l — Historical batch matches are now added automatically through the same Apply Rider Data action used for new and current-season athletes. The editable result row supplies the current rider name, division-specific number, hometown, race team, and manufacturer; the matched previous-season profile fills missing details and preserves other series affiliations and numbers. No separate Edit Rider form or per-rider restore action is required. Historical matches start selected by default; after applying, the new profile is rematched as a normal current-season athlete for scoring-position loading and future batch updates. Multiple rows for the same rider converge on one destination-season profile, while ambiguous cross-season matches remain blocked for review. Prior-season points/scores, roster ownership, draft history, trades, and season-specific championship / points-leader flags are not copied. Full `npm run check` passes; the optional MotoGP PDF integration test is skipped locally when `pdfjs-dist` is not installed.
+
+
+Storage status build synchronization fix (kf-batch-storage-status-consistency-20261207l)
+- Synchronized the Node.js BUILD_ID, bootstrap.js GitHub-status gate, app.js Data & Backup status gate, health-check guidance, and HTML/app script cache-busters.
+- Both storage status surfaces now accept the same exact deployed build identifier.
+- Added regression assertions to prevent server/client build identifier drift.
