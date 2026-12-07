@@ -515,3 +515,13 @@ F1 CSV driver-number and bonus-header compatibility (2026-12-05)
 - Existing Supercross heat / Triple Crown race markers, Motocross qualifier flow, and F1 / MotoGP imports remain separate.
 - Build ID: kf-smx-main-event-csv-bonuses-20261206a.
 - Validation: `npm run check` passed; the optional MotoGP PDF integration test was skipped locally because `pdfjs-dist` is installed by deployment.
+
+
+2026-12-06 — Batch results import: previous-season athlete lookup
+- Before classifying missing current-season riders as new athletes, the batch results tool now searches previous season JSON files from 2010 through the season before the selected destination year.
+- Historical lookup is served by a commissioner-authenticated endpoint and returns only rider profile fields needed to restore athletes; it does not expose or copy prior-season points, scores, fantasy-team ownership, roster assignments, draft data, trades or schedule.
+- A historical match is shown with its source season and can be added to the selected season using a new destination-season athlete ID. The result import's current number, team and manufacturer take precedence; prior series affiliations and their recorded numbers, hometown, nationality and manufacturer/team details are used as profile fallbacks.
+- Season-specific points-leader and championship flags are reset rather than carried forward. Historical team-roster memberships are never copied.
+- Exact normalized rider names are used across seasons; the current season profile takes priority, the newest prior-season profile is preferred, and duplicate same-name profiles are disambiguated with division/number or held for manual resolution. Failed historical lookup blocks unmatched rider creation to avoid duplicates.
+- Added regression tests for cross-season search, changed numbers, latest-season preference, duplicate-name safety, restored profile contents, and protection against copying points/championship/roster data.
+- Build ID: kf-batch-cross-season-rider-restore-20261206h.
