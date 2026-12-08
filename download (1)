@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.DS_Store
+# Never commit browser-exported or accidental local server league-data files.
+data/
+league-data.json

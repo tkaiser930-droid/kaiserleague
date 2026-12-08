@@ -1,0 +1,81 @@
+REGIONAL / SUBDIVISION FLAG SOURCE
+
+Regional subdivision flag images are rendered using the ISO 3166-2 Flags project by amckenna41.
+Project: https://github.com/amckenna41/iso3166-flags
+Stylesheet: https://cdn.jsdelivr.net/gh/amckenna41/iso3166-flags@main/css/iso3166-2.min.css
+License: MIT (see the upstream project repository for the license text).
+
+The stylesheet is loaded online from jsDelivr. An internet connection is required for
+regional flag images to appear. Country flags continue to use the site's existing emoji
+flag rendering. The regional flag is placed beside the country flag and before the race
+number in athlete tables; scheduled-event country cells show it beside the country flag.
+
+The save contains several region codes for which the chosen ISO flag collection does not provide a sufficiently reliable standalone regional flag. The country flag is retained for these codes rather than substituting unrelated artwork:
+MC-MC (Monaco), NZ-HKB (Hawke's Bay), QA-ZA (Al Daayen), SG-01 (Central Singapore), and TR-03 (Afyonkarahisar).
+Hawke's Bay Regional Council branding is not treated as a regional flag. Available vexillology references identify other district/civic flags in the area but do not establish a Hawke's Bay regional flag. The Council's logo is protected organizational branding, not a regional flag.
+
+The following Italian regional flags and the flag of Beltinci (SI-02) are supplied by
+Wikimedia Commons because they are not in the ISO 3166-2 CSS collection:
+- Lazio: https://commons.wikimedia.org/wiki/File:Flag_of_Lazio.svg (public domain)
+- Lombardy: https://commons.wikimedia.org/wiki/File:Flag_of_Lombardy.svg
+- Marche: https://commons.wikimedia.org/wiki/File:Flag_of_Marche.svg
+- Piedmont: https://commons.wikimedia.org/wiki/File:Flag_of_Piedmont.svg (public domain)
+- Sardinia: https://commons.wikimedia.org/wiki/File:Flag_of_Sardinia.svg (GFDL)
+- Sicily: https://commons.wikimedia.org/wiki/File:Flag_of_Sicily.svg
+- Trentino-South Tyrol: https://commons.wikimedia.org/wiki/File:Flag_of_Trentino-South_Tyrol.svg
+- Tuscany: https://commons.wikimedia.org/wiki/File:Flag_of_Tuscany.svg
+- Beltinci: https://commons.wikimedia.org/wiki/File:Flag_of_Beltinci.svg (public domain)
+
+The Commons file pages contain the applicable attribution and license details. These
+images are loaded from Wikimedia's image host. The app maps the save's non-ISO aliases
+to corresponding subdivision assets where possible (including Buenos Aires, Baku,
+and Budapest).
+
+
+MANUAL FLAG OVERRIDES ADDED 2026-11-08
+
+The following nine regions use direct Wikimedia Commons SVG file redirects instead
+of the upstream generated CSS flag classes. The existing ISO subdivision codes and
+country/sub-region display order are unchanged.
+
+- US-FL Florida: https://commons.wikimedia.org/wiki/File:Flag_of_Florida.svg (public domain; Florida government work)
+- ES-CT Catalonia: https://commons.wikimedia.org/wiki/File:Flag_of_Catalonia.svg (public domain; simple traditional Senyera design)
+- DE-TH Thuringia: https://commons.wikimedia.org/wiki/File:Flag_of_Thuringia_(state).svg (public domain official state flag)
+- AU-VIC Victoria: https://commons.wikimedia.org/wiki/File:Flag_of_Victoria_(Australia).svg (public domain original design)
+- US-OR Oregon: https://commons.wikimedia.org/wiki/File:Flag_of_Oregon.svg (public domain)
+- US-MI Michigan: https://commons.wikimedia.org/wiki/File:Flag_of_Michigan.svg (public domain in the United States)
+- MX-JAL Jalisco: https://commons.wikimedia.org/wiki/File:Flag_of_Jalisco.svg (public domain under Mexican federal copyright law; official state flag)
+- BE-VLI Limburg (Belgium): https://commons.wikimedia.org/wiki/File:Flag_of_Limburg_(Belgium).svg (public domain provincial flag; note Commons file page's warning against advertising use)
+- US-TN Tennessee: https://commons.wikimedia.org/wiki/File:Flag_of_Tennessee.svg (CC0 / public domain dedication)
+
+The image files are requested from Wikimedia Commons at runtime; an internet connection
+is required for these nine overrides to display. All other subdivision flags continue
+to use the ISO 3166-2 flag CSS collection.
+
+
+ADDITIONAL REGIONAL SYMBOLS AND ESTONIA COUNTIES ADDED 2026-11-08
+
+The following entries use direct image URLs. Their labels distinguish flags from emblems where the source does not identify a standalone flag:
+
+- IT-EMR Emilia-Romagna: https://commons.wikimedia.org/wiki/File:Flag_of_Emilia-Romagna_(de_facto).svg. This is a de-facto/readapted regional flag, not a formally legislated flag. Commons records CC BY-SA 4.0; attribution and share-alike terms apply.
+- SA-02 Makkah al-Mukarramah: https://commons.wikimedia.org/wiki/File:Flag_of_Mecca.svg. This is an earlier documented flag design for the city of Mecca, based on CRW Flags; Commons describes the simple geometry as public domain. FOTW records newer province-flag variations in 2026, but the reference page does not provide a stable direct standalone artwork URL for those variations: https://crwflags.com/FOTW/FLAGS/sa-mecca.html. The app therefore uses the earlier documented flag and identifies it as such in its accessible label.
+- CN-SH Shanghai: https://english.shanghai.gov.cn/en-Overview/20231207/01cbe27be70842f1877b061df3f7eed3.html. The graphic is the Shanghai municipal emblem. It is an official city symbol and can appear on flags at major events, but it is not presented here as a permanent standalone city flag.
+- TR-07 Antalya: https://crwflags.com/Fotw/flags/tr-07.html documents the provincial flag as white with the governorate emblem. The emblem image is from https://www.anfasfoodproduct.com/assets/img/destekleyenler/antalya_valilik_logo_2024.png.
+- TR-34 Istanbul: https://crwflags.com/Fotw/flags/tr-34.html documents the provincial flag as white with the governorate emblem. The mark used in the app represents the T.C. Istanbul Valiliği / Governorate emblem.
+- NZ-HKB Hawke's Bay: added a local, original simplified flag illustration using the black-and-white provincial colours and gold rising hawk described in the Hastings District Council's official heraldic page. The Council describes the gold hawk as an emblem from Lord Hawke's arms, whose name the province bears. This is a stylized implementation of that heraldic description, not a reproduction of the Council's full Achievement of Arms or a claim that Hawke's Bay has a separately adopted modern regional flag. Source: https://www.hastingsdc.govt.nz/our-council/about/coat-of-arms/
+
+Estonia (EE) now has all 15 traditional/reference counties in the region selector: Harju, Hiiu, Ida-Viru, Jõgeva, Järva, Lääne, Lääne-Viru, Põlva, Pärnu, Rapla, Saare, Tartu, Valga, Viljandi, and Võru. These use the county reference codes EE-37, EE-39, EE-45, EE-50, EE-52, EE-56, EE-60, EE-64, EE-68, EE-71, EE-74, EE-79, EE-81, EE-84, and EE-87. Note that Estonia's first-order administrative divisions following the 2016 reform are 79 municipalities; counties remain widely used for reference and are included here as requested. Source: UK PCGN Estonia Toponymic Factfile (January 2024), https://assets.publishing.service.gov.uk/media/65c23aac688c390013334c51/Estonia_Factfile_Jan_2024.pdf.
+
+The new emblems/flags are rendered in the existing regional flag slot beside the country flag. Image hosting remains external, so an internet connection is required.
+
+
+HAWKE'S BAY REGIONAL DESIGN UPDATE
+
+The NZ-HKB region now uses the local asset assets/flags/nz-hkb-gold-hawk.svg. It depicts a black field, two white horizontal bars, and a simplified original gold hawk silhouette, reflecting the provincial colours and heraldic hawk described by Hastings District Council. The artwork is a simplified interpretation created for this site, not a copy of the Council's copyrighted full Achievement of Arms. Country flag remains first, followed by this regional design, followed by the athlete/event number where applicable.
+
+Afyonkarahisar (TR-03) and Antalya (TR-07) provincial flags
+- Both are shown as white flags with the respective provincial Governorate emblem centred. Flags of the World documents this form for Afyonkarahisar and Antalya.
+- Local SVG assets `assets/flags/tr-03-afyonkarahisar-governorate.svg` and `assets/flags/tr-07-antalya-governorate.svg` are simplified vector interpretations of the current Governorate emblems on the documented white flag field. They are local, so rendering does not depend on third-party image hosts.
+- Afyonkarahisar flag description and emblem explanation: Flags of the World, https://www.crwflags.com/fotw/flags/tr-03.html (flag described as white with province emblem; image by Tomislav Šipek, 1 Jan 2018). Current Governorate logo visual reference: https://mersem.org.tr/uploads/logo_3807-470251586.png.
+- Antalya flag description: Flags of the World, https://crwflags.com/fotw/flags/tr-07.html (flag described as white with provincial emblem; image by Jens Pattke, 16 Oct 2012). Current Governorate seal visual reference: https://www.anfasfoodproduct.com/assets/img/destekleyenler/antalya_valilik_logo_2024.png.
+- These SVGs are simplified redraws for small-flag display and are not photographic reproductions of the historic flag images.
