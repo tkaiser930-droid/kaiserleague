@@ -70,7 +70,9 @@ const context = {
   normalizeNumber: value => String(value ?? "").trim(),
   uid: (() => { let value = 0; return () => `new-${++value}`; })(),
   SERIES: ["250", "450", "MXGP", "MX2", "CAN 250", "CAN 450", "F1", "MotoGP"],
-  MXON_SUB_SERIES: ["MXON MXGP", "MXON MX2", "MXON Open"]
+  MXON_SUB_SERIES: ["MXON MXGP", "MXON MX2", "MXON Open"],
+  PRIMARY_SERIES_OPTIONS: ["250", "450", "MXGP", "MX2", "CAN 250", "CAN 450", "F1", "MotoGP", "MXON MXGP", "MXON MX2", "MXON Open"],
+  isMXONDivision: value => ["MXON MXGP", "MXON MX2", "MXON Open"].includes(String(value || "").trim())
 };
 context.currentAthletes = [
   { id: "rider-1", name: "Rider One", number: "5", primarySeries: "250", class: "250", secondarySeries: ["450"], secondaryNumbers: { "450": "105" }, raceTeam: "Old Team" },
@@ -80,7 +82,7 @@ context.currentAthletes = [
 ];
 const helpers = app.slice(app.indexOf("function batchResultDivision("), app.indexOf("function renderBatchSeasonResultsTools("));
 assert(helpers.includes("function batchResultDivision") && helpers.includes("function batchResultAthleteMatch"), "batch matching helper source is available");
-vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch; globalThis.batchResultRowSelected=batchResultRowSelected; globalThis.batchRowPointsLeader=batchRowPointsLeader; globalThis.buildBatchAthleteProfile=buildBatchAthleteProfile;`, context);
+vm.runInNewContext(`${helpers}; globalThis.batchResultDivision=batchResultDivision; globalThis.batchResultAthleteMatch=batchResultAthleteMatch; globalThis.batchResultRowSelected=batchResultRowSelected; globalThis.batchRowPointsLeader=batchRowPointsLeader; globalThis.buildBatchAthleteProfile=buildBatchAthleteProfile; globalThis.batchPrimarySeriesForDivision=batchPrimarySeriesForDivision; globalThis.primarySeriesProfileForImportedResult=primarySeriesProfileForImportedResult;`, context);
 assert.equal(context.batchResultRowSelected({}, { state: "create" }), true, "eligible new riders start selected for the existing one-click batch workflow");
 assert.equal(context.batchResultRowSelected({}, { state: "update" }), true, "eligible existing riders start selected by default");
 assert.equal(context.batchResultRowSelected({}, { state: "restore" }), true, "riders found in another available season start selected for automatic addition into the selected season");
@@ -131,9 +133,23 @@ const nonLeaderProfile = context.buildBatchAthleteProfile({ name: "New Non Leade
 assert.equal(nonLeaderProfile.pointsLeader, false, "new profiles default to not being the current points leader unless toggled on");
 assert.equal(restoredProfile.reigningSMXChampion, false, "season-specific championship status is not copied from another season");
 const mxonProfile = context.buildBatchAthleteProfile({ name: "MXON Rider", number: "5", division: "MXON MXGP", history: { name: "MXON Rider", number: "5", primarySeries: "MXGP", secondarySeries: ["450"], secondaryNumbers: { "450": "104" } } });
-assert.equal(mxonProfile.primarySeries, "MXGP", "an MXON-only import preserves the rider’s normal MXGP primary series");
-assert(mxonProfile.secondarySeries.includes("MXON MXGP"), "an MXON division is added as a secondary affiliation");
-assert.equal(mxonProfile.secondaryNumbers["MXON MXGP"], "5", "the current MXON result number is stored specifically for the MXON division");
+assert.equal(mxonProfile.primarySeries, "MXON MXGP", "an MXON result makes MXON MXGP the primary rider class");
+assert(mxonProfile.secondarySeries.includes("MXGP"), "the historical regular MXGP class is retained as a secondary affiliation");
+assert(mxonProfile.secondarySeries.includes("450"), "other historical affiliations remain secondary when MXON becomes primary");
+assert.equal(mxonProfile.number, "5", "the current MXON result number becomes the primary number");
+assert.equal(mxonProfile.secondaryNumbers["MXGP"], "5", "the historical primary MXGP number is preserved as a secondary number");
+const legacyMXONProfile = context.buildBatchAthleteProfile({ name: "Legacy MXON Rider", number: "14", division: "250", history: { name: "Legacy MXON Rider", number: "14", primarySeries: "MXGP", class: "MXGP", secondarySeries: ["450"], secondaryNumbers: { "450": "104" }, legacyPrimarySeries: "MXON MXGP" } });
+assert.equal(legacyMXONProfile.primarySeries, "MXON MXGP", "historical restoration recovers an MXON primary stored in the legacyPrimarySeries migration field");
+assert(legacyMXONProfile.secondarySeries.includes("MXGP") && legacyMXONProfile.secondarySeries.includes("450"), "historical restoration keeps promoted and secondary regular classes");
+assert.equal(context.batchPrimarySeriesForDivision("MXON MX2", "MX2"), "MXON MX2", "MXON MX2 is the primary class even when a historical MX2 primary exists");
+assert.equal(context.batchPrimarySeriesForDivision("MXON Open", "450"), "MXON Open", "MXON Open is a supported primary class");
+assert.equal(context.batchPrimarySeriesForDivision("250", "MXON MXGP"), "MXON MXGP", "a historical MXON primary class is retained when a later regular-series result is imported");
+const promotedExisting = context.primarySeriesProfileForImportedResult({ id: "rider-2", name: "Rider Two", number: "19", primarySeries: "MX2", class: "MX2", secondarySeries: ["250"], secondaryNumbers: { "250": "109" } }, "MXON MX2", "84");
+assert.equal(promotedExisting.primarySeries, "MXON MX2", "an existing rider is promoted from a regular class when an MXON result is applied");
+assert.equal(promotedExisting.number, "84", "the imported MXON number becomes the rider’s main number after promotion");
+assert(promotedExisting.secondarySeries.includes("MX2") && promotedExisting.secondarySeries.includes("250"), "the old primary and other secondary classes are preserved");
+assert.equal(promotedExisting.secondaryNumbers["MX2"], "19", "the old primary number is retained under its former class");
+assert.equal(promotedExisting.secondaryNumbers["250"], "109", "existing secondary numbers survive MXON promotion");
 result = context.batchResultAthleteMatch({ name: "Unavailable Rider", number: "8", batchHistoricalLookupName: "unavailablerider", batchHistoricalLookupUnavailable: true });
 assert.equal(result.state, "conflict", "a failed all-season lookup blocks creating a potentially duplicate rider");
 result = context.batchResultAthleteMatch({ name: "Rider One", number: "8", batchHistoricalLookupUnavailable: true });

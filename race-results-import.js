@@ -421,6 +421,24 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     ? (isF1SprintCsv ? (sprintFastestQualifierIndex >= 0 ? sprintFastestQualifierIndex : genericFastestQualifierIndex)
       : (raceFastestQualifierIndex >= 0 ? raceFastestQualifierIndex : genericFastestQualifierIndex))
     : findColumn(headers, [/^(?:race)?(?:fastestqualifier|fastqualifier|qualifier|qualifyingwinner)$/]);
+  // MXON qualifying CSVs identify the top three nations with separate
+  // nation_first_qualifier / nation_second_qualifier / nation_third_qualifier
+  // marker columns. These map to the dedicated MXON qualifying bonus keys,
+  // not the individual fastest-qualifier bonus.
+  const mxonNationQualifyingColumns = [
+    { normalized: "nationfirstqualifier", nationPlace: 1, bonusKey: "nationFirstQualifying", bonusLabel: "Nation 1st Qualifying", bonusPoints: 3 },
+    { normalized: "nationsecondqualifier", nationPlace: 2, bonusKey: "nationSecondQualifying", bonusLabel: "Nation 2nd Qualifying", bonusPoints: 2 },
+    { normalized: "nationthirdqualifier", nationPlace: 3, bonusKey: "nationThirdQualifying", bonusLabel: "Nation 3rd Qualifying", bonusPoints: 1 }
+  ].map(definition => ({ ...definition, index: normalizedColumns.find(column => column.normalized === definition.normalized)?.index ?? -1 }))
+    .filter(column => column.index >= 0);
+  // MXON moto CSVs use the shorter nation_first / nation_second / nation_third
+  // markers for the overall nation standings bonus awarded in each moto.
+  const mxonNationRaceColumns = [
+    { normalized: "nationfirst", nationPlace: 1, bonusKey: "nationFirst", bonusLabel: "Nation 1st", bonusPoints: 10 },
+    { normalized: "nationsecond", nationPlace: 2, bonusKey: "nationSecond", bonusLabel: "Nation 2nd", bonusPoints: 5 },
+    { normalized: "nationthird", nationPlace: 3, bonusKey: "nationThird", bonusLabel: "Nation 3rd", bonusPoints: 3 }
+  ].map(definition => ({ ...definition, index: normalizedColumns.find(column => column.normalized === definition.normalized)?.index ?? -1 }))
+    .filter(column => column.index >= 0);
   const fastestLapIndex = options.series === "F1"
     ? (isF1SprintCsv ? (sprintFastestLapIndex >= 0 ? sprintFastestLapIndex : genericFastestLapIndex)
       : (raceFastestLapIndex >= 0 ? raceFastestLapIndex : genericFastestLapIndex))
@@ -433,6 +451,8 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
   const raceFastestLaps = [];
   const motoWinners = [];
   const motoFastestLaps = [];
+  const nationQualifyingAwards = [];
+  const nationRaceAwards = [];
 
   for (let sourceOrder = 0; sourceOrder < rawRows.length - headerIndex - 1; sourceOrder++) {
     const cells = rawRows[headerIndex + 1 + sourceOrder] || [];
@@ -454,6 +474,34 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     }
     if (fastestLapIndex >= 0 && csvFlagIsSet(cells[fastestLapIndex])) {
       fastestLaps.push({ name: rider.name, number: rider.number, position: rider.position });
+    }
+    if (options.series === "MXON") {
+      for (const column of mxonNationQualifyingColumns) {
+        if (csvFlagIsSet(cells[column.index])) {
+          nationQualifyingAwards.push({
+            name: rider.name,
+            number: rider.number,
+            position: rider.position,
+            nationPlace: column.nationPlace,
+            bonusKey: column.bonusKey,
+            bonusLabel: column.bonusLabel,
+            bonusPoints: column.bonusPoints
+          });
+        }
+      }
+      for (const column of mxonNationRaceColumns) {
+        if (csvFlagIsSet(cells[column.index])) {
+          nationRaceAwards.push({
+            name: rider.name,
+            number: rider.number,
+            position: rider.position,
+            nationPlace: column.nationPlace,
+            bonusKey: column.bonusKey,
+            bonusLabel: column.bonusLabel,
+            bonusPoints: column.bonusPoints
+          });
+        }
+      }
     }
     for (const column of raceWinnerColumns) {
       if (csvFlagIsSet(cells[column.index])) {
@@ -493,7 +541,9 @@ function parseCsv(csv, sourceTitle = "Official CSV results", options = {}) {
     raceWinners,
     raceFastestLaps,
     motoWinners,
-    motoFastestLaps
+    motoFastestLaps,
+    nationQualifyingAwards,
+    nationRaceAwards
   };
 }
 
