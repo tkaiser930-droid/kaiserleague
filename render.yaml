@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: kaiser-family-fantasy-smx
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPOSITORY
+        value: tkaiser930-droid/LeagueSave
+      - key: GITHUB_BACKUP_PASSWORD
+        sync: false
+      - key: GITHUB_BRANCH
+        value: ""
+      - key: GITHUB_DATA_PATH
+        value: league-data/league-data.json
+      - key: GITHUB_SEASON_DIRECTORY
+        value: league-data/seasons
+      - key: GITHUB_SEASON_INDEX_PATH
+        value: league-data/season-index.json
+      - key: KF_ACTIVE_SEASON
+        value: "2027"
+      - key: COMMISSIONER_PASSWORD
+        sync: false
+      - key: COMMISSIONER_SESSION_SECRET
+        sync: false
