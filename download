@@ -1,8 +1,0 @@
-.git
-.gitignore
-node_modules
-.env
-.DS_Store
-# Do not bake local league data into container images.
-data/
-league-data.json
