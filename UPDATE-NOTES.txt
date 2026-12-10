@@ -1,3 +1,15 @@
+Performance optimization for large season files (2026-12-08)
+
+- Ordinary public pages now request season state without downloading the full `kaiserFantasyScores` ledger. The Node API supplies compact team and athlete point summaries instead.
+- Full scoring history is fetched on demand for Commissioner scoring/history and when a team owner opens detailed team scoring.
+- Public team totals, series totals, athlete season points, and top-undrafted scoring use pre-aggregated summaries or one-pass in-memory indexes instead of repeated full-ledger scans.
+- Background refreshes compare the compact score summary and download the full ledger only when a previously loaded scoring view has newer results.
+- Large JSON API responses negotiate gzip compression.
+- The 2026 GitHub season file is not rewritten, trimmed, or deleted; historical results, points, bonuses, scoring-time number plates, and backups remain intact. The optimization reduces normal page transfers and repeated browser processing rather than removing saved records.
+- Added regression coverage for deferred scores, summary totals, on-demand history loading, and live updates without repeated full-ledger downloads. Full `npm run check` passes; the optional MotoGP PDF integration test is skipped locally when `pdfjs-dist` is not installed.
+
+Build ID: kf-perf-lazy-scores-20261208b
+
 Series-specific roster lock update (2026-12-06)
 
 Roster locks now apply only to the event series that has an active scheduled event. Team Management and the Trade Center remain accessible during event days. Add/drop controls and trade selections are disabled only for athletes affiliated with an active series; movements in other series remain available. Trade submissions and acceptances recheck the active schedule, while rejecting a proposal remains available. Multi-series athletes are protected if any affiliated series is active. The tests cover F1-only, SMX, Triple Crown Series, MXGP, MotoGP and MXON mapping.
@@ -557,14 +569,14 @@ Current Points Leader control in batch rider updates (kf-batch-points-leader-tog
 - Reversed within-event session order so later sessions display first: Moto 2 before Moto 1; F1/MotoGP Grand Prix before Sprint; MXGP Moto 2, Moto 1, then Qualifying Race; MXON Moto 3, Moto 2, Moto 1, then qualifying races.
 - Triple Crown Series legacy Race 2/Race 1 records display as Moto 2/Moto 1 and sort in that order.
 - Applied the same ordering in browser athlete profiles and the public athlete-history API.
-- Build ID: kf-mxon-qualifying-csv-bonuses-20261207s.
+- Build ID: kf-perf-lazy-scores-20261208b.
 
 2026-12-07 — MotoGP team-brand refinements
 - Pertamina Enduro VR46 Racing Team now uses neon yellow (#EFFF00) as its sole team/banner color. Accent and number colors are also neon yellow, with dark ink for contrast.
 - Historical athlete result color strips and selected-athlete banners override older saved black VR46 color snapshots so past results also display neon yellow.
 - MotoGP Red Bull KTM Factory Racing now uses the standard KTM manufacturer emblem in the selected-athlete history panel and athlete profile banner. The existing MotoGP KTM team banner color is preserved.
 - The MotoGP-only KTM logo rule does not affect Red Bull KTM Factory Racing in motocross or Red Bull KTM Tech3 in MotoGP.
-- Build ID: kf-mxon-qualifying-csv-bonuses-20261207s.
+- Build ID: kf-perf-lazy-scores-20261208b.
 
 
 MotoGP 22/24 rider field-size selection
@@ -573,10 +585,20 @@ MotoGP 22/24 rider field-size selection
 - Existing MotoGP Grand Prix and Sprint finish points are unchanged; places 23 and 24 score 0.
 - Existing fastest-qualifier (+3) and fastest-lap (+1) bonuses are unchanged.
 - Selected field size is saved with each scoring segment and restored when editing.
-- Build ID: kf-mxon-qualifying-csv-bonuses-20261207s.
+- Build ID: kf-perf-lazy-scores-20261208b.
 
-MXON qualifying CSV bonus import (build kf-mxon-qualifying-csv-bonuses-20261207s)
+MXON qualifying CSV bonus import (build kf-perf-lazy-scores-20261208b)
 - Parse nation_first_qualifier, nation_second_qualifier, and nation_third_qualifier CSV markers into the existing MXON qualifying Nation 1st (+3), Nation 2nd (+2), and Nation 3rd (+1) bonus controls.
 - Preview lists each detected nation's qualifying award and rider.
 - Loading an MXON qualifying CSV automatically checks the corresponding rider's nation bonus. The separate fastest_lap marker continues to preselect Fastest Lap (+1).
 - Other MXON sessions and other racing series do not receive the nation qualifying bonuses.
+
+COMMISSIONER PERFORMANCE UPDATE (December 9, 2026)
+-------------------------------------------------
+- Build ID: kf-perf-commissioner-paging-20261209a.
+- Kept the already-optimized public pages and extended lazy score-ledger loading to the Commissioner Dashboard.
+- Added 100-row pagination to Commissioner athlete, score-history, scored-event and historical-event tables.
+- Made Commissioner refreshes render only the visible tab; removed repeated season metadata requests from Historical Results pagination.
+- Optimized historical average/plate-summary aggregation and ensured archive confirmation loads full scoring counts before archive actions.
+- Archived new-season state is initialized without transferring its scoring ledger.
+- No existing 2026 scoring or historical data was modified.

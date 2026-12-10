@@ -44,6 +44,13 @@ SCHEDULE
 - Triple Crown Series schedule badge uses forest green. MXON uses blue.
 - Roster moves and trades lock only for athletes affiliated with an actively scheduled series; other series remain open.
 
+LARGE-SEASON PERFORMANCE
+- Ordinary public pages load athlete, team, trade, draft, and schedule data plus compact pre-aggregated team/athlete point summaries. They do not download the full scoring ledger on initial page load.
+- The complete scoring ledger is loaded only for Commissioner scoring/history and on demand when a team owner opens detailed scoring.
+- Public standings and athlete point totals use compact summaries; the server caches those summaries and invalidates them when scoring data changes.
+- Loaded scoring views check the summary version during refresh and fetch full history only when new scoring data exists. Large JSON API responses use gzip when supported.
+- The GitHub season JSON remains complete and unchanged by this optimization. No scoring records, historical results, or backup data are removed.
+
 GITHUB-ONLY STORAGE / RENDER DEPLOYMENT
 - GitHub is the only shared persistent store for league data. Default repository: tkaiser930-droid/LeagueSave. Each season is stored in league-data/seasons/YYYY.json, with league-data/season-index.json tracking active and archived years.
 - The Node server loads the active season from GitHub into memory at startup and commits each accepted change directly back to that season file. The former league-data/league-data.json path is used only for one-time migration if the active season file does not yet exist.
@@ -135,3 +142,14 @@ Archive Current Season saves the year snapshot, carries forward independent copi
 COMMISSIONER TABLE FILTERS
 --------------------------
 Commissioner > Athletes includes live search by athlete name, number, race team, manufacturer, country/region, series affiliation and owner, plus series and fantasy-owner dropdowns. Series filtering includes secondary-series affiliations. Commissioner > Schedule includes live search, series, event-type and year filters. The scheduled-event edit dropdown follows the same active filters. Clear Filters resets each section. These are view-only controls and do not alter or save league data.
+
+
+COMMISSIONER PERFORMANCE OPTIMIZATION (December 9, 2026)
+--------------------------------------------------------
+- The large scoring ledger is no longer downloaded when the Commissioner Dashboard first opens. The Athletes, Draft, Schedule and Data & Backup sections can be used without transferring the multi-megabyte scoring file.
+- The Scoring and Historical Results sections load the full ledger only when opened. The same in-memory copy is reused when switching between those sections, and cached derived views are rebuilt only when the underlying score array changes.
+- Commissioner athlete, scoring history, scored-event and historical-results tables render at most 100 rows at a time, with Previous / Next controls. Filtering remains available across the complete matching dataset.
+- Historical average grouping uses a single athlete index and a one-pass scoring-record aggregation; it no longer searches the entire athlete directory or sorts every rider's individual history group for each result.
+- Background refreshes render only the active Commissioner section instead of rebuilding hidden tables. Historical table pagination no longer reloads season metadata.
+- Season switches and the post-archive new-season state request compact state without downloading the new season's score ledger. Archive confirmation explicitly loads the prior season ledger first so its rider-result and round counts remain accurate.
+- No scoring records, historical results, bonuses, athlete data or season files are deleted or rewritten by these display/loading optimizations.

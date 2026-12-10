@@ -4,6 +4,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const zlib = require("zlib");
 const { URL } = require("url");
 const { createGithubBackup } = require("./github-backup");
 const { fetchOfficialResults } = require("./race-results-import");
@@ -17,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-mxon-qualifying-csv-bonuses-20261207s";
+const BUILD_ID = "kf-perf-commissioner-paging-20261209a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -45,6 +46,7 @@ let githubIndexSaveFailed = false;
 let githubAutoLastAt = "";
 let githubLastSync = { source: "not checked", at: "", message: "" };
 const publicHistoryCache = new Map();
+const scoreSummaryCache = new Map();
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -78,8 +80,18 @@ function emptyDatabase(year) {
   return { version: 1, seasonYear: target, archived: target < activeYear, state: emptyState(), keyUpdatedAt: {}, savedAt: 0 };
 }
 function send(res, status, data, type = "application/json; charset=utf-8", extraHeaders = {}) {
-  res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extraHeaders });
-  res.end(type.startsWith("application/json") ? JSON.stringify(data) : data);
+  const headers = { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extraHeaders };
+  let payload = type.startsWith("application/json") ? Buffer.from(JSON.stringify(data)) : (Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? "")));
+  // Large JSON season files compress very well. Negotiate gzip transparently so
+  // admin/history requests do not transfer the full multi-megabyte payload uncompressed.
+  if (type.startsWith("application/json") && payload.length >= 1024 && /\bgzip\b/i.test(String(res.req?.headers?.["accept-encoding"] || ""))) {
+    payload = zlib.gzipSync(payload, { level: 4 });
+    headers["Content-Encoding"] = "gzip";
+    headers["Vary"] = headers["Vary"] ? `${headers["Vary"]}, Accept-Encoding` : "Accept-Encoding";
+  }
+  headers["Content-Length"] = payload.length;
+  res.writeHead(status, headers);
+  res.end(payload);
 }
 function queueGithubOperation(operation) {
   const job = githubOperationQueue.then(operation);
@@ -251,6 +263,7 @@ async function saveSeasonDatabase(year, database, message = "Kaiser Family Fanta
     throw error;
   }
   seasonCache.set(target, normalized);
+  scoreSummaryCache.delete(target);
   const entry = seasonIndex.seasons[String(target)] || { year: target, createdAt: new Date().toISOString() };
   const historical = target < activeYear || normalized.archived;
   seasonIndex.seasons[String(target)] = {
@@ -301,6 +314,7 @@ async function reloadSeasonFromGithub(year) {
   if (!remote.found) throw new Error(`No saved GitHub season file exists for ${target}.`);
   const database = normalizeDatabase(remote.data, target, remote.savedAt);
   seasonCache.set(target, database);
+  scoreSummaryCache.delete(target);
   githubLastSync = { source: "GitHub", at: new Date().toISOString(), message: `Loaded season ${target} from GitHub.` };
   return database;
 }
@@ -321,6 +335,59 @@ function cleanSeasonDate(value, year) {
 }
 function cloneJson(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
 function normalizedName(value) { return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+function summaryScoreSeriesBucket(record) {
+  const value = String(record?.series || record?.division || record?.riderClass || "").trim();
+  const key = normalizedName(value);
+  const primary = normalizedName(record?.riderClass || record?.athleteClass || record?.division || "");
+  if (key === "mxon") {
+    const affiliations = [primary, ...(Array.isArray(record?.riderSecondarySeries) ? record.riderSecondarySeries.map(normalizedName) : [])];
+    if (affiliations.some(item => ["can250", "can450", "canwmx"].includes(item))) return "TCS";
+    if (affiliations.some(item => ["mxonmxgp", "mxonmx2", "mxgp", "mx2", "wmx"].includes(item))) return "MXGP";
+    if (affiliations.some(item => ["mxonopen", "250", "450", "smxnext", "usawmx"].includes(item))) return "SMX";
+    return "SMX";
+  }
+  if (["triplecrownseries", "can", "can250", "can450"].includes(key)) return "TCS";
+  if (["smx", "250", "450", "smxnext", "usawmx"].includes(key)) return "SMX";
+  if (["mxgp", "mx2", "wmx"].includes(key)) return "MXGP";
+  if (["motogp", "moto2", "moto3"].includes(key)) return "MotoGP";
+  if (["f1", "f2", "f3", "f1academy"].includes(key)) return "F1";
+  return value;
+}
+function buildPublicScoreSummary(database) {
+  const scores = Array.isArray(database?.state?.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
+  const updatedAt = Number(database?.keyUpdatedAt?.kaiserFantasyScores || database?.savedAt || 0);
+  const cached = scoreSummaryCache.get(Number(database?.seasonYear));
+  if (cached && cached.updatedAt === updatedAt && cached.scoreCount === scores.length) return cached.value;
+  const teams = Object.create(null);
+  const athletesByName = Object.create(null);
+  const athletesById = Object.create(null);
+  for (const record of scores) {
+    const points = Number(record?.points || 0);
+    const teamKey = String(record?.teamKey ?? "");
+    if (teamKey) {
+      const team = teams[teamKey] || (teams[teamKey] = { total: 0, bySeries: Object.create(null) });
+      team.total += points;
+      const bucket = summaryScoreSeriesBucket(record);
+      team.bySeries[bucket] = Number(team.bySeries[bucket] || 0) + points;
+    }
+    const recordName = normalizedName(record?.riderName || record?.athleteName || "");
+    if (recordName) {
+      const item = athletesByName[recordName] || (athletesByName[recordName] = { points: 0, count: 0 });
+      item.points += points;
+      item.count++;
+    } else {
+      const riderId = String(record?.riderId || "");
+      if (riderId) {
+        const item = athletesById[riderId] || (athletesById[riderId] = { points: 0, count: 0 });
+        item.points += points;
+        item.count++;
+      }
+    }
+  }
+  const value = { updatedAt, scoreCount: scores.length, teams, athletesByName, athletesById };
+  scoreSummaryCache.set(Number(database?.seasonYear), { updatedAt, scoreCount: scores.length, value });
+  return value;
+}
 const COPY_SERIES = new Set(["all", "SMX", "Triple Crown Series", "MXGP", "MXON", "MotoGP", "F1"]);
 const COPY_RIDER_CLASS_GROUPS = {
   SMX: ["250", "450"],
@@ -1206,8 +1273,12 @@ async function handleApi(req, res, url) {
     const year = selectedYear(url);
     requireYearAccess(req, year);
     const database = await loadSeasonDatabase(year);
+    const deferScores = url.searchParams.get("excludeScores") === "1";
+    const state = deferScores ? { ...database.state } : database.state;
+    if (deferScores) delete state.kaiserFantasyScores;
     return send(res, 200, {
-      version: database.version, state: database.state, keyUpdatedAt: database.keyUpdatedAt, savedAt: database.savedAt,
+      version: database.version, state, keyUpdatedAt: database.keyUpdatedAt, savedAt: database.savedAt,
+      ...(deferScores ? { deferredKeys: ["kaiserFantasyScores"], scoreSummary: buildPublicScoreSummary(database) } : {}),
       storageMode: "github", storageLabel: `GitHub season file ${seasonPath(year)}`,
       seasonYear: year, activeYear, archived: year < activeYear, status: year < activeYear ? "archived" : "current"
     });
@@ -1242,6 +1313,18 @@ async function handleApi(req, res, url) {
   }
 
   const match = url.pathname.match(/^\/api\/state\/([^/]+)$/);
+  if (match && req.method === "GET") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const key = decodeURIComponent(match[1]);
+    if (!KEYS.has(key)) return send(res, 400, { error: "Unknown data category." });
+    const database = await loadSeasonDatabase(year);
+    return send(res, 200, {
+      ok: true, key, value: database.state[key], exists: Object.prototype.hasOwnProperty.call(database.state, key),
+      updatedAt: Number(database.keyUpdatedAt[key] || database.savedAt || 0), savedAt: database.savedAt, seasonYear: year
+    });
+  }
   if (match && req.method === "PUT") {
     await ensureGithubReady();
     const year = selectedYear(url);

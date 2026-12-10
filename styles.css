@@ -503,3 +503,10 @@ body[data-page="home"] #topUndraftedAthletes {
 
 /* Series-scoped roster lock labels */
 .roster-move-locked{display:inline-block;color:#ff9aa2;font-weight:800;margin-left:5px}.checks input:disabled{cursor:not-allowed;opacity:.45}.checks label:has(input:disabled){opacity:.72}
+
+
+/* Commissioner tables keep large rider/result sets responsive by rendering one page at a time. */
+.commissioner-pagination{display:flex;align-items:center;justify-content:flex-end;gap:.65rem;flex-wrap:wrap;margin:.75rem 0 1.25rem;padding:.35rem 0;color:var(--muted,#687080);font-size:.9rem}
+.commissioner-pagination span{margin-right:.25rem}
+.commissioner-pagination .btn{padding:.45rem .75rem}
+@media(max-width:620px){.commissioner-pagination{justify-content:center}.commissioner-pagination span{width:100%;text-align:center}}
