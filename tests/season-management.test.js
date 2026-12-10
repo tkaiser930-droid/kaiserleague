@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const { spawn } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -78,9 +79,18 @@ function readRequestBody(req) {
   });
 }
 
+function decodeStoredFile(raw) {
+  const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw || ""), "utf8");
+  const decoded = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b ? zlib.gunzipSync(bytes) : bytes;
+  return decoded.toString("utf8");
+}
+function parseStoredFile(raw) { return JSON.parse(decodeStoredFile(raw)); }
+
 async function createFakeGithub(initialFiles) {
-  const files = new Map(Object.entries(initialFiles).map(([file, value]) => [file, JSON.stringify(value, null, 2)]));
+  const files = new Map(Object.entries(initialFiles).map(([file, value]) => [file, Buffer.from(JSON.stringify(value, null, 2), "utf8")]));
   let commitNumber = 0;
+  const contentReadCounts = new Map();
+  const contentWriteCounts = new Map();
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://127.0.0.1");
@@ -92,22 +102,25 @@ async function createFakeGithub(initialFiles) {
         if (method === "GET" && filePath === "league-data/seasons") {
           const prefix = `${filePath}/`;
           const entries = [...files.keys()].filter(candidate => candidate.startsWith(prefix) && !candidate.slice(prefix.length).includes("/"))
-            .map(candidate => ({ name: candidate.slice(prefix.length), path: candidate, type: "file", size: Buffer.byteLength(files.get(candidate) || "", "utf8") }));
+            .map(candidate => ({ name: candidate.slice(prefix.length), path: candidate, type: "file", size: Buffer.from(files.get(candidate) || "").length }));
           return jsonResponse(res, 200, entries);
         }
         if (method === "GET") {
           if (!files.has(filePath)) return jsonResponse(res, 404, { message: "Not Found" });
-          const body = JSON.parse(files.get(filePath));
+          contentReadCounts.set(filePath, (contentReadCounts.get(filePath) || 0) + 1);
+          const raw = files.get(filePath);
+          const body = parseStoredFile(raw);
           return jsonResponse(res, 200, {
-            type: "file", encoding: "base64", content: Buffer.from(files.get(filePath), "utf8").toString("base64"),
-            sha: `file-sha-${filePath}`, commit: { sha: `commit-${commitNumber}`, html_url: `https://github.com/test-owner/test-league/commit/${commitNumber}`, committer: { date: new Date(body.savedAt || Date.now()).toISOString() } }
+            type: "file", encoding: "base64", content: Buffer.from(raw).toString("base64"),
+            size: Buffer.byteLength(raw), sha: `file-sha-${filePath}`, commit: { sha: `commit-${commitNumber}`, html_url: `https://github.com/test-owner/test-league/commit/${commitNumber}`, committer: { date: new Date(body.savedAt || Date.now()).toISOString() } }
           });
         }
         if (method === "PUT") {
           const payload = await readRequestBody(req);
-          const content = Buffer.from(payload.content || "", "base64").toString("utf8");
-          JSON.parse(content); // Reject anything that isn't valid JSON.
+          const content = Buffer.from(payload.content || "", "base64");
+          JSON.parse(decodeStoredFile(content)); // Reject anything that isn't valid JSON.
           files.set(filePath, content);
+          contentWriteCounts.set(filePath, (contentWriteCounts.get(filePath) || 0) + 1);
           commitNumber += 1;
           return jsonResponse(res, 200, {
             content: { sha: `file-sha-${commitNumber}` },
@@ -121,7 +134,7 @@ async function createFakeGithub(initialFiles) {
     }
   });
   const port = await listen(server);
-  return { server, files, url: `http://127.0.0.1:${port}` };
+  return { server, files, contentReadCounts, contentWriteCounts, url: `http://127.0.0.1:${port}` };
 }
 
 async function waitForHealth(baseUrl, child) {
@@ -238,7 +251,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-perf-commissioner-paging-20261209a";
+    const expectedStorageBuild = "kf-fast-github-season-save-20261209b";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
@@ -251,7 +264,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.activeYear, 2027);
     assert.equal(result.body.seasons["2026"].status, "archived", "legacy historical workspaces are normalized to archived seasons in the season selector");
     assert.equal(result.body.seasons["2026"].archived, true);
-    const normalizedIndex = JSON.parse(fakeGithub.files.get("league-data/season-index.json"));
+    const normalizedIndex = parseStoredFile(fakeGithub.files.get("league-data/season-index.json"));
     assert.equal(normalizedIndex.seasons["2026"].status, "archived", "legacy workspace metadata is normalized in GitHub");
     assert.equal(normalizedIndex.seasons["2026"].archived, true);
 
@@ -271,7 +284,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.response.status, 200);
     assert.equal(result.body.value.length, 2, "the full scoring ledger remains available through its dedicated on-demand endpoint");
     assert.equal(result.body.exists, true);
-    assert.ok(fakeGithub.files.has("league-data/seasons/2027.json"), "legacy single-file data is migrated to the active year's dedicated file");
+    assert.ok(fakeGithub.files.has("league-data/seasons/2027.json.gz"), "legacy single-file data is migrated to the active year's compressed dedicated file");
     assert.ok(fakeGithub.files.has("league-data/season-index.json"), "the season index is persisted separately");
 
     result = await api(baseUrl, "/api/state?year=2026");
@@ -314,15 +327,21 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       method: "PUT", body: JSON.stringify({ value: [{ ...initialLegacy.state.kaiserFantasyAthletes[0], number: "99", raceTeam: "2026 Independent Team" }], updatedAt: Date.now() })
     }, cookie);
     assert.equal(result.response.status, 200);
-    const season2026 = JSON.parse(fakeGithub.files.get("league-data/seasons/2026.json"));
+    const season2026 = parseStoredFile(fakeGithub.files.get("league-data/seasons/2026.json.gz"));
     assert.equal(season2026.state.kaiserFantasyAthletes[0].number, "99");
     assert.equal(season2026.archived, true, "a saved historical season file carries the archived flag");
     assert.equal(season2026.state.kaiserFantasySchedule[0].date, "2026-01-08", "schedule dates are shifted to the destination season");
+    const season2026Path = "league-data/seasons/2026.json.gz";
+    const readsBeforeResultSave = fakeGithub.contentReadCounts.get(season2026Path) || 0;
+    const writesBeforeResultSave = fakeGithub.contentWriteCounts.get(season2026Path) || 0;
 
     result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
       method: "PUT", body: JSON.stringify({ value: [{ id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" }], updatedAt: Date.now() })
     }, cookie);
     assert.equal(result.response.status, 200, "commissioner can enter and save scoring in any archived season");
+    assert.equal(fakeGithub.contentReadCounts.get(season2026Path) || 0, readsBeforeResultSave, "saving an already-loaded result reuses the cached GitHub SHA without downloading the season file first");
+    assert.equal(fakeGithub.contentWriteCounts.get(season2026Path) || 0, writesBeforeResultSave + 1, "a result save commits with one GitHub Contents API write");
+    assert.equal(parseStoredFile(fakeGithub.files.get(season2026Path)).state.kaiserFantasyScores.length, 1, "the compressed season retains the saved result");
 
     result = await api(baseUrl, "/api/state?year=2026");
     assert.equal(result.response.status, 401, "previous-year workspace reads remain commissioner-only after a separate year is created");
@@ -430,11 +449,12 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderNumber, "12", "historical number is retained on old score records");
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderRaceTeam, "2025 Factory Team", "historical race team is retained on old score records");
 
+    const largeScoreSaveBody = zlib.gzipSync(Buffer.from(JSON.stringify({ value: [
+      { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" },
+      { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" }
+    ], updatedAt: Date.now() })), { level: 6, mtime: 0 });
     result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
-      method: "PUT", body: JSON.stringify({ value: [
-        { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" },
-        { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" }
-      ], updatedAt: Date.now() })
+      method: "PUT", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: largeScoreSaveBody
     }, cookie);
     assert.equal(result.response.status, 200, "the SMX projection test can add a separately classified Motocross round");
 
@@ -509,9 +529,9 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     result = await api(baseUrl, "/api/seasons/archive", { method: "POST", body: JSON.stringify({ year: 2027 }) }, cookie);
     assert.equal(result.response.status, 200, result.body.error || "archiving the current season should succeed");
     assert.equal(result.body.currentYear, 2028);
-    const archived2027 = JSON.parse(fakeGithub.files.get("league-data/seasons/2027.json"));
-    const new2028 = JSON.parse(fakeGithub.files.get("league-data/seasons/2028.json"));
-    const index = JSON.parse(fakeGithub.files.get("league-data/season-index.json"));
+    const archived2027 = parseStoredFile(fakeGithub.files.get("league-data/seasons/2027.json.gz"));
+    const new2028 = parseStoredFile(fakeGithub.files.get("league-data/seasons/2028.json.gz"));
+    const index = parseStoredFile(fakeGithub.files.get("league-data/season-index.json"));
     assert.equal(archived2027.archived, true);
     assert.equal(index.activeYear, 2028);
     assert.equal(new2028.state.kaiserFantasyScores.length, 0, "points never carry into a new season");
@@ -557,8 +577,13 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.deepEqual(result.body.state.kaiserFantasyScores, [], "public current state starts with no points carried from the archived year");
 
     // Separate save files are the only league-data JSON persistence destinations.
-    const seasonFiles = [...fakeGithub.files.keys()].filter(file => /^league-data\/seasons\/\d{4}\.json$/.test(file)).sort();
-    assert.deepEqual(seasonFiles, ["league-data/seasons/2021.json", "league-data/seasons/2024.json", "league-data/seasons/2025.json", "league-data/seasons/2026.json", "league-data/seasons/2027.json", "league-data/seasons/2028.json", "league-data/seasons/2029.json"]);
+    const compressedSeasonFiles = [...fakeGithub.files.keys()].filter(file => /^league-data\/seasons\/\d{4}\.json\.gz$/.test(file)).sort();
+    assert.deepEqual(compressedSeasonFiles, ["league-data/seasons/2024.json.gz", "league-data/seasons/2026.json.gz", "league-data/seasons/2027.json.gz", "league-data/seasons/2028.json.gz"], "edited and newly created seasons use compact gzip JSON files while untouched legacy files remain available");
+    for (const file of compressedSeasonFiles) {
+      const bytes = Buffer.from(fakeGithub.files.get(file));
+      assert.equal(bytes[0], 0x1f, `${file} is stored as gzip`);
+      assert.equal(bytes[1], 0x8b, `${file} has a valid gzip signature`);
+    }
     console.log("Historical season integration tests passed: per-year GitHub files, workspace-to-archive normalization, commissioner-only archived season editing/scoring, isolated rider edits, all-series and series-scoped athlete/schedule transfers with preservation of other series, event-round averages, public history for every archived season, and archive/new-season reset behavior.");
   } finally {
     child.kill("SIGTERM");
