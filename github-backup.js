@@ -2,6 +2,7 @@
 
 const path = require("path");
 const crypto = require("crypto");
+const zlib = require("node:zlib");
 
 const API_ROOT = (process.env.GITHUB_API_BASE_URL || "https://api.github.com").replace(/\/$/, "");
 const DEFAULT_REPOSITORY = "tkaiser930-droid/LeagueSave";
@@ -231,11 +232,11 @@ function createGithubBackup(root) {
     // content field. In that case, read the same immutable blob by its SHA; the Git
     // Blobs API returns base64 content and avoids treating a valid large season as
     // an unsupported format.
-    let jsonText = "";
+    let storedBytes = null;
     if (file.encoding === "base64" && typeof file.content === "string") {
-      jsonText = Buffer.from(file.content.replace(/\s/g, ""), "base64").toString("utf8");
+      storedBytes = Buffer.from(file.content.replace(/\s/g, ""), "base64");
     } else if (file.encoding === "utf-8" && typeof file.content === "string") {
-      jsonText = file.content;
+      storedBytes = Buffer.from(file.content, "utf8");
     } else if (file.sha) {
       let blob;
       try {
@@ -245,15 +246,28 @@ function createGithubBackup(root) {
         throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and its blob could not be read: ${error.message}`);
       }
       if (blob?.encoding === "base64" && typeof blob.content === "string") {
-        jsonText = Buffer.from(blob.content.replace(/\s/g, ""), "base64").toString("utf8");
+        storedBytes = Buffer.from(blob.content.replace(/\s/g, ""), "base64");
       } else if (blob?.encoding === "utf-8" && typeof blob.content === "string") {
-        jsonText = blob.content;
+        storedBytes = Buffer.from(blob.content, "utf8");
       } else {
         throw new Error(`GitHub returned an unsupported blob format for ${dataPath} (encoding: ${blob?.encoding || "missing"}). Expected base64 or UTF-8 JSON content.`);
       }
     } else {
       const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
       throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and the file response did not include a blob SHA for fallback retrieval.`);
+    }
+
+    // Season saves are stored as gzip-compressed JSON. Detect gzip by its
+    // signature rather than its extension so legacy plain JSON files remain
+    // readable during the one-time migration.
+    let jsonText;
+    try {
+      const bytes = storedBytes && storedBytes.length >= 2 && storedBytes[0] === 0x1f && storedBytes[1] === 0x8b
+        ? zlib.gunzipSync(storedBytes)
+        : storedBytes;
+      jsonText = bytes.toString("utf8");
+    } catch (error) {
+      throw new Error(`GitHub season file ${dataPath} is gzip-compressed but could not be decompressed: ${error.message}`);
     }
 
     let data;
@@ -287,16 +301,30 @@ function createGithubBackup(root) {
     return result;
   }
 
-  async function createFirstCommit(content, message, branch, dataPathOverride) {
+  async function createFirstCommit(contentBytes, message, branch, dataPathOverride) {
     const dataPath = resolvedDataPath(dataPathOverride);
-    // The Contents API cannot create a file in a repository with no commits.
-    // Use Git Database APIs to create the first tree, commit, and branch ref.
+    // Git Database APIs support binary gzip blobs, unlike the tree `content`
+    // shortcut which is UTF-8 text only. This also handles initial commits for
+    // a newly created repository without unpacking compressed season files.
+    const bytes = Buffer.from(contentBytes);
+    let treeEntry;
+    if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      const blob = await api(repoApi("/git/blobs"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: bytes.toString("base64"), encoding: "base64" })
+      });
+      if (!blob.sha) throw new Error("GitHub did not return a blob SHA while creating the initial compressed season backup.");
+      treeEntry = { path: dataPath, mode: "100644", type: "blob", sha: blob.sha };
+    } else {
+      // Keep the simple UTF-8 tree creation path for older, uncompressed JSON
+      // backups and installations that have not moved to per-season files yet.
+      treeEntry = { path: dataPath, mode: "100644", type: "blob", content: bytes.toString("utf8") };
+    }
     const tree = await api(repoApi("/git/trees"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tree: [{ path: dataPath, mode: "100644", type: "blob", content }]
-      })
+      body: JSON.stringify({ tree: [treeEntry] })
     });
     if (!tree.sha) throw new Error("GitHub did not return a tree SHA while creating the initial league backup.");
     const commit = await api(repoApi("/git/commits"), {
@@ -310,43 +338,83 @@ function createGithubBackup(root) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit.sha })
     });
-    return commit;
+    return { ...commit, blobSha: blobShaFor(contentBytes) };
   }
 
-  async function saveJsonFile(value, message = "Kaiser Family Fantasy SMX: JSON save", dataPathOverride) {
+  function blobShaFor(contentBytes) {
+    const bytes = Buffer.from(contentBytes);
+    return crypto.createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+  }
+
+  async function saveJsonFile(value, message = "Kaiser Family Fantasy SMX: JSON save", dataPathOverride, options = {}) {
     if (!configured()) throw new Error("GitHub JSON storage is not configured. Set GITHUB_TOKEN and GITHUB_REPOSITORY on the server.");
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The submitted JSON document is invalid.");
     const cfg = config();
     const dataPath = resolvedDataPath(dataPathOverride);
-    const current = await getJsonFile(dataPath);
-    const content = JSON.stringify(value, null, 2);
+    const compressed = options.compress === true;
+    const jsonBytes = Buffer.from(JSON.stringify(value, null, compressed ? 0 : 2), "utf8");
+    const contentBytes = compressed ? zlib.gzipSync(jsonBytes, { level: 6, mtime: 0 }) : jsonBytes;
     const commitMessage = String(message || "Kaiser Family Fantasy SMX: JSON save").replace(/[\r\n]+/g, " ").trim().slice(0, 180);
-    if (current.found && JSON.stringify(current.data, null, 2) === content) {
-      return { ok: true, changed: false, savedAt: savedAtMs(value), path: dataPath, branch: current.branch, commit: current.commit || { sha: "", url: "", date: "" } };
+    const known = options.remoteVersion;
+    const knownVersionUsable = !!(known && known.path === dataPath && known.branch && known.branchExists === true);
+
+    // On a running Node service, season files are already loaded from GitHub.
+    // Reuse the last verified branch and content SHA, avoiding a full GET of a
+    // multi-megabyte 2026 results file before every scoring save.
+    if (knownVersionUsable) {
+      const payload = { message: commitMessage, content: contentBytes.toString("base64"), branch: known.branch };
+      if (known.sha) payload.sha = known.sha;
+      try {
+        const result = await api(repoApi(`/contents/${encodedDataPath(dataPath)}`), {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+        });
+        return {
+          ok: true, changed: true, savedAt: savedAtMs(value), path: dataPath, branch: known.branch,
+          sha: result.content?.sha || "", compressed,
+          storedBytes: contentBytes.length,
+          commit: { sha: result.commit?.sha || "", shortSha: String(result.commit?.sha || "").slice(0, 7), url: result.commit?.html_url || "", date: result.commit?.committer?.date || result.commit?.author?.date || new Date().toISOString() }
+        };
+      } catch (error) {
+        // A 409/422 indicates that the cached SHA is no longer the remote head
+        // (for example, an edit made directly on GitHub). Refresh once below and
+        // preserve the normal conflict/retry behavior instead of losing data.
+        if (![404, 409, 422].includes(Number(error.status))) throw error;
+      }
+    }
+
+    const current = await getJsonFile(dataPath);
+    if (current.found && JSON.stringify(current.data, null, 2) === JSON.stringify(value, null, 2)) {
+      return { ok: true, changed: false, savedAt: savedAtMs(value), path: dataPath, branch: current.branch, sha: current.sha || "", compressed: false, storedBytes: 0, commit: current.commit || { sha: "", url: "", date: "" } };
     }
     if (!current.branchExists) {
-      const commit = await createFirstCommit(content, commitMessage, current.branch || cfg.branchOverride || "main", dataPath);
+      const commit = await createFirstCommit(contentBytes, commitMessage, current.branch || cfg.branchOverride || "main", dataPath);
       return {
         ok: true, changed: true, initialCommit: true, savedAt: savedAtMs(value), path: dataPath, branch: current.branch || cfg.branchOverride || "main",
+        sha: commit.blobSha || "", compressed, storedBytes: contentBytes.length,
         commit: { sha: commit.sha, shortSha: String(commit.sha).slice(0, 7), url: commit.html_url || "", date: commit.committer?.date || commit.author?.date || new Date().toISOString() }
       };
     }
-    const payload = { message: commitMessage, content: Buffer.from(content, "utf8").toString("base64"), branch: current.branch };
+    const payload = { message: commitMessage, content: contentBytes.toString("base64"), branch: current.branch };
     if (current.sha) payload.sha = current.sha;
     const result = await api(repoApi(`/contents/${encodedDataPath(dataPath)}`), {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     });
     return {
       ok: true, changed: true, savedAt: savedAtMs(value), path: dataPath, branch: current.branch,
+      sha: result.content?.sha || "", compressed, storedBytes: contentBytes.length,
       commit: { sha: result.commit?.sha || "", shortSha: String(result.commit?.sha || "").slice(0, 7), url: result.commit?.html_url || "", date: result.commit?.committer?.date || result.commit?.author?.date || new Date().toISOString() }
     };
   }
 
-  async function saveLeagueData(database, message = "Kaiser Family Fantasy SMX: automatic league-data save", dataPathOverride) {
+  async function saveLeagueData(database, message = "Kaiser Family Fantasy SMX: automatic league-data save", dataPathOverride, remoteVersion) {
     if (!database || typeof database !== "object" || !database.state || typeof database.state !== "object" || Array.isArray(database.state)) {
       throw new Error("The current league database is not valid and cannot be saved to GitHub.");
     }
-    return saveJsonFile(database, message, dataPathOverride);
+    // Per-year season JSON may contain thousands of scoring rows. Store these
+    // files compressed; getJsonFile transparently decompresses old and new files.
+    const resolved = resolvedDataPath(dataPathOverride);
+    const compress = /(?:^|\/)seasons\//.test(resolved);
+    return saveJsonFile(database, message, resolved, { compress, remoteVersion });
   }
 
   async function getStatus(localInfo = {}) {
@@ -369,12 +437,15 @@ function createGithubBackup(root) {
       error: "",
       ...localInfo
     };
+    delete result.fallbackDataPath;
     if (!result.configured) {
       result.error = "GitHub backup needs GITHUB_TOKEN. The repository is preconfigured; add a fine-grained token with Contents: Read and write and Metadata: Read for tkaiser930-droid/LeagueSave.";
       return result;
     }
     try {
-      const remote = await getLatestLeagueData(localInfo.dataPath);
+      let remote = await getLatestLeagueData(localInfo.dataPath);
+      if (!remote.found && localInfo.fallbackDataPath) remote = await getLatestLeagueData(localInfo.fallbackDataPath);
+      result.dataPath = remote.path || localInfo.dataPath || "";
       result.branch = remote.branch || cfg.branchOverride || "main";
       result.branchExists = !!remote.branchExists;
       if (remote.found) {

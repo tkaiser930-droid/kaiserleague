@@ -45,15 +45,18 @@ SCHEDULE
 - Roster moves and trades lock only for athletes affiliated with an actively scheduled series; other series remain open.
 
 LARGE-SEASON PERFORMANCE
+- Per-year season files are stored as gzip-compressed JSON at league-data/seasons/YYYY.json.gz. Existing plain YYYY.json files remain readable and are retained as a legacy fallback.
+- Result saves reuse the cached GitHub content SHA and upload compressed JSON without re-downloading the full season file before each save.
+- Large browser-to-server scoring save requests are gzip-compressed when the browser supports CompressionStream.
 - Ordinary public pages load athlete, team, trade, draft, and schedule data plus compact pre-aggregated team/athlete point summaries. They do not download the full scoring ledger on initial page load.
 - The complete scoring ledger is loaded only for Commissioner scoring/history and on demand when a team owner opens detailed scoring.
 - Public standings and athlete point totals use compact summaries; the server caches those summaries and invalidates them when scoring data changes.
 - Loaded scoring views check the summary version during refresh and fetch full history only when new scoring data exists. Large JSON API responses use gzip when supported.
-- The GitHub season JSON remains complete and unchanged by this optimization. No scoring records, historical results, or backup data are removed.
+- Every scoring record, historical result, and backup remains complete. The next successful save upgrades an older plain JSON season path to its compressed `.json.gz` version; the original plain file is retained as a fallback and is not deleted.
 
 GITHUB-ONLY STORAGE / RENDER DEPLOYMENT
-- GitHub is the only shared persistent store for league data. Default repository: tkaiser930-droid/LeagueSave. Each season is stored in league-data/seasons/YYYY.json, with league-data/season-index.json tracking active and archived years.
-- The Node server loads the active season from GitHub into memory at startup and commits each accepted change directly back to that season file. The former league-data/league-data.json path is used only for one-time migration if the active season file does not yet exist.
+- GitHub is the only shared persistent store for league data. Default repository: tkaiser930-droid/LeagueSave. Each season is stored in league-data/seasons/YYYY.json.gz (gzip-compressed JSON), with league-data/season-index.json tracking active and archived years.
+- The Node server loads the active season from GitHub into memory at startup and commits each accepted change directly back to that season file. Existing plain league-data/seasons/YYYY.json files and the former league-data/league-data.json path remain readable as migration sources; the next successful save writes the compressed league-data/seasons/YYYY.json.gz version.
 - No Render persistent disk or local server-side league-data JSON file is used. The Render service hosts the website and API only.
 - In Render > Service > Environment, set GITHUB_TOKEN, GITHUB_REPOSITORY=tkaiser930-droid/LeagueSave, GITHUB_BACKUP_PASSWORD, COMMISSIONER_PASSWORD, COMMISSIONER_SESSION_SECRET, GITHUB_BRANCH (blank for default), GITHUB_DATA_PATH=league-data/league-data.json (legacy migration only), GITHUB_SEASON_DIRECTORY=league-data/seasons, GITHUB_SEASON_INDEX_PATH=league-data/season-index.json, and KF_ACTIVE_SEASON=2027. The token needs Contents: Read and write and Metadata: Read.
 - Do not set DATA_DIR. The included render.yaml no longer declares a persistent disk.
@@ -87,7 +90,7 @@ COMMISSIONER DASHBOARD NAVIGATION
 - Historical Results shows rider totals, unique event-round counts, and average points per round grouped by rider, series, and class. Every non-current season is an archived season and uses the same commissioner editing/scoring workflow; full archived workspaces are commissioner-only, while public rider profiles expose sanitized scored results from all archived seasons.
 - Archive Current Season marks the active year as archived and starts the next year with the rider directory and team identities but no rosters, scores, trades, draft, or schedule.
 - Riders and schedules can be copied between season files; copied rider numbers and race teams are season-specific, and copied schedule dates move to the destination year.
-- Each year has its own GitHub JSON file at league-data/seasons/YYYY.json; league-data/season-index.json tracks the active year and archive status.
+- Each year has its own GitHub JSON file at league-data/seasons/YYYY.json.gz (gzip-compressed JSON); league-data/season-index.json tracks the active year and archive status.
 - Athletes contains Add Athlete, Edit Rider, and All Athletes.
 - Scoring contains Score Race Results, Previously Scored Events, and Scoring History.
 - Draft contains Draft Management.
@@ -132,7 +135,7 @@ MXGP importer request correction (November 16, 2026)
 
 Historical season files
 -----------------------
-The commissioner dashboard provides seasons from 2010 through the active year. Every year before the active year is automatically an archived season and uses the same editable/scorable historical-season workflow; there is no separate non-archived historical workspace state. Each year has its own GitHub file under league-data/seasons/YYYY.json; league-data/season-index.json records the active year and archived status. The active year defaults to 2027 and can be changed with KF_ACTIVE_SEASON before the index is initialized.
+The commissioner dashboard provides seasons from 2010 through the active year. Every year before the active year is automatically an archived season and uses the same editable/scorable historical-season workflow; there is no separate non-archived historical workspace state. Each year has its own GitHub file under league-data/seasons/YYYY.json.gz (gzip-compressed JSON); league-data/season-index.json records the active year and archived status. The active year defaults to 2027 and can be changed with KF_ACTIVE_SEASON before the index is initialized.
 
 Only the active season is served to public team, draft, schedule and current standings endpoints. Accessing any archived season's full workspace requires a commissioner session cookie. The public athlete profile API returns a sanitized subset of rider results from the active season and every archived season, plus per-series/class average points; it does not return historical team passwords, owner details, trades or draft information. Keep the LeagueSave repository private because it contains the underlying season save files.
 

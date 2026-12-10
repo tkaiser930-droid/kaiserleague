@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-perf-commissioner-paging-20261209a";
+const BUILD_ID = "kf-fast-github-season-save-20261209b";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -40,6 +40,7 @@ let indexLoaded = false;
 let indexLoadPromise = null;
 const seasonCache = new Map();
 const seasonLoadPromises = new Map();
+const seasonRemoteVersions = new Map();
 let githubOperationQueue = Promise.resolve();
 let githubAutoLastError = "";
 let githubIndexSaveFailed = false;
@@ -64,7 +65,8 @@ function validYear(value) {
   const year = Number(value);
   return Number.isInteger(year) && year >= MIN_SEASON_YEAR && year <= MAX_SEASON_YEAR;
 }
-function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json`; }
+function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json.gz`; }
+function legacySeasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json`; }
 function emptyState() {
   return {
     kaiserFantasyAthletes: [], kaiserFantasyTeams: [], kaiserFantasyScores: [],
@@ -217,6 +219,27 @@ async function persistSeasonIndex(message = "Kaiser Family Fantasy SMX: update s
     throw error;
   }
 }
+async function getSeasonRemote(year) {
+  const compressedPath = seasonPath(year);
+  const compressed = await githubBackup.getLatestLeagueData(compressedPath);
+  if (compressed.found) return compressed;
+  // One-time backward compatibility: existing LeagueSave repositories contain
+  // plain `YYYY.json` files. Read them as-is; the next save writes `YYYY.json.gz`
+  // and thereafter result saves update the compressed file only.
+  const legacy = await githubBackup.getLatestLeagueData(legacySeasonPath(year));
+  return legacy.found ? legacy : compressed;
+}
+function rememberSeasonRemoteVersion(year, remote) {
+  if (!remote) return;
+  const destinationPath = seasonPath(year);
+  seasonRemoteVersions.set(Number(year), {
+    path: destinationPath,
+    sha: remote.path === destinationPath ? (remote.sha || "") : "",
+    branch: remote.branch || "",
+    branchExists: !!remote.branchExists
+  });
+}
+
 async function loadSeasonDatabase(year) {
   const target = Number(year);
   if (!validYear(target)) throw new Error("Invalid season year.");
@@ -224,14 +247,16 @@ async function loadSeasonDatabase(year) {
   if (seasonCache.has(target)) return seasonCache.get(target);
   if (seasonLoadPromises.has(target)) return seasonLoadPromises.get(target);
   const promise = (async () => {
-    let remote = await githubBackup.getLatestLeagueData(seasonPath(target));
+    let remote = await getSeasonRemote(target);
+    rememberSeasonRemoteVersion(target, remote);
     if (!remote.found && target === activeYear) {
       const legacyPath = githubBackup.getConfigSummary().dataPath || LEGACY_DATA_PATH;
       if (legacyPath !== seasonPath(target)) {
         const legacy = await githubBackup.getLatestLeagueData(legacyPath);
         if (legacy.found) {
           const migrated = normalizeDatabase(legacy.data, target, legacy.savedAt);
-          await queueGithubOperation(() => githubBackup.saveLeagueData(migrated, `Kaiser Family Fantasy SMX: migrate active league data into ${target} season file`, seasonPath(target)));
+          const migratedSave = await queueGithubOperation(() => githubBackup.saveLeagueData(migrated, `Kaiser Family Fantasy SMX: migrate active league data into ${target} season file`, seasonPath(target), seasonRemoteVersions.get(target)));
+          seasonRemoteVersions.set(target, { path: seasonPath(target), sha: migratedSave.sha || "", branch: migratedSave.branch || seasonRemoteVersions.get(target)?.branch || "", branchExists: true });
           seasonIndex.seasons[String(target)] = { year: target, status: "current", archived: false, migratedFrom: legacyPath, updatedAt: new Date().toISOString() };
           await persistSeasonIndex(`Kaiser Family Fantasy SMX: register ${target} season file`);
           seasonCache.set(target, migrated);
@@ -257,7 +282,8 @@ async function saveSeasonDatabase(year, database, message = "Kaiser Family Fanta
   const wasIndexed = !!seasonIndex.seasons[String(target)];
   let result;
   try {
-    result = await queueGithubOperation(() => githubBackup.saveLeagueData(normalized, message, seasonPath(target)));
+    result = await queueGithubOperation(() => githubBackup.saveLeagueData(normalized, message, seasonPath(target), seasonRemoteVersions.get(target)));
+    seasonRemoteVersions.set(target, { path: seasonPath(target), sha: result.sha || "", branch: result.branch || seasonRemoteVersions.get(target)?.branch || "", branchExists: true });
   } catch (error) {
     githubAutoLastError = `GitHub save for season ${target} failed: ${error.message || "Unknown GitHub error"}`;
     throw error;
@@ -292,7 +318,8 @@ async function ensureGithubReady() {
   // index update was interrupted. The next-year JSON is the durable recovery marker.
   if (current.archived && activeYear < MAX_SEASON_YEAR) {
     const nextYear = activeYear + 1;
-    const nextRemote = await githubBackup.getLatestLeagueData(seasonPath(nextYear));
+    const nextRemote = await getSeasonRemote(nextYear);
+    rememberSeasonRemoteVersion(nextYear, nextRemote);
     if (nextRemote.found) {
       activeYear = nextYear;
       seasonIndex.activeYear = nextYear;
@@ -310,8 +337,9 @@ async function ensureGithubReady() {
 }
 async function reloadSeasonFromGithub(year) {
   const target = Number(year);
-  const remote = await githubBackup.getLatestLeagueData(seasonPath(target));
+  const remote = await getSeasonRemote(target);
   if (!remote.found) throw new Error(`No saved GitHub season file exists for ${target}.`);
+  rememberSeasonRemoteVersion(target, remote);
   const database = normalizeDatabase(remote.data, target, remote.savedAt);
   seasonCache.set(target, database);
   scoreSummaryCache.delete(target);
@@ -323,10 +351,16 @@ async function readBody(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024 * 1024) throw new Error("Request is too large (64 MB limit).");
+    if (size > 32 * 1024 * 1024) throw new Error("Request is too large (32 MB compressed limit).");
     chunks.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); }
+  let bytes = Buffer.concat(chunks);
+  if (String(req.headers["content-encoding"] || "").toLowerCase() === "gzip") {
+    try { bytes = zlib.gunzipSync(bytes, { maxOutputLength: 64 * 1024 * 1024 }); }
+    catch (error) { throw new Error(`Compressed request body could not be decompressed: ${error.message}`); }
+  }
+  if (bytes.length > 64 * 1024 * 1024) throw new Error("Request is too large (64 MB decompressed limit).");
+  try { return JSON.parse(bytes.toString("utf8") || "{}"); }
   catch { throw new Error("Request body is not valid JSON."); }
 }
 function cleanSeasonDate(value, year) {
@@ -820,7 +854,8 @@ async function handleApi(req, res, url) {
     await saveSeasonDatabase(year, current, `Kaiser Family Fantasy SMX: archive ${year} season`);
 
     const nextYear = year + 1;
-    let nextRemote = await githubBackup.getLatestLeagueData(seasonPath(nextYear));
+    let nextRemote = await getSeasonRemote(nextYear);
+    rememberSeasonRemoteVersion(nextYear, nextRemote);
     let next;
     let nextSave;
     if (nextRemote.found) {
@@ -839,7 +874,8 @@ async function handleApi(req, res, url) {
       const initializedAt = Date.now();
       next.savedAt = initializedAt;
       for (const key of KEYS) next.keyUpdatedAt[key] = initializedAt;
-      nextSave = await queueGithubOperation(() => githubBackup.saveLeagueData(next, `Kaiser Family Fantasy SMX: start ${nextYear} season`, seasonPath(nextYear)));
+      nextSave = await queueGithubOperation(() => githubBackup.saveLeagueData(next, `Kaiser Family Fantasy SMX: start ${nextYear} season`, seasonPath(nextYear), seasonRemoteVersions.get(nextYear)));
+      seasonRemoteVersions.set(nextYear, { path: seasonPath(nextYear), sha: nextSave.sha || "", branch: nextSave.branch || seasonRemoteVersions.get(nextYear)?.branch || "", branchExists: true });
     }
     seasonCache.set(nextYear, next);
     seasonIndex.seasons[String(year)] = { ...(seasonIndex.seasons[String(year)] || {}), year, status: "archived", archived: true, archivedAt: current.archivedAt, savedAt: current.savedAt };
@@ -1124,7 +1160,7 @@ async function handleApi(req, res, url) {
     const indexedYears = Object.keys(seasonIndex.seasons || {}).map(Number).filter(validYear);
     const directory = await githubBackup.listDirectory(SEASON_DIRECTORY);
     const directoryYears = (directory.entries || []).filter(entry => entry.type === "file")
-      .map(entry => String(entry.name || "").match(/^(\d{4})\.json$/))
+      .map(entry => String(entry.name || "").match(/^(\d{4})\.json(?:\.gz)?$/))
       .filter(Boolean).map(match => Number(match[1])).filter(validYear);
     const sourceYears = [...new Set([...indexedYears, ...directoryYears, activeYear])]
       .filter(sourceYear => validYear(sourceYear) && sourceYear !== year)
@@ -1232,7 +1268,7 @@ async function handleApi(req, res, url) {
     const statusYear = url.searchParams.has("year") ? selectedYear(url) : activeYear;
     requireYearAccess(req, statusYear);
     const status = await githubBackup.getStatus({
-      dataPath: seasonPath(statusYear),
+      dataPath: seasonPath(statusYear), fallbackDataPath: legacySeasonPath(statusYear),
       storageMode: "github-only", storageLabel: `GitHub season files in ${githubBackup.getConfigSummary().repository}`,
       activeSavedAt: seasonCache.get(statusYear)?.savedAt || 0,
       activeYear,
@@ -1397,7 +1433,7 @@ async function main() {
     process.exitCode = 1;
   });
   server.listen(PORT, HOST, () => {
-    console.log(`Kaiser Family Fantasy SMX is listening on ${HOST}:${PORT}/\nLeague-data persistence: GitHub only (${githubBackup.configured() ? "configured" : "not configured"})\nSeason files: ${SEASON_DIRECTORY}/YYYY.json\nNo Render persistent disk is used for league data.\nPress Ctrl+C to stop the server.`);
+    console.log(`Kaiser Family Fantasy SMX is listening on ${HOST}:${PORT}/\nLeague-data persistence: GitHub only (${githubBackup.configured() ? "configured" : "not configured"})\nSeason files: ${SEASON_DIRECTORY}/YYYY.json.gz (gzip-compressed JSON)\nNo Render persistent disk is used for league data.\nPress Ctrl+C to stop the server.`);
   });
 }
 

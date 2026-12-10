@@ -1,3 +1,13 @@
+Commissioner result-save speed improvements (2026-12-09)
+
+- Per-season files are now stored as gzip-compressed JSON at league-data/seasons/YYYY.json.gz. Existing plain league-data/seasons/YYYY.json files remain readable as a backward-compatible migration source and are not deleted.
+- The server caches each loaded season file's GitHub content SHA and branch. A normal save can update the existing file with one GitHub Contents API write, without downloading the full season file first. If the cached SHA is stale, the save refreshes the remote file and retries through the normal conflict-safe path.
+- The browser gzip-compresses large scoring-save requests before sending them to the Node API; the server safely decompresses them with request-size limits. Browsers without CompressionStream continue to send ordinary JSON.
+- GitHub reads transparently decode both historical plain JSON and compressed season files. Data & Backup status checks also fall back to an existing plain JSON season file until it has been saved in the compressed format.
+- Added integration coverage for compressed-file round trips, cached-SHA single-write saves, no pre-save season download, gzip request bodies, historical season compatibility, and the complete regression suite. Full npm run check passes; the optional MotoGP PDF integration test remains skipped locally when pdfjs-dist is not installed.
+
+Build ID: kf-fast-github-season-save-20261209b
+
 Performance optimization for large season files (2026-12-08)
 
 - Ordinary public pages now request season state without downloading the full `kaiserFantasyScores` ledger. The Node API supplies compact team and athlete point summaries instead.
