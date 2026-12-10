@@ -57,19 +57,19 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-mxon-qualifying-csv-bonuses-20261207s/,
+      assert.match(html, /bootstrap\.js\?v=kf-perf-commissioner-paging-20261209a/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-mxon-qualifying-csv-bonuses-20261207s/,
+  assert.match(bootstrap, /app\.js\?v=kf-perf-commissioner-paging-20261209a/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
   assert.match(bootstrap, /fetchJson\(yearUrl\("\/api\/state\/"/, "GitHub writes should use the bounded retry wrapper");
-  assert.match(bootstrap, /status.build !== "kf-mxon-qualifying-csv-bonuses-20261207s"/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /status.build !== "kf-perf-commissioner-paging-20261209a"/, "an older cached server deployment must not be accepted as connected");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
-  const expectedBuild = "kf-mxon-qualifying-csv-bonuses-20261207s";
+  const expectedBuild = "kf-perf-commissioner-paging-20261209a";
   assert.match(server, new RegExp(`const BUILD_ID = "${expectedBuild}"`), "the Node server must report the current storage-status build");
   assert.match(bootstrap, new RegExp(`status\\.build !== "${expectedBuild}"`), "the startup storage check must accept exactly the current Node server build");
   assert.match(app, new RegExp(`info\\.build!=="${expectedBuild}"`), "the Data & Backup storage check must accept exactly the same Node server build");
@@ -84,7 +84,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // direct GitHub probe reports an outage.
   const unavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-mxon-qualifying-csv-bonuses-20261207s", error: "Could not reach api.github.com" }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-perf-commissioner-paging-20261209a", error: "Could not reach api.github.com" }) };
     }
     throw new Error(`Unexpected request after failed live GitHub probe: ${url}`);
   });
@@ -97,7 +97,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // the selected season state through the same Node service.
   const stateApiUnavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-mxon-qualifying-csv-bonuses-20261207s", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-perf-commissioner-paging-20261209a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state")) throw new TypeError("Failed to fetch season state");
     throw new Error(`Unexpected request after state API failure: ${url}`);
@@ -106,6 +106,65 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   assert.match(stateFailureBanner.textContent, /Unavailable:/, "a GitHub status success must not hide a failed browser-to-season-state request");
   assert.notEqual(stateFailureBanner.textContent, "Connected", "the overall site must not show Connected until both GitHub verification and season state loading succeed");
   assert.equal(stateApiUnavailable.window.KFStorage?.mode, "browser", "failed season-state loading must retain the browser copy and disable shared mode");
+
+  // Ordinary pages connect with a compact score summary and fetch the full
+  // multi-megabyte ledger only when an administrative/detail view requests it.
+  let lazyScoreFetches = 0;
+  const lazyScores = await runBootstrap(async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
+    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-perf-commissioner-paging-20261209a", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/state" && method === "GET") {
+      assert.equal(parsed.searchParams.get("excludeScores"), "1", "initial page startup explicitly defers the large scoring ledger");
+      return json({ state: { kaiserFantasyAthletes: [], kaiserFantasyTeams: [], kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] }, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 10, scoreCount: 1, teams: { "team-1": { total: 12, bySeries: { SMX: 12 } } }, athletesByName: { testathlete: { points: 12, count: 1 } }, athletesById: {} } });
+    }
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "GET") {
+      lazyScoreFetches++;
+      return json({ ok: true, key: "kaiserFantasyScores", value: [{ id: "score-1", points: 12 }], exists: true, updatedAt: 10, savedAt: 10, seasonYear: 2027 });
+    }
+    throw new Error(`Unexpected lazy-score test request: ${method} ${parsed.pathname}`);
+  });
+  assert.equal(lazyScores.window.KFStorage?.mode, "server");
+  assert.equal(lazyScores.window.KFStorage?.isKeyLoaded("kaiserFantasyScores"), false, "normal site startup leaves the full score array unloaded");
+  assert.equal(lazyScores.window.KFStorage?.read("kaiserFantasyScores").length, 0, "the app sees a safe empty placeholder until it explicitly asks for the score ledger");
+  assert.equal(lazyScoreFetches, 0, "the full scoring endpoint is not called during ordinary page startup");
+  assert.equal(lazyScores.window.KFStorage?.getScoreSummary()?.teams?.["team-1"]?.total, 12, "compact team score summaries are available immediately");
+  await lazyScores.window.KFStorage.loadKey("kaiserFantasyScores");
+  assert.equal(lazyScoreFetches, 1, "the full score array is fetched only after an explicit loadKey request");
+  assert.equal(lazyScores.window.KFStorage?.isKeyLoaded("kaiserFantasyScores"), true);
+  assert.equal(lazyScores.window.KFStorage?.read("kaiserFantasyScores").length, 1);
+
+  // Once a Commissioner/team detail view has loaded the full ledger, polling
+  // should fetch it again only when the compact summary reports newer scores.
+  let liveScoreStamp = 10;
+  let liveScores = [{ id: "score-live-1", points: 12 }];
+  let liveLedgerFetches = 0;
+  const liveScoreSync = await runBootstrap(async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
+    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-perf-commissioner-paging-20261209a", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/state" && method === "GET") return json({
+      state: {}, keyUpdatedAt: {}, savedAt: liveScoreStamp, activeYear: 2027, seasonYear: 2027,
+      deferredKeys: ["kaiserFantasyScores"],
+      scoreSummary: { updatedAt: liveScoreStamp, scoreCount: liveScores.length, teams: {}, athletesByName: {}, athletesById: {} }
+    });
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "GET") {
+      liveLedgerFetches++;
+      return json({ ok: true, key: "kaiserFantasyScores", value: liveScores, exists: true, updatedAt: liveScoreStamp, savedAt: liveScoreStamp, seasonYear: 2027 });
+    }
+    throw new Error(`Unexpected live-score sync request: ${method} ${parsed.pathname}`);
+  });
+  await liveScoreSync.window.KFStorage.loadKey("kaiserFantasyScores");
+  assert.equal(liveLedgerFetches, 1, "the detail view initially loads its full scoring history once");
+  assert.equal(await liveScoreSync.window.KFStorage.refreshFromServer(), false, "an unchanged compact summary does not trigger a full-ledger transfer");
+  assert.equal(liveLedgerFetches, 1, "background polling avoids re-fetching unchanged 9+ MB scoring history");
+  liveScoreStamp = 20;
+  liveScores = [{ id: "score-live-1", points: 12 }, { id: "score-live-2", points: 5 }];
+  assert.equal(await liveScoreSync.window.KFStorage.refreshFromServer(), true, "a newer compact score summary is detected");
+  assert.equal(liveLedgerFetches, 2, "a changed score summary triggers exactly one current-ledger refresh");
+  assert.equal(liveScoreSync.window.KFStorage.read("kaiserFantasyScores").length, 2, "loaded score detail views receive newly recorded results");
 
   // Large scoring histories must not use fetch keepalive: browsers impose a
   // small aggregate body limit on keepalive requests (typically 64 KiB), which
@@ -120,10 +179,10 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
       json: async () => value
     });
     if (parsed.pathname === "/api/github/status" && method === "GET") {
-      return jsonResponse({ configured: true, verified: true, build: "kf-mxon-qualifying-csv-bonuses-20261207s", activeYear: 2027, statusYear: 2027 });
+      return jsonResponse({ configured: true, verified: true, build: "kf-perf-commissioner-paging-20261209a", activeYear: 2027, statusYear: 2027 });
     }
     if (parsed.pathname === "/api/state" && method === "GET") {
-      return jsonResponse({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
+      return jsonResponse({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 0, scoreCount: 0, teams: {}, athletesByName: {}, athletesById: {} } });
     }
     if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "PUT") {
       capturedScoreSave = options;
@@ -164,7 +223,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     const parsed = new URL(String(url), "https://league.example");
     const method = String(options.method || "GET").toUpperCase();
     const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
-    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-mxon-qualifying-csv-bonuses-20261207s", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-perf-commissioner-paging-20261209a", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
     if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "PUT") {
       if (rejectFirstQuotaSave) {
@@ -190,7 +249,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   assert.deepEqual(quotaAttempts, [], "the scoring collection never attempts a localStorage setItem, avoiding the quota failure entirely");
   assert.equal(quotaSafe.window.KFStorage.pendingWrites, 0, "a confirmed large scoring retry clears its pending marker");
 
-  console.log("Storage diagnostics tests passed: live GitHub and season-state verification, cached-state false-positive prevention, retries, cache-busting, large score-save payloads, and localStorage-quota-safe scoring commits and failure/retry retention.");
+  console.log("Storage diagnostics tests passed: live GitHub and season-state verification, cached-state false-positive prevention, retries, cache-busting, large score-save payloads, localStorage-quota-safe scoring commits, on-demand history loading, and summary-triggered live score refreshes.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

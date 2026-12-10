@@ -238,7 +238,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-mxon-qualifying-csv-bonuses-20261207s";
+    const expectedStorageBuild = "kf-perf-commissioner-paging-20261209a";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
@@ -259,6 +259,18 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.response.status, 200);
     assert.equal(result.body.activeYear, 2027);
     assert.equal(result.body.state.kaiserFantasyAthletes[0].number, "21");
+    // Public pages load compact team/athlete scoring totals, not the full race ledger.
+    result = await api(baseUrl, "/api/state?excludeScores=1");
+    assert.equal(result.response.status, 200);
+    assert.ok(!Object.prototype.hasOwnProperty.call(result.body.state, "kaiserFantasyScores"), "the lightweight season response omits the large scoring collection");
+    assert.deepEqual(result.body.deferredKeys, ["kaiserFantasyScores"], "the client is told which data category can be fetched on demand");
+    assert.equal(result.body.scoreSummary.teams["team-1"].total, 35, "the compact summary retains the full team point total");
+    assert.equal(result.body.scoreSummary.teams["team-1"].bySeries.SMX, 35, "the compact summary preserves per-series standings");
+    assert.deepEqual(result.body.scoreSummary.athletesByName.historicracer, { points: 35, count: 2 }, "the compact summary preserves athlete points and scored-record presence");
+    result = await api(baseUrl, "/api/state/kaiserFantasyScores");
+    assert.equal(result.response.status, 200);
+    assert.equal(result.body.value.length, 2, "the full scoring ledger remains available through its dedicated on-demand endpoint");
+    assert.equal(result.body.exists, true);
     assert.ok(fakeGithub.files.has("league-data/seasons/2027.json"), "legacy single-file data is migrated to the active year's dedicated file");
     assert.ok(fakeGithub.files.has("league-data/season-index.json"), "the season index is persisted separately");
 

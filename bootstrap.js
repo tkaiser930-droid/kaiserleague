@@ -25,6 +25,9 @@
   const memoryValues = new Map();
   const memoryUpdatedAt = new Map();
   const memoryUnsynced = new Set();
+  const loadedKeys = new Set();
+  const keyLoadPromises = new Map();
+  let scoreSummary = null;
   let statusNode = null;
   let statusRevision = 0;
   let storageLabel = "GitHub season files";
@@ -137,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-mxon-qualifying-csv-bonuses-20261207s\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-perf-commissioner-paging-20261209a\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -183,16 +186,22 @@
     const detail = lastError?.message || "Network request failed";
     throw new Error(`${fallbackMessage} after ${attempts} attempts: ${detail}`);
   }
-  async function apiState(year) {
-    const url = year == null ? "/api/state" : yearUrl("/api/state", year);
-    const body = await fetchJson(url, { credentials: "same-origin" }, "GitHub season storage is unavailable");
+  async function apiState(year, { excludeScores = false } = {}) {
+    const url = new URL(year == null ? "/api/state" : yearUrl("/api/state", year), location.origin);
+    if (excludeScores) url.searchParams.set("excludeScores", "1");
+    const body = await fetchJson(url.pathname + url.search, { credentials: "same-origin" }, "GitHub season storage is unavailable");
     if (!body || typeof body.state !== "object" || !body.keyUpdatedAt) throw new Error("Invalid GitHub season response.");
+    return body;
+  }
+  async function apiKey(year, key) {
+    const body = await fetchJson(yearUrl("/api/state/" + encodeURIComponent(key), year), { credentials: "same-origin" }, "GitHub season data is unavailable");
+    if (!body || body.key !== key) throw new Error("Invalid GitHub data-category response.");
     return body;
   }
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-mxon-qualifying-csv-bonuses-20261207s") {
+    if (status.build !== "kf-perf-commissioner-paging-20261209a") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -212,13 +221,12 @@
     const latestLocalTs = localTimeForYear(key, year);
     const hasNewerLocalWrite = latestLocalTs > Number(updatedAt || 0);
     if (result.applied === false) {
-      const remote = await apiState(year);
+      const remote = await apiKey(year, key);
       // A newer browser write may have arrived while this request or the
       // conflict read was in flight. Check again after the awaited read.
       if (localTimeForYear(key, year) <= Number(updatedAt || 0)) {
-        if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
-          loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || 0), false, year);
-        } else clearLocal(key, year);
+        if (remote.exists) loadLocal(key, remote.value, Number(remote.updatedAt || 0), false, year);
+        else clearLocal(key, year);
       }
     } else if (!hasNewerLocalWrite && latestLocalTs === Number(updatedAt || 0) && JSON.stringify(parseScopedLocal(key, year)) === JSON.stringify(value)) {
       memoryUnsynced.delete(seasonToken(year, key));
@@ -234,6 +242,7 @@
   function clearLocal(key, targetYear = seasonYear) {
     const year = Number(targetYear);
     const token = seasonToken(year, key);
+    loadedKeys.add(token);
     memoryValues.delete(token);
     memoryUpdatedAt.delete(token);
     memoryUnsynced.delete(token);
@@ -251,6 +260,7 @@
   function loadLocal(key, value, updatedAt, pendingSync = false, targetYear = seasonYear) {
     const year = Number(targetYear);
     const token = seasonToken(year, key);
+    loadedKeys.add(token);
     if (LARGE_MEMORY_KEYS.has(key)) {
       memoryValues.set(token, value);
       memoryUpdatedAt.set(token, Number(updatedAt || 0));
@@ -288,18 +298,26 @@
   }
   function applyRemoteState(remote, targetYear = seasonYear) {
     const year = Number(targetYear);
+    const deferred = new Set(Array.isArray(remote.deferredKeys) ? remote.deferredKeys : []);
     for (const key of KEYS) {
+      if (deferred.has(key)) continue;
       if (Object.prototype.hasOwnProperty.call(remote.state, key)) {
         loadLocal(key, remote.state[key], Number(remote.keyUpdatedAt[key] || remote.savedAt || 0), false, year);
       } else clearLocal(key, year);
     }
+    if (remote.scoreSummary) scoreSummary = remote.scoreSummary;
     clearDirtyYear(year);
     if (year === Number(seasonYear)) lastError = null;
   }
   async function recoverPendingSeasonWrites(year, remote) {
     const target = Number(year);
     let savedAny = false;
+    const deferred = new Set(Array.isArray(remote.deferredKeys) ? remote.deferredKeys : []);
     for (const key of KEYS) {
+      if (deferred.has(key)) {
+        if (isUnsyncedForYear(key, target)) await loadKey(key, target);
+        continue;
+      }
       const localValue = parseScopedLocal(key, target);
       if (localValue === null || !isUnsyncedForYear(key, target)) continue;
       const localTs = localTimeForYear(key, target);
@@ -316,19 +334,51 @@
         localStorage.removeItem(seasonLocalKey(target, key, "unsynced"));
       }
     }
-    return savedAny ? await apiState(target) : remote;
+    return savedAny ? await apiState(target, { excludeScores: true }) : remote;
   }
   function storageRead(key) {
     const token = seasonToken(seasonYear, key);
     if (memoryValues.has(token)) return memoryValues.get(token);
+    // On the server-backed site, the complete scoring ledger is deliberately
+    // deferred until the Commissioner or a team owner opens a score-detail view.
+    // Return an empty collection rather than reviving a stale multi-megabyte browser mirror.
+    if (key === "kaiserFantasyScores" && mode === "server" && !loadedKeys.has(token)) return [];
     return parseLocal(key, seasonYear);
   }
+  async function loadKey(key, targetYear = seasonYear) {
+    if (!KEYS.includes(key)) throw new Error("Unknown league data category.");
+    const year = Number(targetYear), token = seasonToken(year, key);
+    if (loadedKeys.has(token)) return parseScopedLocal(key, year);
+    if (keyLoadPromises.has(token)) return keyLoadPromises.get(token);
+    const task = (async () => {
+      if (mode !== "server") {
+        const local = parseLocal(key, year);
+        if (local !== null) loadLocal(key, local, localTime(key, year), isUnsyncedForYear(key, year), year);
+        else clearLocal(key, year);
+        return parseScopedLocal(key, year) ?? (key === "kaiserFantasyScores" ? [] : null);
+      }
+      const remote = await apiKey(year, key);
+      const localValue = parseScopedLocal(key, year);
+      const localTs = localTimeForYear(key, year);
+      if (localValue !== null && isUnsyncedForYear(key, year) && localTs >= Number(remote.updatedAt || 0)) {
+        loadLocal(key, localValue, localTs || Date.now(), true, year);
+        await apiPut(key, localValue, localTs || Date.now(), year);
+      } else if (remote.exists) {
+        loadLocal(key, remote.value, Number(remote.updatedAt || 0), false, year);
+      } else clearLocal(key, year);
+      return parseScopedLocal(key, year) ?? (key === "kaiserFantasyScores" ? [] : null);
+    })();
+    keyLoadPromises.set(token, task);
+    try { return await task; } finally { keyLoadPromises.delete(token); }
+  }
+
   function storageWriteLarge(key, value) {
     if (!LARGE_MEMORY_KEYS.has(key)) return Promise.reject(new Error("This large-payload save is only available for scoring history."));
     const targetYear = Number(seasonYear);
     const prev = localTime(key, targetYear);
     const updatedAt = Math.max(Date.now(), prev + 1);
     const token = seasonToken(targetYear, key);
+    loadedKeys.add(token);
     memoryValues.set(token, value);
     memoryUpdatedAt.set(token, updatedAt);
     memoryUnsynced.add(token);
@@ -420,8 +470,14 @@
     const statusTicket = beginStatusCheck();
     if (mode !== "server") throw new Error("GitHub storage is not connected in this browser.");
     const liveStatus = await verifyGithubStatus(seasonYear);
-    const remote = await apiState(seasonYear);
+    const scoresLoaded = loadedKeys.has(seasonToken(seasonYear, "kaiserFantasyScores"));
+    const remote = await apiState(seasonYear, { excludeScores: !scoresLoaded });
     applyRemoteState(remote, seasonYear);
+    if (scoresLoaded && Object.prototype.hasOwnProperty.call(remote.state, "kaiserFantasyScores")) {
+      // Full score history was already requested on this page; a deliberate
+      // reload should replace it with the latest authoritative copy.
+      loadLocal("kaiserFantasyScores", remote.state.kaiserFantasyScores, Number(remote.keyUpdatedAt.kaiserFantasyScores || remote.savedAt || 0), false, seasonYear);
+    }
     if (liveStatus.autoSaveLastError) {
       lastError = new Error(liveStatus.autoSaveLastError);
       setStatus("GitHub save unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
@@ -431,9 +487,34 @@
   async function refreshFromServer() {
     if (mode !== "server") return false;
     await flush();
-    const remote = await apiState(seasonYear);
+    const remote = await apiState(seasonYear, { excludeScores: true });
     let changed = false;
+    const oldSummaryUpdatedAt = Number(scoreSummary?.updatedAt || 0);
+    if (remote.scoreSummary) {
+      scoreSummary = remote.scoreSummary;
+      if (Number(scoreSummary.updatedAt || 0) !== oldSummaryUpdatedAt) changed = true;
+      // Commissioner and team-detail views that already loaded full history
+      // still need live updates, but should not re-download 9+ MB on every
+      // background poll. Only refresh the full ledger when its compact summary
+      // reports a newer version (or a defensive score-count mismatch).
+      const scoreToken = seasonToken(seasonYear, "kaiserFantasyScores");
+      if (loadedKeys.has(scoreToken)) {
+        const currentScores = parseScopedLocal("kaiserFantasyScores", seasonYear);
+        const currentCount = Array.isArray(currentScores) ? currentScores.length : 0;
+        const localScoreStamp = localTimeForYear("kaiserFantasyScores", seasonYear);
+        const remoteScoreStamp = Number(remote.scoreSummary.updatedAt || 0);
+        const remoteScoreCount = Number(remote.scoreSummary.scoreCount || 0);
+        if (remoteScoreStamp > localScoreStamp || remoteScoreCount !== currentCount) {
+          const latestScores = await apiKey(seasonYear, "kaiserFantasyScores");
+          if (latestScores.exists) loadLocal("kaiserFantasyScores", latestScores.value, Number(latestScores.updatedAt || 0), false, seasonYear);
+          else clearLocal("kaiserFantasyScores", seasonYear);
+          changed = true;
+        }
+      }
+    }
+    const deferred = new Set(Array.isArray(remote.deferredKeys) ? remote.deferredKeys : []);
     for (const key of KEYS) {
+      if (deferred.has(key)) continue;
       const hasRemoteStamp = Object.prototype.hasOwnProperty.call(remote.keyUpdatedAt, key);
       const remoteTs = Number(remote.keyUpdatedAt[key] || 0);
       const localTs = localTime(key, seasonYear);
@@ -521,7 +602,7 @@
       // year-tagged, so a late save can only update its own season cache.
       await flush();
       const liveStatus = await verifyGithubStatus(target);
-      let remote = await apiState(target);
+      let remote = await apiState(target, { excludeScores: true });
       remote = await recoverPendingSeasonWrites(target, remote);
       await flush();
       // Change the active browser mirror before applying the response. Any late
@@ -530,6 +611,17 @@
       activeYear = Number(remote.activeYear || activeYear);
       storageLabel = remote.storageLabel || "GitHub season files";
       applyRemoteState(remote, target);
+      if (document.body?.dataset?.page === "commissioner") {
+        // Invalidate the selected season's in-memory ledger so the next visit
+        // to Scoring or Historical Results loads its latest copy on demand.
+        // Do not transfer a multi-megabyte score file during a season switch
+        // while the Commissioner is working in another section.
+        const scoreToken = seasonToken(target, "kaiserFantasyScores");
+        loadedKeys.delete(scoreToken);
+        memoryValues.delete(scoreToken);
+        memoryUpdatedAt.delete(scoreToken);
+        memoryUnsynced.delete(scoreToken);
+      }
       if (liveStatus.autoSaveLastError) {
         lastError = new Error(liveStatus.autoSaveLastError);
         setStatus("GitHub save unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
@@ -546,7 +638,7 @@
     const result = await readJson(res, "Season archive failed");
     activeYear = Number(result.currentYear);
     seasonYear = activeYear;
-    const remote = await apiState(seasonYear);
+    const remote = await apiState(seasonYear, { excludeScores: true });
     applyRemoteState(remote, seasonYear);
     return result;
   }
@@ -571,6 +663,8 @@
     get seasonYear() { return seasonYear; },
     beginStatusCheck,
     get pendingWrites() { return dirtyKeys.size; },
+    isKeyLoaded: key => loadedKeys.has(seasonToken(seasonYear, key)) || (mode !== "server" && parseLocal(key, seasonYear) !== null),
+    getScoreSummary: () => scoreSummary,
     reportStatus: (text, state, ticket) => {
       if (!isCurrentStatusCheck(ticket)) return false;
       if (text === "Connected") {
@@ -586,7 +680,7 @@
     write: storageWrite,
     read: storageRead,
     writeLarge: storageWriteLarge,
-    flush, refreshFromServer, loadServerState, exportState, replaceState, clearAll,
+    flush, refreshFromServer, loadServerState, loadKey, exportState, replaceState, clearAll,
     commissionerLogin, commissionerSession, commissionerLogout, getSeasonMeta, setSeasonYear, archiveSeason, copySeason, reconnect,
     keys: KEYS.slice()
   };
@@ -598,14 +692,20 @@
     // first so a warm cache cannot produce a false Connected indication.
     const liveStatus = await verifyGithubStatus();
     activeYear = Number(liveStatus.activeYear || liveStatus.statusYear || 2027);
-    const remote = await apiState(activeYear);
+    const remote = await apiState(activeYear, { excludeScores: true });
     preserveUnassignedLegacyCopy();
     mode = "server";
     activeYear = Number(remote.activeYear || remote.seasonYear || activeYear);
     seasonYear = activeYear;
     storageLabel = remote.storageLabel || "GitHub season files";
+    if (remote.scoreSummary) scoreSummary = remote.scoreSummary;
     const work = [];
+    const deferred = new Set(Array.isArray(remote.deferredKeys) ? remote.deferredKeys : []);
     for (const key of KEYS) {
+      if (deferred.has(key)) {
+        if (isUnsyncedForYear(key, seasonYear)) work.push(loadKey(key, seasonYear));
+        continue;
+      }
       // Only recover a browser write carrying an explicit year tag for this
       // exact active season. Old flat keys have no reliable year ownership.
       const localValue = parseScopedLocal(key, seasonYear), localTs = localTimeForYear(key, seasonYear);
@@ -691,8 +791,11 @@
       window.addEventListener("online", () => { if (mode !== "server") reconnect(); else verifyLiveConnection(); });
       window.addEventListener("focus", () => { if (mode !== "server") reconnect(); else verifyLiveConnection(); });
     }
+    // The multi-megabyte scoring ledger is intentionally not loaded when the
+    // Commissioner dashboard opens. The Scoring and Historical Results tabs
+    // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-mxon-qualifying-csv-bonuses-20261207s";
+    script.src = "app.js?v=kf-perf-commissioner-paging-20261209a";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }

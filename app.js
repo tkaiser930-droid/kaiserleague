@@ -490,6 +490,55 @@ function flagByRider(riderId,riderName,riderClass,fallbackCountry="",fallbackReg
 }
 const teams=()=>{let t=read(K.T,[]);return Array.isArray(t)?t:Object.entries(t).map(([key,v])=>({...v,key:v.key||key}))},saveTeams=t=>write(K.T,t);
 const athletes=()=>read(K.A,[]),saveAthletes=a=>write(K.A,a),scores=()=>read(K.S,[]),roster=t=>Array.isArray(t.roster)?t.roster:[],key=t=>String(t.key??t.id??norm(t.name)),tname=t=>t.name||t.teamName||key(t);
+const scoreHistoryLoaded=()=>!window.KFStorage||window.KFStorage.isKeyLoaded?.(K.S)===true;
+const COMMISSIONER_SCORE_PAGE_SIZE=100;
+let commissionerScoreLoadPromise=null,commissionerScoreLoadYear=0;
+let commissionerSeededScoreYears=new Set();
+let commissionerScoreHistorySource=null,commissionerScoreHistorySorted=[],commissionerScoreHistoryPage=0;
+let commissionerAthletePage=0,commissionerScoredEventPage=0,historicalEventPage=0;
+let scoredGroupsSource=null,scoredGroupsCache=[];
+let historicalBreakdownSource=null,historicalBreakdownCache=[],historicalBreakdownPage=0;
+let historicalEventSource=null,historicalEventSorted=[];
+let historicalSummarySource=null,historicalSummaryCache=null;
+function commissionerActiveTab(){return document.querySelector("[data-comm-tab].active")?.dataset?.commTab||"athletes"}
+async function ensureCommissionerScoresLoaded(){
+ const year=Number(selectedSeasonYear||window.KFStorage?.seasonYear||activeSeasonYear());
+ if(scoreHistoryLoaded())return scores();
+ if(commissionerScoreLoadPromise&&commissionerScoreLoadYear===year)return commissionerScoreLoadPromise;
+ commissionerScoreLoadYear=year;
+ commissionerScoreLoadPromise=(async()=>{
+  const target=$("scoreHistory");if(target)target.innerHTML='<p class="muted">Loading scoring history from GitHub…</p>';
+  const historyTarget=$("historicalAverageTable");if(historyTarget)historyTarget.innerHTML='<p class="muted">Loading historical scoring data from GitHub…</p>';
+  await window.KFStorage.loadKey(K.S,year);
+  if(Number(selectedSeasonYear||window.KFStorage?.seasonYear)===year&&!commissionerSeededScoreYears.has(year)){
+   // Existing legacy-series cleanup runs after the deferred scoring download.
+   seed();
+   commissionerSeededScoreYears.add(year);
+   await window.KFStorage.flush?.();
+  }
+  if(Number(selectedSeasonYear||window.KFStorage?.seasonYear)===year){
+   commissionerScoreHistorySource=null;scoredGroupsSource=null;historicalBreakdownSource=null;
+   historicalEventSource=null;historicalSummarySource=null;commissionerScoredEventPage=0;historicalEventPage=0;commissionerScoreHistoryPage=0;historicalBreakdownPage=0;
+  }
+  return scores();
+ })().finally(()=>{if(commissionerScoreLoadYear===year)commissionerScoreLoadPromise=null});
+ return commissionerScoreLoadPromise;
+}
+let scoreIndexCache={source:null,byTeam:new Map(),byTeamSeries:new Map(),byAthleteName:new Map(),byAthleteId:new Map()};
+function scoreIndex(){
+ const source=scores();if(source===scoreIndexCache.source)return scoreIndexCache;
+ const next={source,byTeam:new Map(),byTeamSeries:new Map(),byAthleteName:new Map(),byAthleteId:new Map()};
+ const add=(map,id,points)=>{if(!id)return;map.set(id,(map.get(id)||0)+points)};
+ const addAthlete=(map,id,points)=>{if(!id)return;const old=map.get(id)||{points:0,count:0};old.points+=points;old.count++;map.set(id,old)};
+ for(const record of source){const points=Number(record?.points||0),teamKey=String(record?.teamKey??"");
+  if(teamKey){add(next.byTeam,teamKey,points);const bucket=scoreSeriesBucket(record),seriesKey=`${teamKey}|${bucket}`;add(next.byTeamSeries,seriesKey,points)}
+  const recordName=norm(record?.riderName||record?.athleteName||"");
+  if(recordName)addAthlete(next.byAthleteName,recordName,points);
+  else if(record?.riderId)addAthlete(next.byAthleteId,String(record.riderId),points);
+ }
+ scoreIndexCache=next;return next;
+}
+function scoreSummaryAthlete(a){const summary=window.KFStorage?.getScoreSummary?.();if(!summary)return {points:0,count:0};const idValue=String(id(a)||""),nameValue=norm(name(a)),byName=summary.athletesByName?.[nameValue]||{points:0,count:0},byId=summary.athletesById?.[idValue]||{points:0,count:0};return {points:Number(byName.points||0)+Number(byId.points||0),count:Number(byName.count||0)+Number(byId.count||0)}}
 const BRAND={
 Honda:{color:"#E60012",logo:"honda",image:"https://global.honda/en/wingmark/assets/img/2dlogo/7.webp",fit:"wide"},
 Yamaha:{color:"#003399",logo:"yamaha",image:"https://3.bp.blogspot.com/-Y_Pw6SK7wM8/VtbvwDNlfwI/AAAAAAAAOhY/n99f-418EnE/s1600/logo-yamaha-tuning_forks.jpg",fit:"square"},
@@ -785,12 +834,12 @@ const storedAthletes=athletes().map(a=>{const n=normalizeAthleteSeries(a),nation
 if(JSON.stringify(storedAthletes)!==JSON.stringify(athletes()))saveAthletes(storedAthletes);
 const normalizedTeams=teams().map(t=>({...t,roster:roster(t).map(a=>{const master=storedAthletes.find(m=>id(m)===id(a)||(norm(name(m))===norm(name(a))&&norm(cls(m))===norm(cls(a))));const merged=normalizeAthleteSeries(master?{...a,...master}:a),nationality=normalizeNationality(merged.nationality)||master?.nationality||KNOWN_NATIONALITY[norm(name(a))]||"";return {...merged,number:normalizeNumber(merged.number,name(merged)),nationality,nationalityRegion:normalizeRegion(nationality,merged.nationalityRegion||master?.nationalityRegion)}}).filter(a=>!a.seriesArchived)}));
 if(JSON.stringify(normalizedTeams)!==JSON.stringify(teams()))saveTeams(normalizedTeams);
-for(const k of [K.S,K.TR,K.CAL])if(!Array.isArray(read(k,null)))write(k,[]);if(!read(K.D,null))write(K.D,{picks:[]});if(!read(K.DS,null))write(K.DS,{});
+for(const k of [K.TR,K.CAL])if(!Array.isArray(read(k,null)))write(k,[]);if(scoreHistoryLoaded()&&!Array.isArray(read(K.S,null)))write(K.S,[]);if(!read(K.D,null))write(K.D,{picks:[]});if(!read(K.DS,null))write(K.DS,{});
 migrateLegacyCanadianDraftRoom();
-migrateRemovedSeriesHistory();
+if(scoreHistoryLoaded())migrateRemovedSeriesHistory();
 }
 function owner(a){return teams().find(t=>roster(t).some((r,i)=>id(r)===id(a)||(norm(name(r))===norm(name(a))&&norm(cls(r))===norm(cls(a)))))}
-function total(t){return scores().filter(s=>String(s.teamKey)===key(t)).reduce((n,s)=>n+Number(s.points||0),0)}
+function total(t){if(!scoreHistoryLoaded())return Number(window.KFStorage?.getScoreSummary?.()?.teams?.[key(t)]?.total||0);return scoreIndex().byTeam.get(key(t))||0}
 function scoreSeriesBucket(record){
  const value=clean(record?.series||record?.division||record?.riderClass||""),key=norm(value),primary=norm(record?.riderClass||record?.athleteClass||record?.division||"");
  if(key==="mxon"){
@@ -808,7 +857,7 @@ function scoreSeriesBucket(record){
  if(["f1","f2","f3","f1academy"].includes(key))return "F1";
  return value;
 }
-function teamSeriesTotal(t,series){return scores().filter(s=>String(s.teamKey)===key(t)&&scoreSeriesBucket(s)===series).reduce((n,s)=>n+Number(s.points||0),0)}
+function teamSeriesTotal(t,series){if(!scoreHistoryLoaded())return Number(window.KFStorage?.getScoreSummary?.()?.teams?.[key(t)]?.bySeries?.[series]||0);return scoreIndex().byTeamSeries.get(`${key(t)}|${series}`)||0}
 function athleteScoreRecords(a){return scores().filter(s=>{
  const recordName=norm(s.riderName||s.athleteName||""),athleteName=norm(name(a));
  // Do not attach another driver's results merely because a legacy riderId collides.
@@ -817,7 +866,8 @@ function athleteScoreRecords(a){return scores().filter(s=>{
  const byName=!!recordName&&recordName===athleteName;
  return !!byId||byName;
 })}
-function athleteSeasonPoints(a){return athleteScoreRecords(a).reduce((n,s)=>n+Number(s.points||0),0)}
+function athleteSeasonPoints(a){if(!scoreHistoryLoaded())return scoreSummaryAthlete(a).points;const index=scoreIndex(),byName=index.byAthleteName.get(norm(name(a)))||{points:0,count:0},byId=index.byAthleteId.get(String(id(a)||""))||{points:0,count:0};return byName.points+byId.points}
+function athleteHasScores(a){if(!scoreHistoryLoaded())return scoreSummaryAthlete(a).count>0;const index=scoreIndex(),byName=index.byAthleteName.get(norm(name(a)))||{count:0},byId=index.byAthleteId.get(String(id(a)||""))||{count:0};return byName.count+byId.count>0}
 function counts(t){let c={};SERIES.forEach(s=>c[s]=0);roster(t).forEach(a=>{if(c[cls(a)]!==undefined)c[cls(a)]++});return c}
 function hasOpenPrimaryRosterSlot(t,a){if(!t||!a||roster(t).length>=MAX_ROSTER_SIZE)return false;const limit=REQ[cls(a)];return limit===undefined||(counts(t)[cls(a)]||0)<limit}
 function quota(t){const c=counts(t);return Object.entries(REQ).map(([s,n])=>`<div><strong>${c[s]}/${n}</strong>${s}</div>`).join("")}
@@ -827,7 +877,7 @@ function renderTopUndraftedAthletes(){
  const el=$("topUndraftedAthletes");if(!el)return;
  const divisions=SERIES;
  const rows=divisions.map(division=>{
-  const candidates=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))&&norm(cls(a))===norm(division)&&!owner(a)).map(a=>({athlete:a,records:athleteScoreRecords(a),points:athleteSeasonPoints(a)})).filter(x=>x.records.length).sort((a,b)=>b.points-a.points||compareRiderNumbers(a.athlete,b.athlete));
+  const candidates=athletes().filter(a=>!a.seriesArchived&&SERIES.includes(cls(a))&&norm(cls(a))===norm(division)&&!owner(a)&&athleteHasScores(a)).map(a=>({athlete:a,points:athleteSeasonPoints(a)})).sort((a,b)=>b.points-a.points||compareRiderNumbers(a.athlete,b.athlete));
   const top=candidates[0];
   if(!top)return `<tr><td><b>${esc(division)}</b></td><td colspan="3" class="muted">No scored undrafted athletes yet</td></tr>`;
   const a=top.athlete;
@@ -1047,7 +1097,7 @@ function renderTeamTradeAlerts(k){
  });
  panel.innerHTML=alerts.join("");panel.hidden=alerts.length===0;
 }
-function showManage(k){if($("teamManagePanel"))$("teamManagePanel").hidden=false;renderRosterLockNotice("manage");const t=teams().find(t=>key(t)===k);if(!t)return;$("manageLogin").hidden=true;$("manageBody").hidden=false;$("manageTitle").textContent=tname(t);renderTeamTradeAlerts(k);$("managedSummary").innerHTML=`<div><strong>${roster(t).length}/${MAX_ROSTER_SIZE}</strong><span>Roster spots</span></div><div><strong>${total(t).toLocaleString()}</strong><span>Season points</span></div><div><strong>${esc(t.owner||"Owner")}</strong><span>Team owner</span></div>`;$("teamQuota").innerHTML=quota(t);options($("freeAgent"),sortRiders(athletes().filter(a=>!a.seriesArchived&&PRIMARY_SERIES_OPTIONS.includes(cls(a))&&!owner(a))).map(a=>{const locked=lockedRosterRoomsForAthlete(a);return {value:id(a),label:`${nationalityText(a.nationality,a.nationalityRegion)} #${clean(athleteNumberForSeries(a,cls(a))||"—")} ${name(a)} — ${seriesDisplayText(a)}${locked.length?` · LOCKED (${locked.join(", ")})`:""}`,disabled:locked.length>0,title:locked.length?`Locked while ${locked.join(", ")} has an active event.`:""}}),"Choose a free agent");$("managedRoster").innerHTML=table(["Athlete","Series","Manufacturer","Action"],sortRiders(roster(t)).map(a=>{const locked=lockedRosterRoomsForAthlete(a);return `<tr><td>${athleteDetailButtonHTML(a)}</td><td>${seriesDisplayHTML(a)}</td><td>${brandBadge(a.manufacturer||"—")}</td><td><button class="inline" data-drop="${esc(id(a))}" ${locked.length?`disabled title="Locked while ${esc(locked.join(", "))} has an active event."`:""}>${locked.length?"Locked":"Drop"}</button></td></tr>`}));$("managedRoster").querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{const current=roster(t).find(a=>id(a)===b.dataset.drop);const locked=lockedRosterRoomsForAthlete(current);if(locked.length){$("rosterMessage").textContent=`This athlete cannot be dropped while ${locked.join(", ")} has an active event.`;return}if(confirm("Drop this athlete?")){t.roster=t.roster.filter(a=>id(a)!==b.dataset.drop);saveTeams(teams().map(x=>key(x)===k?t:x));showManage(k);refresh()}});$("managedScores").innerHTML=table(["Place","Athlete","Event / Round","Bonuses","Points","Recorded"],scores().filter(s=>String(s.teamKey)===k).slice().sort(compareScoreRiders).map(s=>`<tr><td>${s.place?esc(s.place):"—"}</td><td>${athleteNameHTML(riderFromRecord(s),true,true,s.division||s.riderClass,s.riderNumber)}</td><td>${scoreEventLabel(s)}</td><td>${bonusText(s)}</td><td class="points">${Number(s.points||0)}</td><td>${formatVancouverDateTime(s.recordedAt).split(", ").slice(0,2).join(", ")}</td></tr>`))}
+function showManage(k){if(window.KFStorage?.mode==="server"&&!scoreHistoryLoaded()){const scoreTarget=$("managedScores");if(scoreTarget)scoreTarget.innerHTML="<p class=\"muted\">Loading your team\'s scoring details…</p>";window.KFStorage.loadKey(K.S).then(()=>{if(sessionStorage.getItem("managedTeam")===k)showManage(k)}).catch(error=>{if(scoreTarget)scoreTarget.textContent="Scoring details could not be loaded: "+error.message});return}if($("teamManagePanel"))$("teamManagePanel").hidden=false;renderRosterLockNotice("manage");const t=teams().find(t=>key(t)===k);if(!t)return;$("manageLogin").hidden=true;$("manageBody").hidden=false;$("manageTitle").textContent=tname(t);renderTeamTradeAlerts(k);$("managedSummary").innerHTML=`<div><strong>${roster(t).length}/${MAX_ROSTER_SIZE}</strong><span>Roster spots</span></div><div><strong>${total(t).toLocaleString()}</strong><span>Season points</span></div><div><strong>${esc(t.owner||"Owner")}</strong><span>Team owner</span></div>`;$("teamQuota").innerHTML=quota(t);options($("freeAgent"),sortRiders(athletes().filter(a=>!a.seriesArchived&&PRIMARY_SERIES_OPTIONS.includes(cls(a))&&!owner(a))).map(a=>{const locked=lockedRosterRoomsForAthlete(a);return {value:id(a),label:`${nationalityText(a.nationality,a.nationalityRegion)} #${clean(athleteNumberForSeries(a,cls(a))||"—")} ${name(a)} — ${seriesDisplayText(a)}${locked.length?` · LOCKED (${locked.join(", ")})`:""}`,disabled:locked.length>0,title:locked.length?`Locked while ${locked.join(", ")} has an active event.`:""}}),"Choose a free agent");$("managedRoster").innerHTML=table(["Athlete","Series","Manufacturer","Action"],sortRiders(roster(t)).map(a=>{const locked=lockedRosterRoomsForAthlete(a);return `<tr><td>${athleteDetailButtonHTML(a)}</td><td>${seriesDisplayHTML(a)}</td><td>${brandBadge(a.manufacturer||"—")}</td><td><button class="inline" data-drop="${esc(id(a))}" ${locked.length?`disabled title="Locked while ${esc(locked.join(", "))} has an active event."`:""}>${locked.length?"Locked":"Drop"}</button></td></tr>`}));$("managedRoster").querySelectorAll("[data-drop]").forEach(b=>b.onclick=()=>{const current=roster(t).find(a=>id(a)===b.dataset.drop);const locked=lockedRosterRoomsForAthlete(current);if(locked.length){$("rosterMessage").textContent=`This athlete cannot be dropped while ${locked.join(", ")} has an active event.`;return}if(confirm("Drop this athlete?")){t.roster=t.roster.filter(a=>id(a)!==b.dataset.drop);saveTeams(teams().map(x=>key(x)===k?t:x));showManage(k);refresh()}});$("managedScores").innerHTML=table(["Place","Athlete","Event / Round","Bonuses","Points","Recorded"],scores().filter(s=>String(s.teamKey)===k).slice().sort(compareScoreRiders).map(s=>`<tr><td>${s.place?esc(s.place):"—"}</td><td>${athleteNameHTML(riderFromRecord(s),true,true,s.division||s.riderClass,s.riderNumber)}</td><td>${scoreEventLabel(s)}</td><td>${bonusText(s)}</td><td class="points">${Number(s.points||0)}</td><td>${formatVancouverDateTime(s.recordedAt).split(", ").slice(0,2).join(", ")}</td></tr>`))}
 function selectedScoreScheduleEvent(){const eventId=$("scoreScheduleEvent")?.value;return eventId?read(K.CAL,[]).find(event=>String(event.id)===String(eventId))||null:null}
 function scoreClasses(series){return series==="MXON"?["MXON"]:[...(SERIES_GROUPS[series]||[series])]}
 function scoreBonusConfig(series,division=""){
@@ -1165,7 +1215,7 @@ function updateScoreModeControls(){
   else note.textContent="Select riders by finish position. Bonus checkboxes are independent for each rider, so bonuses can be assigned to multiple riders or left unused.";
  }
 }
-function updateScoreClass(){const series=$("scoreSeries")?.value||"SMX",sel=$("scoreClass");if(!sel)return;const prior=sel.value,classes=scoreClasses(series);options(sel,classes.map(c=>({value:c,label:c})),"Choose class / group");sel.value=classes.includes(prior)?prior:classes[0];renderScoreScheduleOptions();updateScoreModeControls();renderScoreEntryTable()}
+function updateScoreClass(){const series=$("scoreSeries")?.value||"SMX",sel=$("scoreClass");if(!sel)return;const prior=sel.value,classes=scoreClasses(series);options(sel,classes.map(c=>({value:c,label:c})),"Choose class / group");sel.value=classes.includes(prior)?prior:classes[0];renderScoreScheduleOptions();updateScoreModeControls();if(document.body?.dataset?.page==="commissioner"&&!scoreHistoryLoaded()){const tableEl=$("scoreEntryTable");if(tableEl)tableEl.innerHTML='<p class="muted">Scoring history will load when you open the Scoring section.</p>';return}renderScoreEntryTable()}
 function renderScoreScheduleOptions(){const sel=$("scoreScheduleEvent");if(!sel)return;const chosen=sel.value,series=$("scoreSeries")?.value||"SMX",list=read(K.CAL,[]).filter(e=>eventRoom(e.series)===series).slice().sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));options(sel,list.map(e=>({value:String(e.id),label:`${clean(e.round)?`Round ${e.round} · `:""}${eventTypeLabel(e)!=="—"?`${eventTypeLabel(e)} · `:""}${clean(e.name)||"Unnamed event"}${e.date?` — ${eventDateLabel(e)}`:""}${e.country?` · ${countryRegionLabel(e.country,e.region)}`:""}`})),"Choose a scheduled event (optional)");if(list.some(e=>String(e.id)===chosen))sel.value=chosen}
 function currentScoringScope(config=scoreFormatConfig()){
  const series=canonicalScoreSeries($("scoreSeries")?.value||"SMX"),scheduled=selectedScoreScheduleEvent();
@@ -1207,6 +1257,10 @@ function syncScoreRiderOptions(){
 }
 function renderScoreEntryTable(){
  const el=$("scoreEntryTable");if(!el)return;
+ if(document.body?.dataset?.page==="commissioner"&&!scoreHistoryLoaded()){
+  el.innerHTML='<p class="muted">Scoring history will load when you open the Scoring section.</p>';
+  return;
+ }
  const series=$("scoreSeries")?.value||"SMX",division=$("scoreClass")?.value||"",config=scoreFormatConfig(),bonuses=config.bonuses,list=scoringAthletesForSelectedClass();
  const athleteOptions='<option value="">Select athlete…</option>'+list.map(a=>{const t=owner(a),label=`${nationalityText(a.nationality,a.nationalityRegion)} #${clean(athleteNumberForSeries(a,division))||"—"} ${name(a)} — ${t?tname(t):"Free agent"} · ${seriesDisplayText(a)}`;return `<option value="${esc(id(a))}">${esc(label)}</option>`}).join("");
  const rows=Array.from({length:config.rowCount},(_,i)=>{const place=i+1,base=(config.positionPoints[i]||0)*config.multiplier,checks=bonuses.map(([key,label,points=2])=>`<td class="score-bonus-cell"><label class="score-bonus"><input type="checkbox" data-bonus="${key}" data-points="${points}" aria-label="${esc(label)} (${points} points) bonus for position ${place}"><span>${esc(label)} (+${points})</span></label></td>`).join("");return `<tr data-score-row="${place}" data-base-points="${base}" data-multiplier="${config.multiplier}"><td class="score-place">${place}</td><td><select class="score-rider-select" data-place="${place}" aria-label="Athlete in position ${place}">${athleteOptions}</select></td><td class="points score-base">${base}</td>${checks}<td class="score-bonus-points">0</td><td class="points score-total">${base}</td></tr>`});
@@ -1778,10 +1832,11 @@ function setupOfficialResultsImport(){
 }
 function setupScoreGrid(){
  const series=$("scoreSeries");if(!series)return;
- $("scoredEventSeriesFilter")?.addEventListener("change",renderScoredEventHistory);
- $("scoredEventDivisionFilter")?.addEventListener("change",renderScoredEventHistory);
- $("scoredEventSearch")?.addEventListener("input",renderScoredEventHistory);
- $("clearScoredEventFilters")?.addEventListener("click",()=>{if($("scoredEventSeriesFilter"))$("scoredEventSeriesFilter").value="";if($("scoredEventDivisionFilter"))$("scoredEventDivisionFilter").value="";if($("scoredEventSearch"))$("scoredEventSearch").value="";renderScoredEventHistory()});
+ const resetScoredEventPage=()=>{commissionerScoredEventPage=0;renderScoredEventHistory()};
+ $("scoredEventSeriesFilter")?.addEventListener("change",resetScoredEventPage);
+ $("scoredEventDivisionFilter")?.addEventListener("change",resetScoredEventPage);
+ $("scoredEventSearch")?.addEventListener("input",resetScoredEventPage);
+ $("clearScoredEventFilters")?.addEventListener("click",()=>{if($("scoredEventSeriesFilter"))$("scoredEventSeriesFilter").value="";if($("scoredEventDivisionFilter"))$("scoredEventDivisionFilter").value="";if($("scoredEventSearch"))$("scoredEventSearch").value="";resetScoredEventPage()});
  series.addEventListener('change',()=>{scoringPhase="";if($("scoreRaceSize"))$("scoreRaceSize").value=["F1","MotoGP"].includes(series.value)?"22":"20";updateScoreClass()});
  $("scoreClass")?.addEventListener('change',renderScoreEntryTable);
  $("scoreRaceSize")?.addEventListener('change',()=>{updateScoreModeControls();renderScoreEntryTable()});
@@ -1809,10 +1864,11 @@ async function persistScoringResults(nextScores){
  write(K.S,nextScores);
  return window.KFStorage?.mode||"browser";
 }
-function scoredGroups(){const map=new Map();scores().forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});return [...map.values()]}
+function scoredGroups(){const source=scores();if(source===scoredGroupsSource)return scoredGroupsCache;const map=new Map();source.forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});scoredGroupsSource=source;scoredGroupsCache=[...map.values()];return scoredGroupsCache}
 function renderScoredEventHistory(){
  const el=$("scoredEventHistory");if(!el)return;
- const allGroups=scoredGroups().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))||String(a.event).localeCompare(String(b.event)));
+ if(!scoreHistoryLoaded()){el.innerHTML='<p class="muted">Scored event history loads when the Scoring section is opened.</p>';return}
+ const allGroups=scoredGroups().slice().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))||String(a.event).localeCompare(String(b.event)));
  const seriesSelect=$("scoredEventSeriesFilter"),divisionSelect=$("scoredEventDivisionFilter"),searchInput=$("scoredEventSearch");
  if(seriesSelect)setCommissionerFilterOptions(seriesSelect,[...new Set(allGroups.map(g=>g.series).filter(Boolean))].sort().map(value=>({value,label:value})),"All series");
  const seriesFilter=seriesSelect?.value||"";
@@ -1820,7 +1876,11 @@ function renderScoredEventHistory(){
  if(divisionSelect)setCommissionerFilterOptions(divisionSelect,[...new Set(seriesGroups.map(g=>g.division).filter(Boolean))].sort().map(value=>({value,label:value})),"All divisions");
  const divisionFilter=divisionSelect?.value||"",query=clean(searchInput?.value).toLowerCase();
  const groups=seriesGroups.filter(g=>!divisionFilter||g.division===divisionFilter).filter(g=>!query||[g.series,g.division,g.event,g.round,g.eventType,g.scoringPhase,g.supercrossScoringFormat].join(" ").toLowerCase().includes(query));
- el.innerHTML=table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],groups.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`}));
+ const pages=Math.max(1,Math.ceil(groups.length/COMMISSIONER_SCORE_PAGE_SIZE));commissionerScoredEventPage=Math.min(commissionerScoredEventPage,pages-1);
+ const start=commissionerScoredEventPage*COMMISSIONER_SCORE_PAGE_SIZE;
+ const visible=groups.slice(start,start+COMMISSIONER_SCORE_PAGE_SIZE);
+ el.innerHTML=visible.length?table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],visible.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`})): '<p class="muted">No scored event groups match these filters.</p>';
+ renderCommissionerPagination(el,"commissionerScoredEventPagination",groups.length,commissionerScoredEventPage,page=>{commissionerScoredEventPage=page;renderScoredEventHistory()});
  const summary=$("scoredEventFilterSummary");if(summary)summary.textContent=`Showing ${groups.length} of ${allGroups.length} scored event groups${seriesFilter?` · ${seriesFilter}`:""}${divisionFilter?` · ${divisionFilter}`:""}.`;
  el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring));
 }
@@ -1875,20 +1935,45 @@ function renderCommissionerAthletes(){
   const searchable=[name(a),a.number,...Object.values(a.secondaryNumbers||{}),a.raceTeam,a.manufacturer,cls(a),...(athleteSeries(a)||[]),countryRegionLabel(a.nationality,a.nationalityRegion),teamName].join(" ").toLowerCase();
   return (!query||searchable.includes(query))&&(!seriesFilter||athleteSeries(a).includes(seriesFilter))&&(!ownerFilter||(ownerFilter==="__free_agent__"?!team:!!team&&key(team)===ownerFilter));
  }).sort((a,b)=>compareRiderNumbers({...a,number:athleteNumberForSeries(a,seriesFilter||cls(a))},{...b,number:athleteNumberForSeries(b,seriesFilter||cls(b))}));
- target.innerHTML=table(["Athlete","Series","Number","Manufacturer","Owner","Action"],filtered.map(a=>{const team=owner(a),displaySeries=seriesFilter&&athleteSeries(a).includes(seriesFilter)?seriesFilter:cls(a),numberAthlete={...a,primarySeries:displaySeries,class:displaySeries},status=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":"",isMXONDivision(displaySeries)&&a.reigningMXONChampion?"MXON Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td>${athleteNameHTML(a,true,true,displaySeries)}<div>${status}</div></td><td>${seriesDisplayHTML(a)}</td><td>${numberHTML(athleteNumberForSeries(a,displaySeries),a.manufacturer,numberAthlete)||"—"}</td><td>${brandBadge(a.manufacturer||"—")}</td><td>${esc(team? tname(team):"Free Agent")}</td><td class="action-cell"><button class="inline" type="button" data-edit="${esc(id(a))}">Edit Rider</button> <button class="inline" type="button" data-delete="${esc(id(a))}">Delete</button></td></tr>`}));
- const summary=$("commAthleteFilterSummary");if(summary)summary.textContent=`Showing ${filtered.length.toLocaleString()} of ${all.length.toLocaleString()} athletes.`;
+ const pages=Math.max(1,Math.ceil(filtered.length/COMMISSIONER_SCORE_PAGE_SIZE));commissionerAthletePage=Math.min(commissionerAthletePage,pages-1);
+ const start=commissionerAthletePage*COMMISSIONER_SCORE_PAGE_SIZE,visible=filtered.slice(start,start+COMMISSIONER_SCORE_PAGE_SIZE);
+ target.innerHTML=table(["Athlete","Series","Number","Manufacturer","Owner","Action"],visible.map(a=>{const team=owner(a),displaySeries=seriesFilter&&athleteSeries(a).includes(seriesFilter)?seriesFilter:cls(a),numberAthlete={...a,primarySeries:displaySeries,class:displaySeries},status=[a.pointsLeader?"Points Leader":"",a.reigningTripleCrownChampion?"Triple Crown Champion":"",a.reigningSMXChampion?"SMX Champion":"",a.reigningWorldChampion?"World Champion":"",isMXONDivision(displaySeries)&&a.reigningMXONChampion?"MXON Champion":""].filter(Boolean).map(x=>`<span class="badge">${x}</span>`).join(" ");return `<tr><td>${athleteNameHTML(a,true,true,displaySeries)}<div>${status}</div></td><td>${seriesDisplayHTML(a)}</td><td>${numberHTML(athleteNumberForSeries(a,displaySeries),a.manufacturer,numberAthlete)||"—"}</td><td>${brandBadge(a.manufacturer||"—")}</td><td>${esc(team? tname(team):"Free Agent")}</td><td class="action-cell"><button class="inline" type="button" data-edit="${esc(id(a))}">Edit Rider</button> <button class="inline" type="button" data-delete="${esc(id(a))}">Delete</button></td></tr>`}));
+ renderCommissionerPagination(target,"commissionerAthletePagination",filtered.length,commissionerAthletePage,page=>{commissionerAthletePage=page;renderCommissionerAthletes()});
+ const summary=$("commAthleteFilterSummary");if(summary)summary.textContent=`Showing ${filtered.length.toLocaleString()} of ${all.length.toLocaleString()} athletes · ${start+1}-${Math.min(filtered.length,start+visible.length)} on this page.`;
  target.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>beginEditAthlete(b.dataset.edit));
  target.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>{if(confirm("Delete athlete from database? Historic scores remain.")){const delId=b.dataset.delete;saveAthletes(athletes().filter(a=>id(a)!==delId));saveTeams(teams().map(t=>({...t,roster:roster(t).filter(a=>id(a)!==delId)})));renderComm();refresh()}});
 }
+function renderCommissionerPagination(host,id,total,page,onPage){
+ let controls=document.getElementById(id);
+ if(!controls){controls=document.createElement("div");controls.id=id;controls.className="commissioner-pagination";host.insertAdjacentElement("afterend",controls)}
+ const pages=Math.max(1,Math.ceil(total/COMMISSIONER_SCORE_PAGE_SIZE)),current=Math.min(Math.max(0,page),pages-1);
+ const start=total?current*COMMISSIONER_SCORE_PAGE_SIZE+1:0,end=Math.min(total,(current+1)*COMMISSIONER_SCORE_PAGE_SIZE);
+ controls.innerHTML=`<span>Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}</span><span>Page ${current+1} of ${pages}</span><button class="btn alt" type="button" data-page-direction="-1" ${current===0?"disabled":""}>Previous</button><button class="btn alt" type="button" data-page-direction="1" ${current>=pages-1?"disabled":""}>Next</button>`;
+ controls.querySelectorAll("[data-page-direction]").forEach(button=>button.onclick=()=>onPage(Math.min(pages-1,Math.max(0,current+Number(button.dataset.pageDirection)))));
+}
+function renderCommissionerScoreHistory(){
+ const host=$("scoreHistory");if(!host)return;
+ if(!scoreHistoryLoaded()){host.innerHTML='<p class="muted">Open the Scoring section to load the detailed scoring ledger.</p>';return}
+ const source=scores();
+ if(source!==commissionerScoreHistorySource){commissionerScoreHistorySource=source;commissionerScoreHistorySorted=source.slice().sort((a,b)=>{const eventCmp=String(a.event||"").localeCompare(String(b.event||""));return eventCmp||Number(a.place||999)-Number(b.place||999)||compareScoreRiders(a,b)});commissionerScoreHistoryPage=0}
+ const start=commissionerScoreHistoryPage*COMMISSIONER_SCORE_PAGE_SIZE;
+ const rows=commissionerScoreHistorySorted.slice(start,start+COMMISSIONER_SCORE_PAGE_SIZE).map(s=>`<tr><td>${s.place?esc(s.place):"—"}</td><td>${athleteNameHTML(riderFromRecord(s),true,true,s.division||s.riderClass,s.riderNumber)}</td><td>${esc(s.teamName||"Unrostered / Free Agent")}</td><td>${scoreEventLabel(s)}</td><td>${bonusText(s)}</td><td class="points">${Number(s.points||0)}</td><td>${formatVancouverDateTime(s.recordedAt)}</td></tr>`);
+ host.innerHTML=rows.length?table(["Place","Athlete","Team at scoring","Event / Round","Bonuses","Points","Recorded"],rows):'<p class="muted">No scoring records have been saved for this season yet.</p>';
+ renderCommissionerPagination(host,"commissionerScoreHistoryPagination",commissionerScoreHistorySorted.length,commissionerScoreHistoryPage,page=>{commissionerScoreHistoryPage=page;renderCommissionerScoreHistory()});
+}
+function renderCommissionerScoringPanel(){
+ if(!scoreHistoryLoaded())return;
+ updateScoreClass();renderScoreScheduleOptions();renderCommissionerScoreHistory();renderScoredEventHistory();
+}
 function renderComm(){
  if(!$("commAthletes"))return;
- options($("assignTeam"),teams().map(t=>({value:key(t),label:tname(t)})),"Free agent");
- renderCommissionerAthletes();
- renderScoreScheduleOptions();renderScoreEntryTable();
- $("scoreHistory").innerHTML=table(["Place","Athlete","Team at scoring","Event / Round","Bonuses","Points","Recorded"],scores().slice().sort((a,b)=>{const eventCmp=String(a.event||"").localeCompare(String(b.event||""));return eventCmp||Number(a.place||999)-Number(b.place||999)||compareScoreRiders(a,b)}).map(s=>`<tr><td>${s.place?esc(s.place):"—"}</td><td>${athleteNameHTML(riderFromRecord(s),true,true,s.division||s.riderClass,s.riderNumber)}</td><td>${esc(s.teamName||"Unrostered / Free Agent")}</td><td>${scoreEventLabel(s)}</td><td>${bonusText(s)}</td><td class="points">${Number(s.points||0)}</td><td>${formatVancouverDateTime(s.recordedAt)}</td></tr>`));
- renderScoredEventHistory();
- renderCommSchedule();
- if(!$("commTabPanel-history")?.hidden)renderHistoricalSeasonPanel();
+ const active=commissionerActiveTab();
+ if(active==="athletes"){
+  options($("assignTeam"),teams().map(t=>({value:key(t),label:tname(t)})),"Free agent");
+  renderCommissionerAthletes();
+ }else if(active==="schedule")renderCommSchedule();
+ else if(active==="scoring"&&scoreHistoryLoaded())renderCommissionerScoringPanel();
+ else if(active==="history"&&scoreHistoryLoaded())renderHistoricalSeasonPanel();
 }
 function populateEditAthleteForm(a,athleteId=id(a)){
  $("editAthleteId").value=String(athleteId||"");
@@ -1950,9 +2035,9 @@ function commissionerSeasonYears(){
  for(let year=active;year>=2010;year--)years.push(String(year));
  return years;
 }
-async function renderCommissionerSeasonControls(){
+async function renderCommissionerSeasonControls(metaOverride=null){
  const select=$("commissionerSeasonYear"),source=$("copySeasonSource");if(!select)return;
- try{commissionerSeasonMeta=await window.KFStorage.getSeasonMeta()}catch(error){commissionerSeasonMeta={activeYear:Number(activeSeasonYear()),seasons:{}}}
+ try{commissionerSeasonMeta=metaOverride||await window.KFStorage.getSeasonMeta()}catch(error){commissionerSeasonMeta={activeYear:Number(activeSeasonYear()),seasons:{}}}
  const active=Number(commissionerSeasonMeta.activeYear||activeSeasonYear()),years=[];
  for(let year=active;year>=2010;year--)years.push(String(year));
  const label=year=>Number(year)===active?`${year} · Current Season`:`${year} · Archived`;
@@ -1964,36 +2049,57 @@ async function renderCommissionerSeasonControls(){
  const archiveButton=$("archiveCurrentSeason");if(archiveButton)archiveButton.disabled=String(selectedSeasonYear)!==String(active);
 }
 function historicalScoringBreakdown(records){
- const groups=new Map();
- records.forEach(record=>{
+ if(records===historicalBreakdownSource)return historicalBreakdownCache;
+ const groups=new Map(),athleteById=new Map(athletes().map(athlete=>[id(athlete),athlete]));
+ const snapshotKeys=["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring"];
+ for(const record of records){
   const riderId=String(record.riderId||norm(record.riderName||record.athleteName));
   const series=canonicalScoreSeries(record.series||eventRoom(record.riderClass||record.division||""));
   const division=clean(record.division||record.riderClass||"—");
   const groupKey=`${riderId}|${norm(series)}|${norm(division)}`;
-  if(!groups.has(groupKey))groups.set(groupKey,{riderId,series,division,records:[],rounds:new Set(),total:0});
-  const group=groups.get(groupKey);group.records.push(record);group.rounds.add(scoreRoundKey(record));group.total+=Number(record.points||0);
- });
- return [...groups.values()].map(group=>{
-  const athlete=athletes().find(item=>id(item)===group.riderId)||riderFromRecord(group.records[0]);
-  const snapshotKeys=["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring"];
-  const plateRecord=group.records.slice().sort((a,b)=>athleteResultDateValue(b)-athleteResultDateValue(a)).find(record=>snapshotKeys.some(key=>Object.prototype.hasOwnProperty.call(record,key)))||group.records[0];
+  let group=groups.get(groupKey);
+  if(!group){group={riderId,series,division,firstRecord:record,plateRecord:null,plateRecordDate:-Infinity,rounds:new Set(),total:0};groups.set(groupKey,group)}
+  group.rounds.add(scoreRoundKey(record));group.total+=Number(record.points||0);
+  if(snapshotKeys.some(key=>Object.prototype.hasOwnProperty.call(record,key))){
+   const dateValue=athleteResultDateValue(record);
+   if(!group.plateRecord||dateValue>group.plateRecordDate){group.plateRecord=record;group.plateRecordDate=dateValue}
+  }
+ }
+ const result=[...groups.values()].map(group=>{
+  const athlete=athleteById.get(group.riderId)||riderFromRecord(group.firstRecord);
+  const plateRecord=group.plateRecord||group.firstRecord;
   const plateAthlete=athletePlateSnapshotFromRecord(athlete,plateRecord);
-  return {...group,athlete,plateAthlete,plateRecord,roundCount:group.rounds.size,average:group.rounds.size?group.total/group.rounds.size:0};
+  return {riderId:group.riderId,series:group.series,division:group.division,athlete,plateAthlete,plateRecord,roundCount:group.rounds.size,total:group.total,average:group.rounds.size?group.total/group.rounds.size:0};
  }).sort((a,b)=>compareRiderNumbers(a.athlete,b.athlete)||a.series.localeCompare(b.series)||a.division.localeCompare(b.division));
+ historicalBreakdownSource=records;historicalBreakdownCache=result;historicalBreakdownPage=0;return result;
 }
 function renderHistoricalSeasonPanel(){
  const summary=$("historicalSeasonSummary"),breakdownEl=$("historicalAverageTable"),eventsEl=$("historicalEventTable");if(!summary||!breakdownEl||!eventsEl)return;
+ if(!scoreHistoryLoaded()){
+  summary.innerHTML='<p class="muted">Historical scoring data loads when you open this section.</p>';
+  breakdownEl.innerHTML='<p class="muted">Loading historical scoring data from GitHub…</p>';
+  eventsEl.innerHTML='<p class="muted">Loading historical event data…</p>';
+  return;
+ }
  const year=String(selectedSeasonYear),active=activeSeasonYear(),records=scores(),groups=scoredGroups();
- const riders=new Set(records.map(item=>String(item.riderId||norm(item.riderName||item.athleteName))).filter(Boolean));
- const rounds=new Set(records.map(scoreRoundKey));
+ if(records!==historicalSummarySource){
+  const riders=new Set(),rounds=new Set();
+  for(const record of records){riders.add(String(record.riderId||norm(record.riderName||record.athleteName)).trim());rounds.add(scoreRoundKey(record))}
+  riders.delete("");historicalSummarySource=records;historicalSummaryCache={riders:riders.size,rounds:rounds.size};
+ }
  const status=year===active?"Current season":"Archived season";
- summary.innerHTML=`<div class="summary"><div><strong>${esc(year)}</strong><span>Season</span></div><div><strong>${esc(status)}</strong><span>Status</span></div><div><strong>${records.length.toLocaleString()}</strong><span>Scored rider segments</span></div><div><strong>${riders.size.toLocaleString()}</strong><span>Riders scored</span></div><div><strong>${rounds.size.toLocaleString()}</strong><span>Unique rounds</span></div></div><p class="muted">Each year is stored in its own GitHub file. Season totals never carry forward. Averages are calculated per rider, series and class using unique event rounds; multiple motos and qualifying sessions at the same event count as one round.</p>`;
- const averageRows=historicalScoringBreakdown(records).map(item=>`<tr><td>${athleteDetailButtonHTML(item.plateAthlete||item.athlete,true,true,item.division,item.plateRecord?.riderNumber||athleteNumberForSeries(item.athlete,item.division))}</td><td>${esc(item.series)}</td><td>${esc(item.division)}</td><td class="points">${item.total.toLocaleString()}</td><td>${item.roundCount}</td><td class="points">${item.average.toFixed(2)}</td></tr>`);
+ summary.innerHTML=`<div class="summary"><div><strong>${esc(year)}</strong><span>Season</span></div><div><strong>${esc(status)}</strong><span>Status</span></div><div><strong>${records.length.toLocaleString()}</strong><span>Scored rider segments</span></div><div><strong>${historicalSummaryCache.riders.toLocaleString()}</strong><span>Riders scored</span></div><div><strong>${historicalSummaryCache.rounds.toLocaleString()}</strong><span>Unique rounds</span></div></div><p class="muted">Each year is stored in its own GitHub file. Season totals never carry forward. Averages are calculated per rider, series and class using unique event rounds; multiple motos and qualifying sessions at the same event count as one round.</p>`;
+ const breakdown=historicalScoringBreakdown(records),averageStart=historicalBreakdownPage*COMMISSIONER_SCORE_PAGE_SIZE,averagePage=breakdown.slice(averageStart,averageStart+COMMISSIONER_SCORE_PAGE_SIZE);
+ const averageRows=averagePage.map(item=>`<tr><td>${athleteDetailButtonHTML(item.plateAthlete||item.athlete,true,true,item.division,item.plateRecord?.riderNumber||athleteNumberForSeries(item.athlete,item.division))}</td><td>${esc(item.series)}</td><td>${esc(item.division)}</td><td class="points">${item.total.toLocaleString()}</td><td>${item.roundCount}</td><td class="points">${item.average.toFixed(2)}</td></tr>`);
  breakdownEl.innerHTML=averageRows.length?table(["Rider","Series","Class","Total Points","Rounds","Average / Round"],averageRows):'<p class="muted">No scored results are saved for this season yet.</p>';
- const eventRows=groups.slice().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt))).map(group=>`<tr><td>${esc(group.series||"—")}</td><td>${esc(group.division||"—")}</td><td>${esc([group.eventType,group.scoringPhase].filter(Boolean).join(" · ")||"—")}</td><td>${scoreEventLabel(group)}</td><td>${group.records.length}</td><td>${group.recordedAt?formatVancouverDateTime(group.recordedAt):"—"}</td><td><button type="button" class="inline" data-history-edit="${esc(group.key)}">Edit Scoring</button></td></tr>`);
- eventsEl.innerHTML=groups.length?table(["Series","Class","Segment","Event / Round","Riders","Last Updated","Action"],eventRows):'<p class="muted">No events have been scored in this season yet.</p>';
+ renderCommissionerPagination(breakdownEl,"historicalAveragePagination",breakdown.length,historicalBreakdownPage,page=>{historicalBreakdownPage=page;renderHistoricalSeasonPanel()});
+ if(groups!==historicalEventSource){historicalEventSource=groups;historicalEventSorted=groups.slice().sort((a,b)=>String(b.recordedAt).localeCompare(String(a.recordedAt)));historicalEventPage=0}
+ const eventPageCount=Math.max(1,Math.ceil(historicalEventSorted.length/COMMISSIONER_SCORE_PAGE_SIZE));historicalEventPage=Math.min(historicalEventPage,eventPageCount-1);
+ const eventStart=historicalEventPage*COMMISSIONER_SCORE_PAGE_SIZE;
+ const eventRows=historicalEventSorted.slice(eventStart,eventStart+COMMISSIONER_SCORE_PAGE_SIZE).map(group=>`<tr><td>${esc(group.series||"—")}</td><td>${esc(group.division||"—")}</td><td>${esc([group.eventType,group.scoringPhase].filter(Boolean).join(" · ")||"—")}</td><td>${scoreEventLabel(group)}</td><td>${group.records.length}</td><td>${group.recordedAt?formatVancouverDateTime(group.recordedAt):"—"}</td><td><button type="button" class="inline" data-history-edit="${esc(group.key)}">Edit Scoring</button></td></tr>`);
+ eventsEl.innerHTML=eventRows.length?table(["Series","Class","Segment","Event / Round","Riders","Last Updated","Action"],eventRows):'<p class="muted">No events have been scored in this season yet.</p>';
+ renderCommissionerPagination(eventsEl,"historicalEventPagination",historicalEventSorted.length,historicalEventPage,page=>{historicalEventPage=page;renderHistoricalSeasonPanel()});
  eventsEl.querySelectorAll("[data-history-edit]").forEach(button=>button.onclick=()=>{activateCommissionerTab("scoring");beginEditScoring(button.dataset.historyEdit)});
- renderCommissionerSeasonControls();
 }
 async function switchCommissionerSeason(year){
  const target=Number(year),message=$("commissionerSeasonStatus"),panel=$("commBody");
@@ -2005,9 +2111,11 @@ async function switchCommissionerSeason(year){
  try{
   await window.KFStorage.setSeasonYear(target);
   selectedSeasonYear=target;sessionStorage.setItem("commSeasonYear",String(target));
-  editingScoreGroupKey=null;scoringPhase="";
+  editingScoreGroupKey=null;scoringPhase="";commissionerAthletePage=0;commissionerScoredEventPage=0;historicalEventPage=0;
   if($("scoreSubmitButton")){$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;}
-  seed();await renderCommissionerSeasonControls();renderComm();renderCommSchedule();renderHistoricalSeasonPanel();refresh();
+  seed();await renderCommissionerSeasonControls();renderComm();
+  if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());
+  refresh();
  }catch(error){if(message)message.textContent=`Could not open ${target}: ${error.message}. The previous season remains selected.`;$("commissionerSeasonYear").value=String(selectedSeasonYear);}
  finally{if(panel)panel.inert=wasInert;}
 }
@@ -2017,7 +2125,7 @@ async function copyRidersFromSeason(){
  const label=series==="all"?"all series":series;
  const behavior=series==="all"?"This replaces the destination athlete directory and updates matching roster copies.":"This adds or updates athletes with this primary or secondary series affiliation, preserves destination athletes in other series, and updates matching roster copies.";
  if(!confirm(`Copy ${label} athletes from ${source} into ${target}? ${behavior} Rider numbers, race teams and manufacturers remain independent in each year's file.`))return;
- try{const result=await window.KFStorage.copySeason(source,target,["riders"],{riderSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied/updated ${result.copiedRiderCount??result.riderCount} ${label} athletes from ${source} to ${target}. Destination athletes outside the selected series were preserved.`;await renderCommissionerSeasonControls();renderComm();renderHistoricalSeasonPanel();refresh();}
+ try{const result=await window.KFStorage.copySeason(source,target,["riders"],{riderSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied/updated ${result.copiedRiderCount??result.riderCount} ${label} athletes from ${source} to ${target}. Destination athletes outside the selected series were preserved.`;await renderCommissionerSeasonControls();renderComm();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());refresh();}
  catch(error){message.textContent=`Athlete copy failed: ${error.message}`;}
 }
 async function copyScheduleFromSeason(){
@@ -2026,12 +2134,16 @@ async function copyScheduleFromSeason(){
  const label=series==="all"?"all series":series;
  const behavior=series==="all"?"This replaces the entire destination schedule.":`This replaces only the destination ${series} events and preserves all other destination series events.`;
  if(!confirm(`Copy the ${label} schedule from ${source} into ${target}? ${behavior} Dates are shifted to ${target}; the source schedule remains unchanged.`))return;
- try{const result=await window.KFStorage.copySeason(source,target,["schedule"],{scheduleSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied ${result.copiedScheduleCount??result.scheduleCount} ${label} schedule events from ${source} to ${target}. Other destination series calendars were preserved.`;await renderCommissionerSeasonControls();renderCommSchedule();renderSchedule();renderHistoricalSeasonPanel();}
+ try{const result=await window.KFStorage.copySeason(source,target,["schedule"],{scheduleSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied ${result.copiedScheduleCount??result.scheduleCount} ${label} schedule events from ${source} to ${target}. Other destination series calendars were preserved.`;await renderCommissionerSeasonControls();renderCommSchedule();renderSchedule();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());}
  catch(error){message.textContent=`Schedule copy failed: ${error.message}`;}
 }
 async function archiveCurrentSeason(){
  const year=String(activeSeasonYear()),message=$("historicalActionMessage");
  if(String(selectedSeasonYear)!==year){message.textContent=`Select the current season (${year}) before archiving it.`;return;}
+ if(!scoreHistoryLoaded()){
+  if(message)message.textContent="Loading the scoring ledger to prepare an accurate archive summary…";
+  try{await ensureCommissionerScoresLoaded()}catch(error){if(message)message.textContent=`The season cannot be archived until its scoring history is available: ${error.message||"Unknown storage error"}`;return;}
+ }
  const nextYear=String(Number(year)+1);
  const records=scores(),roundCount=new Set(records.map(scoreRoundKey)).size;
  if(!confirm(`ARCHIVE ${year} SEASON\n\nThis saves a complete separate GitHub file containing ${athletes().length} riders, ${teams().length} teams, ${records.length} scoring records, ${roundCount} scored rounds and ${read(K.CAL,[]).length} schedule events.\n\n${nextYear} becomes the new current season. The rider directory and team identities carry forward as independent copies. Rosters, points, trades, draft and schedule start fresh. Previous-year rider numbers and race teams remain unchanged.\n\nContinue?`))return;
@@ -2039,7 +2151,9 @@ async function archiveCurrentSeason(){
   const result=await window.KFStorage.archiveSeason(Number(year));
   selectedSeasonYear=Number(result.currentYear);sessionStorage.setItem("commSeasonYear",String(selectedSeasonYear));editingScoreGroupKey=null;
   message.textContent=`${year} is archived. ${nextYear} is now the current season. Historical data remains in ${year}'s separate GitHub file; ${nextYear} starts without carried-over points, rosters, trades, draft or schedule.`;
-  seed();await renderCommissionerSeasonControls();renderComm();renderCommSchedule();renderHistoricalSeasonPanel();refresh();
+  seed();await renderCommissionerSeasonControls();renderComm();
+  if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());
+  refresh();
  }catch(error){message.textContent=`Archive could not be confirmed: ${error.message}. Check the year selector and GitHub repository before retrying.`;}
 }
 function activateCommissionerTab(tabKey){
@@ -2051,7 +2165,20 @@ function activateCommissionerTab(tabKey){
   button.setAttribute("aria-selected",active?"true":"false");
   button.tabIndex=active?0:-1;
  });
- allowed.forEach(key=>{const panel=$("commTabPanel-"+key);if(panel)panel.hidden=key!==tabKey});if(tabKey==="data"&&!commissionerDataTabInitialized&&sessionStorage.getItem("commAuthV2")==="yes") { commissionerDataTabInitialized=true; dataInit(); }if(tabKey==="history")renderHistoricalSeasonPanel();
+ allowed.forEach(key=>{const panel=$("commTabPanel-"+key);if(panel)panel.hidden=key!==tabKey});
+ const commissionerVisible=sessionStorage.getItem("commAuthV2")==="yes"&&!!$("commBody")&&!$("commBody").hidden;
+ if(tabKey==="data"&&!commissionerDataTabInitialized&&commissionerVisible) { commissionerDataTabInitialized=true; dataInit(); }
+ if(commissionerVisible&&tabKey==="athletes")renderCommissionerAthletes();
+ else if(commissionerVisible&&tabKey==="schedule")renderCommSchedule();
+ if(commissionerVisible&&(tabKey==="scoring"||tabKey==="history")){
+  const host=$(tabKey==="scoring"?"scoreHistory":"historicalAverageTable");
+  const renderActive=()=>{if(commissionerActiveTab()!==tabKey)return;if(tabKey==="scoring")renderCommissionerScoringPanel();else renderHistoricalSeasonPanel()};
+  if(scoreHistoryLoaded())renderActive();
+  else{
+   if(host)host.innerHTML='<p class="muted">Loading scoring history from GitHub…</p>';
+   ensureCommissionerScoresLoaded().then(renderActive).catch(error=>{if(host)host.innerHTML=`<p class="muted">Scoring history could not be loaded: ${esc(error.message||"Unknown error")}</p>`});
+  }
+ }
 }
 function setupCommissionerTabs(){
  const buttons=[...document.querySelectorAll("[data-comm-tab]")];
@@ -2073,6 +2200,10 @@ async function runYearlyRosterReset(){
  if(sessionStorage.getItem("commAuthV2")!=="yes"){
   if(message)message.textContent="Sign in as commissioner to use the yearly reset.";
   return;
+ }
+ if(!scoreHistoryLoaded()){
+  if(message)message.textContent="Loading scoring records before the reset summary…";
+  try{await ensureCommissionerScoresLoaded()}catch(error){if(message)message.textContent=`Could not load scoring records; no reset was made. ${error.message||""}`;return;}
  }
  const currentTeams=teams();
  const currentScores=scores();
@@ -2107,7 +2238,7 @@ async function runYearlyRosterReset(){
 }
 function commInit(){
  setupCommissionerTabs();
- populatePrimarySeriesSelect($("athClass"),"250");populatePrimarySeriesSelect($("editAthClass"),"250");populateNationalitySelect($("athNationality"));populateNationalitySelect($("editAthNationality"));populateNationalitySelect($("eventCountry"));populateRegionSelect($("athNationalityRegion"),$("athNationality"));populateRegionSelect($("editAthNationalityRegion"),$("editAthNationality"));populateRegionSelect($("eventRegion"),$("eventCountry"));$("athNationality").onchange=()=>populateRegionSelect($("athNationalityRegion"),$("athNationality"));$("editAthNationality").onchange=()=>populateRegionSelect($("editAthNationalityRegion"),$("editAthNationality"));$("eventCountry").onchange=()=>populateRegionSelect($("eventRegion"),$("eventCountry"));$("commAthleteSearch").addEventListener("input",renderCommissionerAthletes);$("commAthleteSeriesFilter").addEventListener("change",renderCommissionerAthletes);$("commAthleteOwnerFilter").addEventListener("change",renderCommissionerAthletes);$("clearCommAthleteFilters").onclick=()=>{$("commAthleteSearch").value="";$("commAthleteSeriesFilter").value="";$("commAthleteOwnerFilter").value="";renderCommissionerAthletes()};$("commScheduleSearch").addEventListener("input",renderCommSchedule);["commScheduleSeriesFilter","commScheduleTypeFilter","commScheduleYearFilter"].forEach(id=>$(id).addEventListener("change",renderCommSchedule));$("clearCommScheduleFilters").onclick=()=>{$("commScheduleSearch").value="";$("commScheduleSeriesFilter").value="";$("commScheduleTypeFilter").value="";$("commScheduleYearFilter").value="";renderCommSchedule()};renderSecondarySeriesChecks("athSecondarySeries",[], $("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});renderSecondarySeriesChecks("editAthSecondarySeries",[], $("editAthClass").value);renderSecondaryNumberInputs("editAthSecondaryNumberFields",[],{});$("athSecondarySeries").addEventListener("change",()=>renderSecondaryNumberInputs("athSecondaryNumberFields",secondarySeriesChecked("athSecondarySeries",$("athClass").value),secondaryNumbersFromInputs("athSecondaryNumberFields")));$("editAthSecondarySeries").addEventListener("change",()=>renderSecondaryNumberInputs("editAthSecondaryNumberFields",secondarySeriesChecked("editAthSecondarySeries",$("editAthClass").value),secondaryNumbersFromInputs("editAthSecondaryNumberFields")));$("athClass").onchange=()=>refreshSecondarySeriesEditor("athSecondarySeries","athSecondaryNumberFields",$("athClass").value);$("editAthClass").onchange=()=>refreshSecondarySeriesEditor("editAthSecondarySeries","editAthSecondaryNumberFields",$("editAthClass").value);populateScheduleSeriesSelect();populateScoreSeriesSelect();populateDraftRoomSelects();setupScoreGrid();setupOfficialResultsImport();$("scoreForm").onsubmit=submitRaceResults;$("cancelScoreEdit").onclick=cancelScoreEdit;
+ populatePrimarySeriesSelect($("athClass"),"250");populatePrimarySeriesSelect($("editAthClass"),"250");populateNationalitySelect($("athNationality"));populateNationalitySelect($("editAthNationality"));populateNationalitySelect($("eventCountry"));populateRegionSelect($("athNationalityRegion"),$("athNationality"));populateRegionSelect($("editAthNationalityRegion"),$("editAthNationality"));populateRegionSelect($("eventRegion"),$("eventCountry"));$("athNationality").onchange=()=>populateRegionSelect($("athNationalityRegion"),$("athNationality"));$("editAthNationality").onchange=()=>populateRegionSelect($("editAthNationalityRegion"),$("editAthNationality"));$("eventCountry").onchange=()=>populateRegionSelect($("eventRegion"),$("eventCountry"));let commissionerAthleteSearchTimer=0;const resetCommissionerAthletePage=()=>{commissionerAthletePage=0;renderCommissionerAthletes()};$("commAthleteSearch").addEventListener("input",()=>{commissionerAthletePage=0;clearTimeout(commissionerAthleteSearchTimer);commissionerAthleteSearchTimer=setTimeout(renderCommissionerAthletes,120)});$("commAthleteSeriesFilter").addEventListener("change",resetCommissionerAthletePage);$("commAthleteOwnerFilter").addEventListener("change",resetCommissionerAthletePage);$("clearCommAthleteFilters").onclick=()=>{$("commAthleteSearch").value="";$("commAthleteSeriesFilter").value="";$("commAthleteOwnerFilter").value="";resetCommissionerAthletePage()};$("commScheduleSearch").addEventListener("input",renderCommSchedule);["commScheduleSeriesFilter","commScheduleTypeFilter","commScheduleYearFilter"].forEach(id=>$(id).addEventListener("change",renderCommSchedule));$("clearCommScheduleFilters").onclick=()=>{$("commScheduleSearch").value="";$("commScheduleSeriesFilter").value="";$("commScheduleTypeFilter").value="";$("commScheduleYearFilter").value="";renderCommSchedule()};renderSecondarySeriesChecks("athSecondarySeries",[], $("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});renderSecondarySeriesChecks("editAthSecondarySeries",[], $("editAthClass").value);renderSecondaryNumberInputs("editAthSecondaryNumberFields",[],{});$("athSecondarySeries").addEventListener("change",()=>renderSecondaryNumberInputs("athSecondaryNumberFields",secondarySeriesChecked("athSecondarySeries",$("athClass").value),secondaryNumbersFromInputs("athSecondaryNumberFields")));$("editAthSecondarySeries").addEventListener("change",()=>renderSecondaryNumberInputs("editAthSecondaryNumberFields",secondarySeriesChecked("editAthSecondarySeries",$("editAthClass").value),secondaryNumbersFromInputs("editAthSecondaryNumberFields")));$("athClass").onchange=()=>refreshSecondarySeriesEditor("athSecondarySeries","athSecondaryNumberFields",$("athClass").value);$("editAthClass").onchange=()=>refreshSecondarySeriesEditor("editAthSecondarySeries","editAthSecondaryNumberFields",$("editAthClass").value);populateScheduleSeriesSelect();populateScoreSeriesSelect();populateDraftRoomSelects();setupScoreGrid();setupOfficialResultsImport();$("scoreForm").onsubmit=submitRaceResults;$("cancelScoreEdit").onclick=cancelScoreEdit;
  $("editAthleteForm").onsubmit=saveEditedAthlete;
  const cancelEdit=()=>{$("editAthletePanel").hidden=true;$("editAthleteForm").reset();$("editAthleteMessage").textContent=""};
  $("cancelEditAthlete").onclick=cancelEdit;$("cancelEditAthleteBottom").onclick=cancelEdit;
@@ -2121,8 +2252,9 @@ function commInit(){
   if(selectedSeasonYear!==Number(window.KFStorage.seasonYear))await window.KFStorage.setSeasonYear(selectedSeasonYear);
   sessionStorage.setItem("commAuthV2","yes");
   $("commLogin").hidden=true;$("commBody").hidden=false;
-  await renderCommissionerSeasonControls();seed();renderComm();renderCommSchedule();renderHistoricalSeasonPanel();
+  await renderCommissionerSeasonControls(meta);seed();
   const requested=["athletes","scoring","draft","schedule","history","data"].includes(requestedCommissionerTab)?requestedCommissionerTab:"athletes";
+  if(requested==="athletes")options($("assignTeam"),teams().map(team=>({value:key(team),label:tname(team)})),"Free agent");
   activateCommissionerTab(requested);return true;
  };
  if(sessionStorage.getItem("commAuthV2")==="yes")enterCommissionerBody().catch(error=>{$("commLogin").hidden=false;$("commLoginMessage").textContent=error.message||"Commissioner session could not be restored."});
@@ -2311,7 +2443,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-mxon-qualifying-csv-bonuses-20261207s")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-perf-commissioner-paging-20261209a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
