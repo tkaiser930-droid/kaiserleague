@@ -513,7 +513,7 @@ body[data-page="home"] #topUndraftedAthletes {
 
 
 /* Historical per-event race-team correction tool. */
-.historical-race-team-tool .historical-race-team-controls{margin-top:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.historical-race-team-tool .historical-race-team-controls{margin-top:8px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .historical-race-team-tool .historical-race-team-event-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:18px 0 8px}
 .historical-race-team-tool .historical-race-team-event-heading h3{margin:0}
 .historical-race-team-events{display:grid;gap:7px;max-height:440px;overflow:auto;padding:10px;border:1px solid var(--line);border-radius:10px;background:#10121a}
