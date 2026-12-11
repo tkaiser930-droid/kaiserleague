@@ -2073,7 +2073,78 @@ function historicalScoringBreakdown(records){
  }).sort((a,b)=>compareRiderNumbers(a.athlete,b.athlete)||a.series.localeCompare(b.series)||a.division.localeCompare(b.division));
  historicalBreakdownSource=records;historicalBreakdownCache=result;historicalBreakdownPage=0;return result;
 }
-let historicalRaceTeamSelectedEventKeys=new Set(),historicalRaceTeamLastAthleteKey="";
+function historicalRecordBelongsToYear(record,year=selectedSeasonYear){
+ const savedYear=Number(record?.seasonYear||0);
+ return !savedYear||savedYear===Number(year);
+}
+function historicalRecordMatchesAthlete(record,athlete){
+ const recordId=clean(record?.riderId),athleteId=id(athlete),recordName=norm(record?.riderName||record?.athleteName||""),athleteName=norm(name(athlete));
+ if(recordId&&recordId===athleteId&&(!recordName||recordName===athleteName))return true;
+ if(!recordName||recordName!==athleteName)return false;
+ const athleteDivisions=new Set([cls(athlete),...(Array.isArray(athlete?.secondarySeries)?athlete.secondarySeries:[])].map(norm));
+ const recordDivisions=[record?.division,record?.riderClass,record?.athleteClass].map(norm).filter(Boolean);
+ return !recordDivisions.length||recordDivisions.some(division=>athleteDivisions.has(division));
+}
+function historicalRosterMatchesAthlete(rosterAthlete,athlete){
+ const rosterId=id(rosterAthlete),athleteId=id(athlete),rosterName=norm(name(rosterAthlete)),athleteName=norm(name(athlete));
+ if(rosterId&&athleteId&&rosterId===athleteId&&rosterName===athleteName)return true;
+ if(!rosterName||rosterName!==athleteName)return false;
+ if(rosterId&&athleteId&&rosterId!==athleteId)return false;
+ const rosterClass=norm(cls(rosterAthlete)),athleteClass=norm(cls(athlete));
+ return !rosterClass||!athleteClass||rosterClass===athleteClass||!rosterId||!athleteId;
+}
+function historicalNoResultRemovalPlan(athleteList,teamList,records,year=selectedSeasonYear){
+ const seasonRecords=records.filter(record=>historicalRecordBelongsToYear(record,year));
+ const removed=athleteList.filter(athlete=>!seasonRecords.some(record=>historicalRecordMatchesAthlete(record,athlete)));
+ if(!removed.length)return {athletes:athleteList,teams:teamList,removed};
+ const nextAthletes=athleteList.filter(athlete=>!removed.some(candidate=>historicalRosterMatchesAthlete(athlete,candidate)));
+ const nextTeams=teamList.map(team=>({...team,roster:(Array.isArray(team.roster)?team.roster:[]).filter(rosterAthlete=>!removed.some(candidate=>historicalRosterMatchesAthlete(rosterAthlete,candidate)))}));
+ return {athletes:nextAthletes,teams:nextTeams,removed};
+}
+function historicalDivisionForRecord(record){
+ const series=canonicalScoreSeries(record?.series||""),raw=clean(record?.division||record?.riderClass||record?.athleteClass||"");
+ if(!raw)return "";
+ const normalized=norm(raw),isMXON=norm(series)==="mxon";
+ const mxonAliases={mxgp:"MXON MXGP",mxonmxgp:"MXON MXGP",mx2:"MXON MX2",mxonmx2:"MXON MX2",open:"MXON Open",mxonopen:"MXON Open"};
+ if(isMXON&&mxonAliases[normalized])return mxonAliases[normalized];
+ const remapped=SERIES_REMAP[normalized]||raw;
+ return PRIMARY_SERIES_OPTIONS.find(value=>norm(value)===norm(remapped))||"";
+}
+function historicalAssociationReconciliationPlan(athleteList,teamList,records,year=selectedSeasonYear){
+ const seasonRecords=records.filter(record=>historicalRecordBelongsToYear(record,year)),updates=[],divisionOrder=new Map(PRIMARY_SERIES_OPTIONS.map((value,index)=>[value,index]));
+ for(const athlete of athleteList){
+  const riderRecords=seasonRecords.filter(record=>historicalRecordMatchesAthlete(record,athlete));
+  if(!riderRecords.length)continue;
+  const eventSets=new Map(),latestNumbers=new Map();
+  for(const record of riderRecords){
+   const division=historicalDivisionForRecord(record);if(!division)continue;
+   if(!eventSets.has(division))eventSets.set(division,new Set());
+   const eventKey=scoreRoundKey(record);if(eventKey)eventSets.get(division).add(eventKey);
+   const number=clean(record?.riderNumber),date=String(record?.eventDate||record?.recordedAt||"");
+   if(number&&(!latestNumbers.has(division)||date>=latestNumbers.get(division).date))latestNumbers.set(division,{number,date});
+  }
+  const counts=[...eventSets.entries()].map(([division,events])=>({division,count:events.size})).filter(item=>item.count>0);
+  if(!counts.length)continue;
+  const oldPrimary=cls(athlete),ranked=counts.sort((a,b)=>b.count-a.count||(a.division===oldPrimary?-1:b.division===oldPrimary?1:(divisionOrder.get(a.division)??999)-(divisionOrder.get(b.division)??999)));
+  const primary=ranked[0].division,secondary=counts.map(item=>item.division).filter(division=>division!==primary).sort((a,b)=>(divisionOrder.get(a)??999)-(divisionOrder.get(b)??999));
+  const oldNumbers=athlete?.secondaryNumbers&&typeof athlete.secondaryNumbers==="object"&&!Array.isArray(athlete.secondaryNumbers)?athlete.secondaryNumbers:{};
+  const existingNumberFor=division=>{const match=Object.keys(oldNumbers).find(key=>norm(key)===norm(division));return match?clean(oldNumbers[match]):""};
+  const resultNumberFor=division=>clean(latestNumbers.get(division)?.number||"");
+  const numberFor=division=>resultNumberFor(division)||existingNumberFor(division)||(norm(division)===norm(oldPrimary)?clean(athlete.number):"");
+  const nextNumber=numberFor(primary)||clean(athlete.number),nextSecondaryNumbers={};
+  for(const division of secondary){const number=numberFor(division);if(number)nextSecondaryNumbers[division]=number;}
+  const updated={...athlete,class:primary,primarySeries:primary,secondarySeries:secondary,number:nextNumber,secondaryNumbers:nextSecondaryNumbers};
+  const changed=norm(cls(athlete))!==norm(primary)||JSON.stringify(athlete.secondarySeries||[])!==JSON.stringify(secondary)||clean(athlete.number)!==nextNumber||JSON.stringify(athlete.secondaryNumbers||{})!==JSON.stringify(nextSecondaryNumbers);
+  if(changed)updates.push({before:athlete,after:updated,counts:ranked});
+ }
+ const nextAthletes=athleteList.map(athlete=>updates.find(update=>historicalRosterMatchesAthlete(athlete,update.before))?.after||athlete);
+ const nextTeams=teamList.map(team=>({...team,roster:(Array.isArray(team.roster)?team.roster:[]).map(rosterAthlete=>{
+  const update=updates.find(item=>historicalRosterMatchesAthlete(rosterAthlete,item.before));
+  return update?{...rosterAthlete,...update.after}:rosterAthlete;
+ })}));
+ return {athletes:nextAthletes,teams:nextTeams,updates};
+}
+let historicalRaceTeamSelectedEventKeys=new Set(),historicalRaceTeamLastAthleteKey="",historicalMaintenanceCache=null;
 function historicalRaceTeamRiderKey(record){
  const resolved=clean(scoredRecordAthleteId(record));
  const recordName=norm(record?.riderName||record?.athleteName||""),recordClass=norm(record?.riderClass||record?.division||"");
@@ -2086,37 +2157,40 @@ function historicalRaceTeamEventGroups(records,riderKey){
   if(historicalRaceTeamRiderKey(record)!==riderKey)continue;
   const eventKey=scoreRoundKey(record);if(!eventKey)continue;
   let group=map.get(eventKey);
-  if(!group){group={key:eventKey,series:canonicalScoreSeries(record.series||eventRoom(record.riderClass||record.division||"")),division:clean(record.division||record.riderClass||""),event:clean(record.event),round:record.round??"",date:clean(record.eventDate||record.recordedAt||""),segments:new Set(),teams:new Set(),manufacturers:new Set(),records:[]};map.set(eventKey,group)}
+  if(!group){group={key:eventKey,series:canonicalScoreSeries(record.series||eventRoom(record.riderClass||record.division||"")),division:clean(record.division||record.riderClass||""),event:clean(record.event),round:record.round??"",date:clean(record.eventDate||record.recordedAt||""),segments:new Set(),teams:new Set(),manufacturers:new Set(),numbers:new Set(),records:[]};map.set(eventKey,group)}
   group.records.push(record);
   if(!group.date||clean(record.eventDate||record.recordedAt||"")<group.date)group.date=clean(record.eventDate||record.recordedAt||"");
   const segment=[record.eventType,record.scoringPhase].map(clean).filter(Boolean).join(" · ");if(segment)group.segments.add(segment);
   group.teams.add(clean(record.riderRaceTeam)||"Unspecified");
   group.manufacturers.add(clean(record.manufacturer)||"Unspecified");
+  group.numbers.add(clean(record.riderNumber)||"Unspecified");
  }
  return [...map.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.series.localeCompare(b.series)||String(a.event).localeCompare(String(b.event)));
 }
-function updateHistoricalRaceTeamRecords(records,riderMatches,eventMatches,raceTeam,manufacturer,eventKeyForRecord){
- const requestedRaceTeam=clean(raceTeam),requestedManufacturer=clean(manufacturer);
+function updateHistoricalRaceTeamRecords(records,riderMatches,eventMatches,raceTeam,manufacturer,eventKeyForRecord,riderNumber=""){
+ const requestedRaceTeam=clean(raceTeam),requestedManufacturer=clean(manufacturer),requestedRiderNumber=clean(riderNumber);
  let updatedRecords=0;const updatedEventKeys=new Set();
  const nextRecords=records.map(record=>{
   if(!riderMatches(record)||!eventMatches(record))return record;
   const teamChanged=!!requestedRaceTeam&&clean(record?.riderRaceTeam)!==requestedRaceTeam;
   const manufacturerChanged=!!requestedManufacturer&&clean(record?.manufacturer)!==requestedManufacturer;
-  if(!teamChanged&&!manufacturerChanged)return record;
+  const numberChanged=!!requestedRiderNumber&&clean(record?.riderNumber)!==requestedRiderNumber;
+  if(!teamChanged&&!manufacturerChanged&&!numberChanged)return record;
   updatedRecords++;updatedEventKeys.add(eventKeyForRecord(record));
-  // Deliberately change only the two attribution fields requested by the
-  // Commissioner. Scoring, number and color snapshots remain byte-for-byte
-  // equivalent to the previous record values.
+  // Deliberately change only the attribution and rider-number fields
+  // explicitly requested by the Commissioner. Points, bonuses and all
+  // previously saved number-plate/color snapshots remain unchanged.
   const updated={...record};
   if(teamChanged)updated.riderRaceTeam=requestedRaceTeam;
   if(manufacturerChanged)updated.manufacturer=requestedManufacturer;
+  if(numberChanged)updated.riderNumber=requestedRiderNumber;
   return updated;
  });
  return {records:nextRecords,updatedRecords,updatedEvents:updatedEventKeys.size};
 }
 function renderHistoricalRaceTeamTool(records){
- const athleteSelect=$("historicalRaceTeamAthlete"),teamInput=$("historicalRaceTeamName"),manufacturerInput=$("historicalRaceManufacturer"),eventList=$("historicalRaceTeamEvents");
- if(!athleteSelect||!teamInput||!manufacturerInput||!eventList)return;
+ const athleteSelect=$("historicalRaceTeamAthlete"),teamInput=$("historicalRaceTeamName"),manufacturerInput=$("historicalRaceManufacturer"),numberInput=$("historicalRaceNumber"),eventList=$("historicalRaceTeamEvents");
+ if(!athleteSelect||!teamInput||!manufacturerInput||!numberInput||!eventList)return;
  const activeYear=Number(activeSeasonYear()),isArchive=Number(selectedSeasonYear)<activeYear;
  const note=$("historicalRaceTeamArchiveNote"),apply=$("historicalRaceTeamApply"),selectAll=$("historicalRaceTeamSelectAll"),clear=$("historicalRaceTeamClearSelection");
  const allAthletes=new Map();
@@ -2144,24 +2218,23 @@ function renderHistoricalRaceTeamTool(records){
  const manufacturerDatalist=$("historicalRaceManufacturerOptions");if(manufacturerDatalist)manufacturerDatalist.innerHTML=[...manufacturerNames].sort((a,b)=>a.localeCompare(b)).map(manufacturer=>`<option value="${esc(manufacturer)}"></option>`).join("");
  const selectedKey=athleteSelect.value;
  if(selectedKey&&selectedKey!==historicalRaceTeamLastAthleteKey){
-  // Blank inputs mean "leave this attribution unchanged". This prevents a
-  // manufacturer-only correction from accidentally normalizing race teams
-  // across selected events (or vice versa).
-  teamInput.value="";manufacturerInput.value="";
+  // Blank inputs mean "leave this field unchanged". Team, manufacturer,
+  // and rider-number corrections can therefore be made independently or together.
+  teamInput.value="";manufacturerInput.value="";numberInput.value="";
   historicalRaceTeamLastAthleteKey=selectedKey;historicalRaceTeamSelectedEventKeys=new Set();
- }else if(!selectedKey){teamInput.value="";manufacturerInput.value="";historicalRaceTeamLastAthleteKey="";historicalRaceTeamSelectedEventKeys=new Set()}
+ }else if(!selectedKey){teamInput.value="";manufacturerInput.value="";numberInput.value="";historicalRaceTeamLastAthleteKey="";historicalRaceTeamSelectedEventKeys=new Set()}
  const groups=selectedKey?historicalRaceTeamEventGroups(records,selectedKey):[];
  const availableKeys=new Set(groups.map(group=>group.key));
  historicalRaceTeamSelectedEventKeys=new Set([...historicalRaceTeamSelectedEventKeys].filter(key=>availableKeys.has(key)));
  const disabled=!isArchive;
- athleteSelect.disabled=disabled;teamInput.disabled=disabled;manufacturerInput.disabled=disabled;selectAll.disabled=disabled||!groups.length;clear.disabled=disabled||!historicalRaceTeamSelectedEventKeys.size;
- if(note)note.textContent=disabled?`This correction tool is available only for archived seasons. Select a year before ${activeYear}.`: `Editing archived season ${selectedSeasonYear}. Only the race-team and/or manufacturer name on selected scoring records will be changed; saved number-plate and team-color snapshots are preserved.`;
+ athleteSelect.disabled=disabled;teamInput.disabled=disabled;manufacturerInput.disabled=disabled;numberInput.disabled=disabled;selectAll.disabled=disabled||!groups.length;clear.disabled=disabled||!historicalRaceTeamSelectedEventKeys.size;
+ if(note)note.textContent=disabled?`This correction tool is available only for archived seasons. Select a year before ${activeYear}.`: `Editing archived season ${selectedSeasonYear}. Only the race-team attribution, manufacturer, and/or rider number on selected scoring records will be changed; saved number-plate and team-color snapshots are preserved.`;
  if(!groups.length){eventList.innerHTML=selectedKey?'<p class="muted">No scored events were found for this athlete in this archive.</p>':'<p class="muted">Choose an athlete to see their scored events in this season.</p>'}
  else eventList.innerHTML=groups.map(group=>{
   const segments=[...group.segments].join(", ")||"Scored result";
   const currentTeams=[...group.teams].join(" / "),currentManufacturers=[...group.manufacturers].join(" / ");
   const date=group.date?esc(group.date.slice(0,10)) : "Date unavailable";
-  return `<label class="historical-race-team-event"><input type="checkbox" data-historical-race-team-event="${esc(group.key)}" ${historicalRaceTeamSelectedEventKeys.has(group.key)?"checked":""} ${disabled?"disabled":""}/><span><strong>${esc(scoreEventLabel({event:group.event,round:group.round}))}</strong><small>${esc(group.series)}${group.division?` · ${esc(group.division)}`:""} · ${esc(segments)} · ${date}</small><small>Current race team: ${esc(currentTeams)} · Manufacturer: ${esc(currentManufacturers)} · ${group.records.length} scored record${group.records.length===1?"":"s"}</small></span></label>`;
+  return `<label class="historical-race-team-event"><input type="checkbox" data-historical-race-team-event="${esc(group.key)}" ${historicalRaceTeamSelectedEventKeys.has(group.key)?"checked":""} ${disabled?"disabled":""}/><span><strong>${esc(scoreEventLabel({event:group.event,round:group.round}))}</strong><small>${esc(group.series)}${group.division?` · ${esc(group.division)}`:""} · ${esc(segments)} · ${date}</small><small>Current race team: ${esc(currentTeams)} · Manufacturer: ${esc(currentManufacturers)} · Rider number: ${esc([...group.numbers].join(" / "))} · ${group.records.length} scored record${group.records.length===1?"":"s"}</small></span></label>`;
  }).join("");
  eventList.querySelectorAll("[data-historical-race-team-event]").forEach(input=>input.addEventListener("change",()=>{
   const eventKey=input.dataset.historicalRaceTeamEvent;
@@ -2182,12 +2255,12 @@ function updateHistoricalRaceTeamSelectionCount(){
 }
 async function applyHistoricalRaceTeamToSelectedEvents(){
  const message=$("historicalRaceTeamMessage"),button=$("historicalRaceTeamApply");
- const year=Number(selectedSeasonYear),active=Number(activeSeasonYear()),riderKey=$("historicalRaceTeamAthlete")?.value||"",raceTeam=clean($("historicalRaceTeamName")?.value),manufacturer=clean($("historicalRaceManufacturer")?.value),eventKeys=new Set(historicalRaceTeamSelectedEventKeys);
- if(year>=active){if(message)message.textContent="Race-team and manufacturer corrections are available only in archived seasons.";return}
+ const year=Number(selectedSeasonYear),active=Number(activeSeasonYear()),riderKey=$("historicalRaceTeamAthlete")?.value||"",raceTeam=clean($("historicalRaceTeamName")?.value),manufacturer=clean($("historicalRaceManufacturer")?.value),riderNumber=clean($("historicalRaceNumber")?.value),eventKeys=new Set(historicalRaceTeamSelectedEventKeys);
+ if(year>=active){if(message)message.textContent="Event-specific corrections are available only in archived seasons.";return}
  if(!riderKey){if(message)message.textContent="Choose an athlete first.";return}
- if(!raceTeam&&!manufacturer){if(message)message.textContent="Enter a new race team, a new manufacturer, or both. Blank fields are left unchanged.";return}
+ if(!raceTeam&&!manufacturer&&!riderNumber){if(message)message.textContent="Enter a new race team, manufacturer, or rider number. Blank fields are left unchanged.";return}
  if(!eventKeys.size){if(message)message.textContent="Select at least one event to update.";return}
- const current=scores(),preview=updateHistoricalRaceTeamRecords(current,record=>historicalRaceTeamRiderKey(record)===riderKey,record=>eventKeys.has(scoreRoundKey(record)),raceTeam,manufacturer,record=>scoreRoundKey(record));
+ const current=scores(),preview=updateHistoricalRaceTeamRecords(current,record=>historicalRaceTeamRiderKey(record)===riderKey,record=>eventKeys.has(scoreRoundKey(record)),raceTeam,manufacturer,record=>scoreRoundKey(record),riderNumber);
  if(!preview.updatedRecords){if(message)message.textContent="The selected records already have the requested attribution values. No scoring data needed to be changed.";return}
  const confirmed=confirm(`UPDATE HISTORICAL ATHLETE ATTRIBUTION
 
@@ -2195,10 +2268,11 @@ Season: ${year}
 Athlete: ${$("historicalRaceTeamAthlete").selectedOptions?.[0]?.textContent||"Selected athlete"}
 New race team: ${raceTeam||"Leave unchanged"}
 New manufacturer: ${manufacturer||"Leave unchanged"}
+New rider number: ${riderNumber||"Leave unchanged"}
 Selected events: ${eventKeys.size}
 Scoring records to update: ${preview.updatedRecords}
 
-Only riderRaceTeam and/or manufacturer will be changed on those scoring records. Athlete profile data, points, bonuses, team ownership, rider numbers, number-plate colors, and saved team-color snapshots will remain unchanged.
+Only riderRaceTeam, manufacturer, and/or riderNumber will be changed on those scoring records. Athlete profile data, points, bonuses, team ownership, number-plate colors, and saved team-color snapshots will remain unchanged.
 
 Continue?`);
  if(!confirmed)return;
@@ -2211,11 +2285,68 @@ Continue?`);
   const selectedRecord=current.find(record=>historicalRaceTeamRiderKey(record)===riderKey);
   const selectedProfile=selectedRecord?athletes().find(a=>(selectedRecord.riderId&&id(a)===String(selectedRecord.riderId)&&scoreRecordNameMatchesAthlete(selectedRecord,a))||(selectedRecord.riderName&&norm(name(a))===norm(selectedRecord.riderName)&&(!selectedRecord.riderClass||norm(cls(a))===norm(selectedRecord.riderClass)))):null;
   const selectedName=selectedProfile?name(selectedProfile):(selectedRecord?.riderName||"the athlete");
-  const changedFields=[raceTeam?"race-team attribution":"",manufacturer?"manufacturer attribution":""].filter(Boolean).join(" and ");
+  const changedFields=[raceTeam?"race-team attribution":"",manufacturer?"manufacturer attribution":"",riderNumber?"rider number":""].filter(Boolean).join(", ");
   if(message)message.textContent=`Updated ${changedFields} on ${preview.updatedRecords} scoring record${preview.updatedRecords===1?"":"s"} across ${preview.updatedEvents} archived event${preview.updatedEvents===1?"":"s"} for ${selectedName}. Saved number-plate colors and all other scoring snapshots remain unchanged.`;
  }catch(error){
-  if(message)message.textContent=`The race-team correction could not be confirmed as saved: ${error.message||"Unknown storage error"}. The browser working copy may contain the change; check GitHub status before retrying or refreshing.`;
+  if(message)message.textContent=`The archived event correction could not be confirmed as saved: ${error.message||"Unknown storage error"}. The browser working copy may contain the change; check GitHub status before retrying or refreshing.`;
  }finally{if(button)button.disabled=false;updateHistoricalRaceTeamSelectionCount()}
+}
+function historicalAthleteMaintenancePlans(records){
+ const athleteSource=athletes(),teamSource=teams(),year=Number(selectedSeasonYear);
+ const cached=historicalMaintenanceCache;
+ if(cached&&cached.records===records&&cached.athletes===athleteSource&&cached.teams===teamSource&&cached.year===year)return cached;
+ historicalMaintenanceCache={records,athletes:athleteSource,teams:teamSource,year,noResult:historicalNoResultRemovalPlan(athleteSource,teamSource,records,year),associations:historicalAssociationReconciliationPlan(athleteSource,teamSource,records,year)};
+ return historicalMaintenanceCache;
+}
+function renderHistoricalAthleteMaintenanceTool(records){
+ const note=$("historicalAthleteMaintenanceNote"),removeButton=$("historicalRemoveNoResultRiders"),reconcileButton=$("historicalReconcileAssociations");
+ if(!note||!removeButton||!reconcileButton)return;
+ const isArchive=Number(selectedSeasonYear)<Number(activeSeasonYear()),year=Number(selectedSeasonYear);
+ removeButton.disabled=!isArchive;
+ reconcileButton.disabled=!isArchive;
+ if(!isArchive){note.textContent=`These cleanup functions are disabled for the current ${activeSeasonYear()} season. Select an earlier year to manage archived riders.`;return}
+ const plans=historicalAthleteMaintenancePlans(records),noResultPlan=plans.noResult,associationPlan=plans.associations;
+ note.textContent=`Archive ${year}: ${noResultPlan.removed.length} athlete${noResultPlan.removed.length===1?" has":"s have"} no recorded results and ${associationPlan.updates.length} athlete profile${associationPlan.updates.length===1?" can":"s can"} be reconciled from scored divisions.`;
+}
+async function removeHistoricalAthletesWithoutResults(){
+ const year=Number(selectedSeasonYear),active=Number(activeSeasonYear()),message=$("historicalAthleteMaintenanceNote"),button=$("historicalRemoveNoResultRiders");
+ if(year>=active){if(message)message.textContent="Athlete cleanup is available only in archived seasons.";return}
+ if(!scoreHistoryLoaded()){if(message)message.textContent="Load this archive’s scoring records before removing athletes.";return}
+ const plan=historicalAthleteMaintenancePlans(scores()).noResult;
+ if(!plan.removed.length){if(message)message.textContent=`Every athlete in the ${year} archive has at least one recorded result. No changes were needed.`;return}
+ const names=plan.removed.slice(0,18).map(athlete=>name(athlete)).join(", "),remaining=plan.removed.length>18?` and ${plan.removed.length-18} more`:"";
+ const confirmed=confirm(`REMOVE ATHLETES WITHOUT RESULTS\n\nArchived season: ${year}\nAthletes to remove: ${plan.removed.length}\n${names}${remaining}\n\nTheir entries will be removed from this season’s athlete list and fantasy-team roster copies. Scored results, draft pick history, trade history, and other seasons will not be changed.\n\nContinue?`);
+ if(!confirmed)return;
+ if(button)button.disabled=true;
+ if(message)message.textContent=`Removing ${plan.removed.length} athlete${plan.removed.length===1?"":"s"} without results from the ${year} archive…`;
+ try{
+  await Promise.all([Promise.resolve(saveAthletes(plan.athletes)),Promise.resolve(saveTeams(plan.teams))]);
+  await window.KFStorage?.flush?.();
+  if(message)message.textContent=`Removed ${plan.removed.length} athlete${plan.removed.length===1?"":"s"} with no recorded results from ${year}, including their roster copies. Draft history, trades, scoring records, and other seasons were preserved.`;
+  refresh();
+ }catch(error){
+  if(message)message.textContent=`Athlete cleanup could not be confirmed as saved: ${error.message||"Unknown storage error"}. Check GitHub status before retrying or refreshing.`;
+ }finally{if(button)button.disabled=false;renderHistoricalAthleteMaintenanceTool(scores())}
+}
+async function reconcileHistoricalAthleteAssociations(){
+ const year=Number(selectedSeasonYear),active=Number(activeSeasonYear()),message=$("historicalAthleteMaintenanceNote"),button=$("historicalReconcileAssociations");
+ if(year>=active){if(message)message.textContent="Association reconciliation is available only in archived seasons.";return}
+ if(!scoreHistoryLoaded()){if(message)message.textContent="Load this archive’s scoring records before reconciling associations.";return}
+ const plan=historicalAthleteMaintenancePlans(scores()).associations;
+ if(!plan.updates.length){if(message)message.textContent=`All athlete associations in ${year} already match their scored divisions, or no eligible divisions were found.`;return}
+ const preview=plan.updates.slice(0,14).map(update=>`${name(update.before)}: ${cls(update.before)} → ${cls(update.after)} (${update.counts.map(item=>`${item.division}: ${item.count}`).join(", ")})`).join("\n"),remaining=plan.updates.length>14?`\n… and ${plan.updates.length-14} more`:"";
+ const confirmed=confirm(`RECONCILE ARCHIVED ATHLETE ASSOCIATIONS\n\nSeason: ${year}\nAthlete profiles to update: ${plan.updates.length}\n\n${preview}${remaining}\n\nThe division with the most unique scored events becomes primary. Other divisions remain secondary only if they have scored events this year. Ties preserve the current primary when possible. The rider number and secondary numbers are aligned to the recorded numbers for the raced divisions. Team roster copies are updated.\n\nScoring records, points, bonuses, rider-number snapshots, number-plate colors, and team-color snapshots are not changed.\n\nContinue?`);
+ if(!confirmed)return;
+ if(button)button.disabled=true;
+ if(message)message.textContent=`Updating ${plan.updates.length} athlete associations in the ${year} archive…`;
+ try{
+  await Promise.all([Promise.resolve(saveAthletes(plan.athletes)),Promise.resolve(saveTeams(plan.teams))]);
+  await window.KFStorage?.flush?.();
+  if(message)message.textContent=`Updated primary and secondary associations for ${plan.updates.length} athlete${plan.updates.length===1?"":"s"} in ${year}. Unraced secondary divisions were removed; scored records and all saved scoring snapshots remain unchanged.`;
+  refresh();
+ }catch(error){
+  if(message)message.textContent=`Association changes could not be confirmed as saved: ${error.message||"Unknown storage error"}. Check GitHub status before retrying or refreshing.`;
+ }finally{if(button)button.disabled=false;renderHistoricalAthleteMaintenanceTool(scores())}
 }
 function renderHistoricalSeasonPanel(){
  const summary=$("historicalSeasonSummary"),breakdownEl=$("historicalAverageTable"),eventsEl=$("historicalEventTable");if(!summary||!breakdownEl||!eventsEl)return;
@@ -2244,6 +2375,7 @@ function renderHistoricalSeasonPanel(){
  eventsEl.innerHTML=eventRows.length?table(["Series","Class","Segment","Event / Round","Riders","Last Updated","Action"],eventRows):'<p class="muted">No events have been scored in this season yet.</p>';
  renderCommissionerPagination(eventsEl,"historicalEventPagination",historicalEventSorted.length,historicalEventPage,page=>{historicalEventPage=page;renderHistoricalSeasonPanel()});
  eventsEl.querySelectorAll("[data-history-edit]").forEach(button=>button.onclick=()=>{activateCommissionerTab("scoring");beginEditScoring(button.dataset.historyEdit)});
+ renderHistoricalAthleteMaintenanceTool(records);
  renderHistoricalRaceTeamTool(records);
 }
 async function switchCommissionerSeason(year){
@@ -2256,7 +2388,7 @@ async function switchCommissionerSeason(year){
  try{
   await window.KFStorage.setSeasonYear(target);
   selectedSeasonYear=target;sessionStorage.setItem("commSeasonYear",String(target));
-  historicalRaceTeamSelectedEventKeys=new Set();historicalRaceTeamLastAthleteKey="";
+  historicalRaceTeamSelectedEventKeys=new Set();historicalRaceTeamLastAthleteKey="";historicalMaintenanceCache=null;
   editingScoreGroupKey=null;scoringPhase="";commissionerAthletePage=0;commissionerScoredEventPage=0;historicalEventPage=0;
   if($("scoreSubmitButton")){$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;}
   seed();await renderCommissionerSeasonControls();renderComm();
@@ -2411,6 +2543,8 @@ function commInit(){
  $("historicalRaceTeamSelectAll")?.addEventListener("click",()=>{const key=$("historicalRaceTeamAthlete")?.value||"";historicalRaceTeamSelectedEventKeys=new Set(historicalRaceTeamEventGroups(scores(),key).map(group=>group.key));renderHistoricalRaceTeamTool(scores())});
  $("historicalRaceTeamClearSelection")?.addEventListener("click",()=>{historicalRaceTeamSelectedEventKeys=new Set();renderHistoricalRaceTeamTool(scores())});
  $("historicalRaceTeamApply")?.addEventListener("click",applyHistoricalRaceTeamToSelectedEvents);
+ $("historicalRemoveNoResultRiders")?.addEventListener("click",removeHistoricalAthletesWithoutResults);
+ $("historicalReconcileAssociations")?.addEventListener("click",reconcileHistoricalAthleteAssociations);
  $("copySeasonRiders").onclick=copyRidersFromSeason;$("copySeasonSchedule").onclick=copyScheduleFromSeason;$("archiveCurrentSeason").onclick=archiveCurrentSeason;$("addAthleteForm").onsubmit=e=>{e.preventDefault();const primary=$("athClass").value,a={id:uid(),name:clean($("athName").value),number:normalizeNumber($("athNumber").value,clean($("athName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("athSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("athSecondaryNumberFields"),raceTeam:clean($("raceTeam").value),manufacturer:clean($("manufacturer").value),nationality:normalizeNationality($("athNationality").value),nationalityRegion:normalizeRegion($("athNationality").value,$("athNationalityRegion").value),pointsLeader:$("pointsLeader").checked,reigningSMXChampion:$("smxChampion").checked,reigningTripleCrownChampion:$("tripleCrownChampion").checked,reigningWorldChampion:$("worldChampion").checked,reigningMXONChampion:$("mxonChampion").checked};saveAthletes([...athletes(),a]);const k=$("assignTeam").value,t=teams().find(t=>key(t)===k);if(t&&!owner(a)&&hasOpenPrimaryRosterSlot(t,a)){t.roster.push({...a});saveTeams(teams().map(x=>key(x)===k?t:x))}e.target.reset();populateRegionSelect($("athNationalityRegion"),$("athNationality"));renderSecondarySeriesChecks("athSecondarySeries",[],$("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});$("addMessage").textContent="Athlete added.";renderComm();refresh()};$("scoreForm").onsubmit=submitRaceResults;
  $("draftSeries").onchange=loadDraftAdminSettings;loadDraftAdminSettings();
  $("saveDraftOrder").onclick=()=>{const s=$("draftSeries").value,d=read(K.DS,{}),current=d[s]||{status:"Not started"},list=teams();if(draftOrderEditorLocked(s,current)){$("draftOrderMessage").textContent="Draft order cannot be changed after the draft has started.";return}if(!draftOrderKeysValid(draftOrderEditorKeys,list)){$("draftOrderMessage").textContent="The order must include every team exactly once.";return}current.orderTeamKeys=draftOrderEditorKeys.slice();d[s]=current;write(K.DS,d);$("draftOrderMessage").textContent=`Saved Round 1 order: ${draftOrderEditorKeys.map(k=>tname(list.find(t=>key(t)===k))).join(" → ")}. Round 2 will reverse this order.`;renderDraftOrderEditor()};

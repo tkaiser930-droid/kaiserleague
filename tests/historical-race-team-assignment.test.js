@@ -77,18 +77,20 @@ for (const index of [0, 1]) {
 
 for (const id of [
   "historicalRaceTeamTool", "historicalRaceTeamAthlete", "historicalRaceTeamName",
-  "historicalRaceTeamEvents", "historicalRaceManufacturer", "historicalRaceManufacturerOptions",
+  "historicalRaceTeamEvents", "historicalRaceManufacturer", "historicalRaceManufacturerOptions", "historicalRaceNumber",
   "historicalRaceTeamSelectAll", "historicalRaceTeamClearSelection",
   "historicalRaceTeamApply", "historicalRaceTeamMessage"
 ]) assert.match(html, new RegExp(`id=["']${id}["']`), `missing historical race-team control ${id}`);
 
-assert.match(app, /if\(year>=active\).*Race-team and manufacturer corrections are available only in archived seasons/s, "the correction action is restricted to archived years");
+assert.match(app, /if\(year>=active\).*Event-specific corrections are available only in archived seasons/s, "the correction action is restricted to archived years");
 assert.match(app, /renderHistoricalRaceTeamTool\(records\)/, "the historical correction controls render from the selected archive scoring ledger");
 assert.match(app, /await persistScoringResults\(preview\.records\)/, "historical team corrections wait for the existing GitHub save confirmation");
 assert.match(app, /if\(teamChanged\)updated\.riderRaceTeam=requestedRaceTeam/, "the correction writes race-team attribution only when requested");
 assert.match(app, /if\(manufacturerChanged\)updated\.manufacturer=requestedManufacturer/, "the correction writes manufacturer attribution only when requested");
+assert.match(app, /if\(numberChanged\)updated\.riderNumber=requestedRiderNumber/, "the correction writes rider number only when requested");
 assert.match(html, /Leave blank to keep current race team/, "blank race-team input explicitly means no change");
 assert.match(html, /Leave blank to keep current manufacturer/, "blank manufacturer input explicitly means no change");
+assert.match(html, /Leave blank to keep current number/, "blank rider-number input explicitly means no change");
 assert.match(app, /number-plate colors, and saved team-color snapshots will remain unchanged/s, "the confirmation explains that scoring color snapshots are preserved");
 
 const manufacturerOnly = context.__test(
@@ -112,7 +114,35 @@ const raceTeamOnly = context.__test(
 );
 assert.equal(raceTeamOnly.records[0].riderRaceTeam, "New Team", "race-team-only correction works");
 assert.equal(raceTeamOnly.records[0].manufacturer, records[0].manufacturer, "blank manufacturer input preserves the current manufacturer");
-assert.match(css, /\.historical-race-team-events\s*\{/, "the event selector has dedicated scrollable styling");
-assert.match(css, /historical-race-team-controls\{margin-top:8px;grid-template-columns:repeat\(3/, "the three historical attribution controls align in one desktop row");
 
-console.log("Historical race-team/manufacturer assignment tests passed: archived-event scoping, combined and single-field corrections, selected athlete/event isolation, and preservation of points, bonuses, rider numbers, number-plate colors, and saved team-color snapshots.");
+const combinedWithNumber = context.__test(
+  records,
+  record => record.riderId === "r1",
+  record => record.eventKey === "event-1",
+  "New Team",
+  "Kawasaki",
+  record => record.eventKey,
+  "7"
+);
+assert.equal(combinedWithNumber.records[0].riderNumber, "7", "rider number can be corrected alongside race team and manufacturer");
+assert.equal(combinedWithNumber.records[1].riderNumber, "7", "all selected event sessions receive the new rider number");
+assert.equal(combinedWithNumber.records[0].riderNumberPlateBackgroundAtScoring, records[0].riderNumberPlateBackgroundAtScoring, "rider-number correction preserves the saved plate background");
+assert.equal(combinedWithNumber.records[0].riderNumberPlateInkAtScoring, records[0].riderNumberPlateInkAtScoring, "rider-number correction preserves the saved plate ink");
+assert.equal(combinedWithNumber.records[0].riderTeamColorAtScoring, records[0].riderTeamColorAtScoring, "rider-number correction preserves saved team colors");
+const numberOnly = context.__test(
+  records,
+  record => record.riderId === "r1",
+  record => record.eventKey === "event-1",
+  "",
+  "",
+  record => record.eventKey,
+  "9"
+);
+assert.equal(numberOnly.records[0].riderNumber, "9", "rider-number-only correction works");
+assert.equal(numberOnly.records[0].riderRaceTeam, records[0].riderRaceTeam, "number-only correction preserves race team");
+assert.equal(numberOnly.records[0].manufacturer, records[0].manufacturer, "number-only correction preserves manufacturer");
+
+assert.match(css, /\.historical-race-team-events\s*\{/, "the event selector has dedicated scrollable styling");
+assert.match(css, /historical-race-team-controls\{margin-top:8px;grid-template-columns:repeat\(4/, "the four historical attribution controls align in one desktop row");
+
+console.log("Historical race-team/manufacturer/rider-number assignment tests passed: archived-event scoping, combined and single-field corrections, selected athlete/event isolation, and preservation of points, bonuses, number-plate colors, and saved team-color snapshots.");
