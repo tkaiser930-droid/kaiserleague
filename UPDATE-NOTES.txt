@@ -612,3 +612,10 @@ COMMISSIONER PERFORMANCE UPDATE (December 9, 2026)
 - Optimized historical average/plate-summary aggregation and ensured archive confirmation loads full scoring counts before archive actions.
 - Archived new-season state is initialized without transferring its scoring ledger.
 - No existing 2026 scoring or historical data was modified.
+
+2026-12-10 — Archived Event-Specific Race-Team Corrections
+- Added a Commissioner tool under Historical Results for changing an athlete's race-team attribution across individually selected events in an archived season.
+- The tool groups all scored sessions for the same athlete at the same scheduled event, so selecting one event updates all of that athlete's qualifying/race/moto score segments for that event.
+- The change writes only `riderRaceTeam` on the affected score records. Athlete profile data, fantasy team attribution, rider number, points, bonuses, number-plate background/ink, and saved team-color snapshots are preserved.
+- Current-season corrections are disabled; the feature is restricted to archived years.
+- Added a regression test for athlete/event isolation and preservation of all scoring and color snapshot fields.
