@@ -28,6 +28,20 @@
 <h3>Average points by rider, series and class</h3><div class="table" id="historicalAverageTable"></div>
 <h3>Scored events and sessions</h3><div class="table" id="historicalEventTable"></div>
 </section>
+<section class="panel historical-race-team-tool" id="historicalRaceTeamTool">
+<p class="eyebrow">ARCHIVE CORRECTION</p><h2>Race Team &amp; Manufacturer by Athlete and Event</h2>
+<p class="muted">Correct an athlete’s race team, manufacturer, or both for selected events in this archived season. Select an athlete, enter either or both new values, then check the events to update. Leave a field blank to keep that attribution unchanged. Only the race-team and manufacturer names stored on the selected scoring records are changed. Athlete profile data, points, bonuses, rider numbers, number-plate background and ink, and saved team-color snapshots are preserved.</p>
+<p aria-live="polite" class="message" id="historicalRaceTeamArchiveNote" role="status"></p>
+<div class="cols historical-race-team-controls">
+<label for="historicalRaceTeamAthlete">Athlete with scored results<select id="historicalRaceTeamAthlete"><option value="">Choose an athlete…</option></select></label>
+<label for="historicalRaceTeamName">New race team (optional)<input autocomplete="off" id="historicalRaceTeamName" list="historicalRaceTeamOptions" placeholder="Leave blank to keep current race team"/><datalist id="historicalRaceTeamOptions"></datalist></label>
+<label for="historicalRaceManufacturer">New manufacturer (optional)<input autocomplete="off" id="historicalRaceManufacturer" list="historicalRaceManufacturerOptions" placeholder="Leave blank to keep current manufacturer"/><datalist id="historicalRaceManufacturerOptions"></datalist></label>
+</div>
+<div class="historical-race-team-event-heading"><h3>Events to update</h3><span class="muted" id="historicalRaceTeamSelectionCount">0 selected</span></div>
+<div aria-label="Scored events for selected athlete" class="historical-race-team-events" id="historicalRaceTeamEvents"><p class="muted">Choose an athlete to see their scored events in this season.</p></div>
+<div class="edit-actions historical-race-team-actions"><button class="btn alt" id="historicalRaceTeamSelectAll" type="button">Select All Events</button><button class="btn alt" id="historicalRaceTeamClearSelection" type="button">Clear Selection</button><button class="btn" disabled="" id="historicalRaceTeamApply" type="button">Apply Attribution to Selected Events</button></div>
+<p aria-live="polite" class="message" id="historicalRaceTeamMessage" role="status"></p>
+</section>
 <section class="panel">
 <h2>Copy Between Seasons</h2>
 <p class="muted">Copy athletes or scheduled events from another season into the currently selected season. Choose each transfer's series independently. Athlete transfers include primary and secondary series affiliations; copying one series adds or updates those athletes while preserving destination athletes in other series. Schedule transfers replace only the selected destination series, leaving other series calendars unchanged. Rider numbers, race teams and manufacturers remain season-specific, and schedule dates move to the destination year.</p>
