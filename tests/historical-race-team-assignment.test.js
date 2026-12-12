@@ -10,12 +10,28 @@ const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const html = fs.readFileSync(path.join(root, "commissioner.html"), "utf8");
 const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
 
-const start = app.indexOf("function updateHistoricalRaceTeamRecords(");
-const end = app.indexOf("\nfunction renderHistoricalRaceTeamTool", start);
-assert(start >= 0 && end > start, "the historical race-team update helper exists");
+const start = app.indexOf("const HISTORICAL_PLATE_STATUS_FIELDS=");
+const end = app.indexOf("\nfunction renderHistoricalPlateStatusControls", start);
+assert(start >= 0 && end > start, "the historical race-team and number-plate update helpers exist");
 
 const context = {
-  clean: value => String(value ?? "").trim()
+  clean: value => String(value ?? "").trim(),
+  canonicalScoreSeries: value => String(value ?? "").trim() === "CAN" ? "Triple Crown Series" : String(value ?? "").trim(),
+  eventRoom: value => String(value ?? "").trim(),
+  plateCompetitionSeries: (_athlete, requested) => String(requested ?? "").trim(),
+  isMXONDivision: value => ["MXON MXGP", "MXON MX2", "MXON Open"].includes(String(value ?? "").trim()),
+  numberPlateColors: (_manufacturer, athlete, competition) => {
+    const division = String(athlete.class || "");
+    if (["MXON MXGP", "MXON MX2", "MXON Open"].includes(division)) {
+      return athlete.reigningMXONChampion ? ["#171717", "#F2D16B"] : division === "MXON MX2" ? ["#000000", "#FFFFFF"] : ["#FFFFFF", "#000000"];
+    }
+    if (athlete.pointsLeader) return ["#E60012", "#FFFFFF"];
+    if (competition === "SMX" && athlete.reigningSMXChampion) return ["#6B2FB9", "#F2D16B"];
+    if (competition === "Triple Crown Series" && athlete.reigningTripleCrownChampion) return ["#6B2FB9", "#F2D16B"];
+    if (["MXGP", "F1", "MotoGP"].includes(competition) && athlete.reigningWorldChampion) return ["#000000", "#F2D16B"];
+    if (["F1", "MotoGP"].includes(competition)) return ["#000000", "#ABCDEF"];
+    return ["#FFFFFF", "#000000"];
+  }
 };
 vm.runInNewContext(`${app.slice(start, end)}\nglobalThis.__test = updateHistoricalRaceTeamRecords;`, context);
 
@@ -91,7 +107,13 @@ assert.match(app, /if\(numberChanged\)updated\.riderNumber=requestedRiderNumber/
 assert.match(html, /Leave blank to keep current race team/, "blank race-team input explicitly means no change");
 assert.match(html, /Leave blank to keep current manufacturer/, "blank manufacturer input explicitly means no change");
 assert.match(html, /Leave blank to keep current number/, "blank rider-number input explicitly means no change");
-assert.match(app, /number-plate colors, and saved team-color snapshots will remain unchanged/s, "the confirmation explains that scoring color snapshots are preserved");
+assert.match(app, /Existing number-plate background, ink, and team\/manufacturer color snapshots will remain unchanged/s, "attribution-only changes preserve existing plate and branding snapshots");
+assert.match(html, /historicalPlateStatusEnable/, "the historical correction has a separate enable control for plate checkmarks");
+for (const id of ["historicalPlatePointsLeader", "historicalPlateSMXChampion", "historicalPlateTripleCrownChampion", "historicalPlateWorldChampion", "historicalPlateMXONChampion"]) {
+  assert.match(html, new RegExp(`id=["']${id}["']`), `missing plate checkmark control ${id}`);
+}
+assert.match(app, /riderNumberPlateBackgroundAtScoring=colors\[0\]/, "an explicit plate-status correction recalculates the archived plate background");
+assert.match(app, /riderNumberPlateInkAtScoring=colors\[1\]/, "an explicit plate-status correction recalculates the archived plate ink");
 
 const manufacturerOnly = context.__test(
   records,
@@ -142,7 +164,57 @@ assert.equal(numberOnly.records[0].riderNumber, "9", "rider-number-only correcti
 assert.equal(numberOnly.records[0].riderRaceTeam, records[0].riderRaceTeam, "number-only correction preserves race team");
 assert.equal(numberOnly.records[0].manufacturer, records[0].manufacturer, "number-only correction preserves manufacturer");
 
+const plateRecords = [
+  { id: "smx", riderId: "r1", series: "SMX", division: "450", eventKey: "smx-event", riderRaceTeam: "Team A", manufacturer: "Honda", riderNumber: "12", points: 25, bonuses: ["Fastest lap"], riderPointsLeaderAtScoring: false, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, riderMXONChampionAtScoring: false, riderNumberPlateBackgroundAtScoring: "#FFFFFF", riderNumberPlateInkAtScoring: "#000000", riderTeamColorAtScoring: "#123456", riderTeamAccentAtScoring: "#654321", riderManufacturerColorAtScoring: "#AABBCC" },
+  { id: "tcs", riderId: "r1", series: "Triple Crown Series", division: "CAN 450", eventKey: "tcs-event", riderRaceTeam: "Team B", manufacturer: "KTM", riderNumber: "12", points: 22, riderPointsLeaderAtScoring: false, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, riderMXONChampionAtScoring: false, riderNumberPlateBackgroundAtScoring: "#FFFFFF", riderNumberPlateInkAtScoring: "#000000", riderTeamColorAtScoring: "#234567", riderManufacturerColorAtScoring: "#BBCDAA" },
+  { id: "world", riderId: "r1", series: "MXGP", division: "MXGP", eventKey: "world-event", riderRaceTeam: "Team C", manufacturer: "KTM", riderNumber: "12", points: 20, riderPointsLeaderAtScoring: false, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, riderMXONChampionAtScoring: false, riderNumberPlateBackgroundAtScoring: "#FFFFFF", riderNumberPlateInkAtScoring: "#000000", riderTeamColorAtScoring: "#345678", riderManufacturerColorAtScoring: "#CCDDEE" },
+  { id: "mxon", riderId: "r1", series: "MXON", division: "MXON MX2", eventKey: "mxon-event", riderRaceTeam: "Team D", manufacturer: "KTM", riderNumber: "12", points: 18, riderPointsLeaderAtScoring: false, riderSMXChampionAtScoring: false, riderTripleCrownChampionAtScoring: false, riderWorldChampionAtScoring: false, riderMXONChampionAtScoring: false, riderNumberPlateBackgroundAtScoring: "#000000", riderNumberPlateInkAtScoring: "#FFFFFF", riderTeamColorAtScoring: "#456789", riderManufacturerColorAtScoring: "#DDEEFF" }
+];
+const plateCorrected = context.__test(
+  plateRecords,
+  record => record.riderId === "r1",
+  () => true,
+  "", "", record => record.eventKey, "",
+  { reigningSMXChampion: true, reigningTripleCrownChampion: true, reigningWorldChampion: true, reigningMXONChampion: true }
+);
+assert.equal(plateCorrected.updatedRecords, 4, "plate status correction applies across all selected events");
+assert.equal(plateCorrected.records[0].riderSMXChampionAtScoring, true, "SMX champion checkmark is recorded for SMX events");
+assert.equal(plateCorrected.records[0].riderTripleCrownChampionAtScoring, false, "TCS champion checkmark cannot leak into SMX records");
+assert.equal(plateCorrected.records[0].riderWorldChampionAtScoring, false, "World champion checkmark cannot leak into SMX records");
+assert.equal(plateCorrected.records[0].riderMXONChampionAtScoring, false, "MXON champion checkmark cannot leak into SMX records");
+assert.equal(plateCorrected.records[0].riderNumberPlateBackgroundAtScoring, "#6B2FB9", "SMX champion checkbox regenerates the purple plate background");
+assert.equal(plateCorrected.records[1].riderTripleCrownChampionAtScoring, true, "Triple Crown champion checkmark is scoped to Triple Crown events");
+assert.equal(plateCorrected.records[1].riderSMXChampionAtScoring, false, "SMX champion checkmark is cleared from non-SMX records");
+assert.equal(plateCorrected.records[1].riderNumberPlateInkAtScoring, "#F2D16B", "Triple Crown champion checkbox regenerates gold number ink");
+assert.equal(plateCorrected.records[2].riderWorldChampionAtScoring, true, "World champion checkmark applies to MXGP");
+assert.equal(plateCorrected.records[2].riderNumberPlateBackgroundAtScoring, "#000000", "World champion checkbox regenerates black plate background");
+assert.equal(plateCorrected.records[3].riderMXONChampionAtScoring, true, "MXON champion checkmark applies to an MXON division");
+assert.equal(plateCorrected.records[3].riderNumberPlateBackgroundAtScoring, "#171717", "MXON champion checkbox regenerates the MXON champion plate background");
+for (let index = 0; index < plateRecords.length; index++) {
+  for (const key of ["points", "bonuses", "riderNumber", "riderTeamColorAtScoring", "riderTeamAccentAtScoring", "riderManufacturerColorAtScoring"]) {
+    assert.deepEqual(plateCorrected.records[index][key], plateRecords[index][key], `${key} is preserved when correcting number-plate checkmarks`);
+  }
+}
+const pointsLeaderCorrected = context.__test(
+  plateRecords,
+  record => record.riderId === "r1",
+  record => record.eventKey === "smx-event",
+  "", "", record => record.eventKey, "", { pointsLeader: true }
+);
+assert.equal(pointsLeaderCorrected.records[0].riderPointsLeaderAtScoring, true, "points leader checkmark is added to selected historic records");
+assert.equal(pointsLeaderCorrected.records[0].riderNumberPlateBackgroundAtScoring, "#E60012", "points leader checkmark regenerates the red plate");
+assert.equal(pointsLeaderCorrected.records[1], plateRecords[1], "unselected events are untouched by number-plate correction");
+const clearedChampion = context.__test(
+  [plateCorrected.records[0]],
+  record => record.riderId === "r1",
+  () => true,
+  "", "", record => record.eventKey, "", { reigningSMXChampion: false }
+);
+assert.equal(clearedChampion.records[0].riderSMXChampionAtScoring, false, "an existing champion checkmark can be cleared");
+assert.equal(clearedChampion.records[0].riderNumberPlateBackgroundAtScoring, "#FFFFFF", "clearing a champion checkmark restores the standard class plate");
+
 assert.match(css, /\.historical-race-team-events\s*\{/, "the event selector has dedicated scrollable styling");
 assert.match(css, /historical-race-team-controls\{margin-top:8px;grid-template-columns:repeat\(4/, "the four historical attribution controls align in one desktop row");
+assert.match(css, /historical-plate-status-options/, "number-plate status checkboxes have dedicated responsive styling");
 
-console.log("Historical race-team/manufacturer/rider-number assignment tests passed: archived-event scoping, combined and single-field corrections, selected athlete/event isolation, and preservation of points, bonuses, number-plate colors, and saved team-color snapshots.");
+console.log("Historical attribution and number-plate correction tests passed: archived-event scoping, race-team/manufacturer/number updates, explicit status checkbox updates, series-scoped champion flags, plate-color regeneration, and preservation of points, bonuses, and separate team/manufacturer color snapshots.");

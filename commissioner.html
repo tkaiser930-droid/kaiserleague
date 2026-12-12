@@ -40,7 +40,7 @@
 </section>
 <section class="panel historical-race-team-tool" id="historicalRaceTeamTool">
 <p class="eyebrow">ARCHIVE CORRECTION</p><h2>Race Team, Manufacturer &amp; Rider Number by Athlete and Event</h2>
-<p class="muted">Correct an athlete’s race team, manufacturer, rider number, or any combination for selected events in this archived season. Select an athlete, enter one or more new values, then check the events to update. Leave a field blank to keep that value unchanged. Only the selected scoring records’ race-team attribution, manufacturer, and/or rider number are changed. Athlete profile data, points, bonuses, number-plate background and ink, and saved team-color snapshots are preserved.</p>
+<p class="muted">Correct an athlete’s race team, manufacturer, rider number, and number-plate status checkmarks for selected events in this archived season. Select an athlete and the events to update. Leave text fields blank to keep those values unchanged. Plate checkmarks are optional: enable them separately, then change only the statuses you want to apply. When a plate status is changed, the selected records’ plate background and ink are recalculated for that event’s series and class. Points, bonuses, rider profile data, and saved team/manufacturer color snapshots remain unchanged.</p>
 <p aria-live="polite" class="message" id="historicalRaceTeamArchiveNote" role="status"></p>
 <div class="cols historical-race-team-controls">
 <label for="historicalRaceTeamAthlete">Athlete with scored results<select id="historicalRaceTeamAthlete"><option value="">Choose an athlete…</option></select></label>
@@ -48,6 +48,19 @@
 <label for="historicalRaceManufacturer">New manufacturer (optional)<input autocomplete="off" id="historicalRaceManufacturer" list="historicalRaceManufacturerOptions" placeholder="Leave blank to keep current manufacturer"/><datalist id="historicalRaceManufacturerOptions"></datalist></label>
 <label for="historicalRaceNumber">New rider number (optional)<input autocomplete="off" id="historicalRaceNumber" inputmode="numeric" placeholder="Leave blank to keep current number"/></label>
 </div>
+<fieldset class="historical-plate-status" id="historicalPlateStatusPanel">
+<legend>Number-plate checkmarks (optional)</legend>
+<label class="historical-plate-status-enable"><input id="historicalPlateStatusEnable" type="checkbox" disabled=""/> Update number-plate checkmarks for the selected events</label>
+<p class="muted">Select events first. These checkboxes show the saved status across all selected scoring records; a mixed state means the selected records do not all match. Only checkmarks you change are applied. Champion checkmarks are automatically limited to the series where that title applies.</p>
+<div class="historical-plate-status-options" id="historicalPlateStatusChecks">
+<label><input id="historicalPlatePointsLeader" data-historical-plate-status="pointsLeader" type="checkbox" disabled=""/> Current Points Leader</label>
+<label><input id="historicalPlateSMXChampion" data-historical-plate-status="reigningSMXChampion" type="checkbox" disabled=""/> Reigning SMX Champion</label>
+<label><input id="historicalPlateTripleCrownChampion" data-historical-plate-status="reigningTripleCrownChampion" type="checkbox" disabled=""/> Reigning Triple Crown Champion</label>
+<label><input id="historicalPlateWorldChampion" data-historical-plate-status="reigningWorldChampion" type="checkbox" disabled=""/> Reigning World Champion</label>
+<label><input id="historicalPlateMXONChampion" data-historical-plate-status="reigningMXONChampion" type="checkbox" disabled=""/> Reigning MXON Champion</label>
+</div>
+<p class="muted" id="historicalPlateStatusNote" aria-live="polite">Choose an athlete and at least one event to edit number-plate checkmarks.</p>
+</fieldset>
 <div class="historical-race-team-event-heading"><h3>Events to update</h3><span class="muted" id="historicalRaceTeamSelectionCount">0 selected</span></div>
 <div aria-label="Scored events for selected athlete" class="historical-race-team-events" id="historicalRaceTeamEvents"><p class="muted">Choose an athlete to see their scored events in this season.</p></div>
 <div class="edit-actions historical-race-team-actions"><button class="btn alt" id="historicalRaceTeamSelectAll" type="button">Select All Events</button><button class="btn alt" id="historicalRaceTeamClearSelection" type="button">Clear Selection</button><button class="btn" disabled="" id="historicalRaceTeamApply" type="button">Apply Changes to Selected Events</button></div>
