@@ -6,7 +6,7 @@ Commissioner result-save speed improvements (2026-12-09)
 - GitHub reads transparently decode both historical plain JSON and compressed season files. Data & Backup status checks also fall back to an existing plain JSON season file until it has been saved in the compressed format.
 - Added integration coverage for compressed-file round trips, cached-SHA single-write saves, no pre-save season download, gzip request bodies, historical season compatibility, and the complete regression suite. Full npm run check passes; the optional MotoGP PDF integration test remains skipped locally when pdfjs-dist is not installed.
 
-Build ID: kf-fast-github-season-save-20261209b
+Build ID: kf-mxon-flag-based-plates-20261211a
 
 Performance optimization for large season files (2026-12-08)
 
@@ -619,3 +619,11 @@ COMMISSIONER PERFORMANCE UPDATE (December 9, 2026)
 - The change writes only `riderRaceTeam` on the affected score records. Athlete profile data, fantasy team attribution, rider number, points, bonuses, number-plate background/ink, and saved team-color snapshots are preserved.
 - Current-season corrections are disabled; the feature is restricted to archived years.
 - Added a regression test for athlete/event isolation and preservation of all scoring and color snapshot fields.
+
+
+2026-12-11 — MXON country-flag number plates
+- Updated MXON plate rendering so the rider's country flag is the full plate background for MXON MXGP, MXON MX2 and MXON Open, including reigning MXON champions. Champion status changes only number ink; it no longer replaces the country flag with a solid black backing.
+- Normalized both full MXON divisions and legacy short division names (MXGP, MX2, Open) when the scoring competition is MXON. This fixes historical/score-table rows that previously fell back to regular MXGP/MX2 manufacturer or championship plate colors.
+- Propagated the MXON competition context to team score and Commissioner score-history plate rendering. Scoring-time nationality snapshots are preferred, with athlete-profile and known-nationality fallbacks for older records.
+- Added regression coverage for short-form MXON division labels, historical MXON records, champion flag plates, and plate-status correction compatibility.
+- Build ID: kf-mxon-flag-based-plates-20261211a.
