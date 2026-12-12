@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-mxon-flag-based-plates-20261211a";
+const BUILD_ID = "kf-mxon-athlete-history-flag-plates-20261211b";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -625,6 +625,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
     return {
       id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || riderId || "", riderName: record.riderName || record.athleteName || athlete?.name || riderName || "",
       riderClass: record.riderClass || record.athleteClass || athlete?.primarySeries || athlete?.class || riderClass || "",
+      riderSecondarySeries: Array.isArray(record.riderSecondarySeries) ? record.riderSecondarySeries : (Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries : []),
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
       event: record.event || scheduled?.name || "", eventDate: athleteHistoryEventDate(record, scheduledEvents), round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: athleteHistoryDisplayPhase(record),
@@ -715,6 +716,7 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
       id: record.id || "", resultGroupId: record.resultGroupId || "", riderId: record.riderId || "",
       riderName,
       riderClass,
+      riderSecondarySeries: Array.isArray(record.riderSecondarySeries) ? record.riderSecondarySeries : (Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries : []),
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || athlete?.primarySeries || athlete?.class || "",
       event: record.event || scheduled?.name || anchor.event || "", eventDate: athleteHistoryEventDate(record, scheduledEvents) || anchor.eventDate || "",

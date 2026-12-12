@@ -6,7 +6,7 @@ Commissioner result-save speed improvements (2026-12-09)
 - GitHub reads transparently decode both historical plain JSON and compressed season files. Data & Backup status checks also fall back to an existing plain JSON season file until it has been saved in the compressed format.
 - Added integration coverage for compressed-file round trips, cached-SHA single-write saves, no pre-save season download, gzip request bodies, historical season compatibility, and the complete regression suite. Full npm run check passes; the optional MotoGP PDF integration test remains skipped locally when pdfjs-dist is not installed.
 
-Build ID: kf-mxon-flag-based-plates-20261211a
+Build ID: kf-mxon-athlete-history-flag-plates-20261211b
 
 Performance optimization for large season files (2026-12-08)
 
@@ -626,4 +626,11 @@ COMMISSIONER PERFORMANCE UPDATE (December 9, 2026)
 - Normalized both full MXON divisions and legacy short division names (MXGP, MX2, Open) when the scoring competition is MXON. This fixes historical/score-table rows that previously fell back to regular MXGP/MX2 manufacturer or championship plate colors.
 - Propagated the MXON competition context to team score and Commissioner score-history plate rendering. Scoring-time nationality snapshots are preferred, with athlete-profile and known-nationality fallbacks for older records.
 - Added regression coverage for short-form MXON division labels, historical MXON records, champion flag plates, and plate-status correction compatibility.
-- Build ID: kf-mxon-flag-based-plates-20261211a.
+- Build ID: kf-mxon-athlete-history-flag-plates-20261211b.
+
+MXON athlete-history flag plate correction (2026-12-11)
+- Fixed athlete history plate resolution when the saved event division is the generic "MXON" label and the rider's actual MXON class is held in riderClass or riderSecondarySeries.
+- Added recognition for full MXON division labels stored in the series field and legacy rows where eventType / event title identifies MXON but series is absent.
+- Public athlete-history and race-detail payloads now retain the scoring-time secondary-series affiliations needed to resolve a rider's MXON division.
+- When the saved MXON record lacks a class label entirely, athlete history still renders the country-flag plate rather than falling back to a solid class-color number.
+- Non-MXON results continue to use their actual scoring competition and do not inherit an MXON plate from an athlete's primary or secondary affiliations.
