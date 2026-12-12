@@ -675,3 +675,21 @@ MXON athlete-history flag plate correction (2026-12-11)
 - The server stores targeted changes in the compressed season state overlay; routine edits no longer require rewriting the full season base snapshot.
 - Existing full collection saves remain available for intentional bulk operations. Existing scoring records, points, bonuses and historical snapshots are preserved unless directly included in the selected edit.
 - No season data migration is required; the existing LeagueSave repository and compressed state format remain in use.
+
+
+2026-12-11 — Batch Import Preview and Pending-State Fix
+- Fixed the batch preview renderer referencing an undeclared `pending` variable. Pending edited-name lookups are now counted from the current match states before Apply button state is rendered. Pending rows are excluded from the selected/eligible count until their lookup completes.
+- Captures the season and scoring-context snapshot before the official-results network request begins, then verifies the same context after results fetch and after all-season athlete lookup.
+- A real change to season, series, class, event, round or scoring segment still invalidates the preview; unchanged selections no longer lose their snapshot due to a rendering exception.
+- Scope changes during edited-name lookup are surfaced as stale preview errors rather than being swallowed as an ordinary lookup failure.
+- Added regression coverage for pending-state declaration, snapshot timing, changed-context detection and each context dimension.
+- Build ID: kf-batch-history-profile-cache-20261211b.
+
+BATCH IMPORT CROSS-SEASON NAME CHECK PERFORMANCE
+- Cross-season batch name matching now reads only athlete profiles and the athlete-state correction overlay; it no longer downloads each season's score overlay for an athlete-name lookup.
+- Season athlete profiles are cached in memory and simultaneous requests for the same season share one load.
+- GitHub repository/default-branch resolution is cached for five minutes, avoiding repeated metadata and ref calls during cross-season searches.
+- The season-directory listing is cached briefly and invalidated when a new season snapshot is saved.
+- Profile and athlete-overlay reads use bounded request timeouts/retries. Browser checks time out with an actionable message instead of spinning indefinitely.
+- Failed edited-name checks display a Retry name check control.
+- No existing athlete, scoring, or historical data is rewritten by these lookup optimizations.

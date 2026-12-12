@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-commissioner-2026-edit-speed-20261211c";
+const BUILD_ID = "kf-batch-history-profile-cache-20261211b";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -52,6 +52,14 @@ let githubAutoLastAt = "";
 let githubLastSync = { source: "not checked", at: "", message: "" };
 const publicHistoryCache = new Map();
 const scoreSummaryCache = new Map();
+// Cross-season batch matching only needs athlete profiles, not the large score
+// ledger. Keep a small per-year profile cache and coalesce simultaneous lookups.
+const batchAthleteProfileCache = new Map();
+const batchAthleteProfilePromises = new Map();
+const BATCH_ATHLETE_PROFILE_CACHE_MS = 5 * 60 * 1000;
+let batchHistoryDirectoryCache = null;
+let batchHistoryDirectoryPromise = null;
+const BATCH_HISTORY_DIRECTORY_CACHE_MS = 2 * 60 * 1000;
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -254,13 +262,13 @@ function seasonOverlayKindForKey(key) {
   return key === "kaiserFantasyScores" ? "scores" : "state";
 }
 function seasonOverlayCacheKey(year, kind) { return `${Number(year)}::${kind}`; }
-async function loadSeasonOverlay(year, kind = "state") {
+async function loadSeasonOverlay(year, kind = "state", requestOptions = {}) {
   const target = Number(year), cacheKey = seasonOverlayCacheKey(target, kind);
   if (seasonOverlayCache.has(cacheKey)) return seasonOverlayCache.get(cacheKey);
   if (seasonOverlayLoadPromises.has(cacheKey)) return seasonOverlayLoadPromises.get(cacheKey);
   const task = (async () => {
     const path = seasonOverlayPath(target, kind);
-    const remote = await githubBackup.getLatestLeagueData(path);
+    const remote = await githubBackup.getLatestLeagueData(path, requestOptions);
     seasonOverlayRemoteVersions.set(path, {
       path, sha: remote.path === path ? (remote.sha || "") : "",
       branch: remote.branch || "", branchExists: !!remote.branchExists
@@ -648,6 +656,100 @@ async function loadSeasonDatabase(year) {
   seasonLoadPromises.set(target, promise);
   try { return await promise; } finally { seasonLoadPromises.delete(target); }
 }
+async function listBatchHistorySeasonDirectory() {
+  if (batchHistoryDirectoryCache && batchHistoryDirectoryCache.expiresAt > Date.now()) return batchHistoryDirectoryCache.value;
+  if (batchHistoryDirectoryPromise) return batchHistoryDirectoryPromise;
+  const task = githubBackup.listDirectory(SEASON_DIRECTORY);
+  batchHistoryDirectoryPromise = task;
+  try {
+    const value = await task;
+    batchHistoryDirectoryCache = { value, expiresAt: Date.now() + BATCH_HISTORY_DIRECTORY_CACHE_MS };
+    return value;
+  } finally {
+    if (batchHistoryDirectoryPromise === task) batchHistoryDirectoryPromise = null;
+  }
+}
+function invalidateBatchHistoryDirectoryCache() {
+  batchHistoryDirectoryCache = null;
+  batchHistoryDirectoryPromise = null;
+}
+
+function applyAthleteProfileOverlay(year, database, overlay) {
+  const target = Number(year);
+  const baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+  if (!overlay || Number(overlay.baseSavedAt || 0) !== baseSavedAt) return database;
+  const key = "kaiserFantasyAthletes";
+  const currentStamp = Number(database.keyUpdatedAt?.[key] || 0);
+  const overlayStamp = Number(overlay.keyUpdatedAt?.[key] || 0);
+  if (overlayStamp <= currentStamp) return database;
+
+  if (Array.isArray(overlay.state?.[key])) database.state[key] = overlay.state[key];
+  const entityPatches = [
+    ...(Array.isArray(overlay.entityDeletes) ? overlay.entityDeletes.map(item => ({ ...item, deleted: true })) : []),
+    ...Object.values(overlay.entityUpserts || {}).map(item => ({ ...item, deleted: false }))
+  ];
+  const rows = Array.isArray(database.state[key]) ? database.state[key] : [];
+  for (const patch of entityPatches) {
+    if (patch?.key !== key) continue;
+    const entityId = String(patch?.id ?? "");
+    if (!entityId) continue;
+    const index = rows.findIndex(item => seasonEntityId(key, item) === entityId);
+    if (patch.deleted) {
+      if (index >= 0) rows.splice(index, 1);
+    } else if (patch.value && typeof patch.value === "object" && !Array.isArray(patch.value)) {
+      if (index >= 0) rows[index] = patch.value;
+      else rows.push(patch.value);
+    }
+  }
+  database.state[key] = rows;
+  database.keyUpdatedAt[key] = overlayStamp;
+  database.savedAt = Math.max(Number(database.savedAt || 0), overlayStamp, Number(overlay.savedAt || 0));
+  return database;
+}
+
+async function loadSeasonAthleteProfiles(year, availableFiles = null) {
+  const target = Number(year);
+  if (!validYear(target)) return [];
+  const loadedDatabase = seasonCache.get(target);
+  if (loadedDatabase) return Array.isArray(loadedDatabase.state?.kaiserFantasyAthletes) ? loadedDatabase.state.kaiserFantasyAthletes : [];
+
+  const cached = batchAthleteProfileCache.get(target);
+  if (cached && cached.expiresAt > Date.now()) return cached.athletes;
+  if (batchAthleteProfilePromises.has(target)) return batchAthleteProfilePromises.get(target);
+
+  const task = (async () => {
+    let remote;
+    if (availableFiles instanceof Set) {
+      const compressedPath = seasonPath(target), legacyPath = legacySeasonPath(target);
+      const existingPath = availableFiles.has(compressedPath) ? compressedPath : availableFiles.has(legacyPath) ? legacyPath : "";
+      if (!existingPath) return [];
+      remote = await githubBackup.getLatestLeagueData(existingPath, { timeoutMs: 15000, maxAttempts: 2 });
+    } else {
+      remote = await getSeasonRemote(target);
+    }
+    if (!remote?.found) return [];
+    rememberSeasonRemoteVersion(target, remote);
+    const database = normalizeDatabase(remote.data, target, remote.savedAt);
+    seasonBaseSavedAt.set(target, Number(remote.savedAt || database.savedAt || 0));
+
+    // Only the athlete portion of the state overlay is relevant here. In
+    // particular, do not fetch/apply the score overlay: it can contain the
+    // entire 9.6 MB scoring ledger and has no bearing on name matching.
+    const statePath = seasonOverlayPath(target, "state");
+    const shouldReadStateOverlay = !(availableFiles instanceof Set) || availableFiles.has(statePath);
+    if (shouldReadStateOverlay) {
+      const overlay = await loadSeasonOverlay(target, "state", { timeoutMs: 10000, maxAttempts: 2 });
+      applyAthleteProfileOverlay(target, database, overlay);
+    }
+    const athletes = Array.isArray(database.state?.kaiserFantasyAthletes) ? database.state.kaiserFantasyAthletes : [];
+    batchAthleteProfileCache.set(target, { athletes, expiresAt: Date.now() + BATCH_ATHLETE_PROFILE_CACHE_MS });
+    return athletes;
+  })();
+  batchAthleteProfilePromises.set(target, task);
+  try { return await task; }
+  finally { if (batchAthleteProfilePromises.get(target) === task) batchAthleteProfilePromises.delete(target); }
+}
+
 async function saveSeasonDatabase(year, database, message = "Kaiser Family Fantasy SMX: season save") {
   const target = Number(year);
   if (!validYear(target)) throw new Error("Invalid season year.");
@@ -666,6 +768,8 @@ async function saveSeasonDatabase(year, database, message = "Kaiser Family Fanta
   }
   seasonBaseSavedAt.set(target, snapshotStamp);
   seasonCache.set(target, normalized);
+  batchAthleteProfileCache.delete(target);
+  invalidateBatchHistoryDirectoryCache();
   scoreSummaryCache.delete(target);
   const entry = seasonIndex.seasons[String(target)] || { year: target, createdAt: new Date().toISOString() };
   const historical = target < activeYear || normalized.archived;
@@ -1631,20 +1735,23 @@ async function handleApi(req, res, url) {
     // workspace or a newer season. The selected destination itself is omitted
     // because its athletes were already checked by the normal client-side match.
     const indexedYears = Object.keys(seasonIndex.seasons || {}).map(Number).filter(validYear);
-    const directory = await githubBackup.listDirectory(SEASON_DIRECTORY);
+    const directory = await listBatchHistorySeasonDirectory();
+    const sourceFiles = new Set((directory.entries || []).filter(entry => entry.type === "file").map(entry => String(entry.path || "")).filter(Boolean));
     const directoryYears = (directory.entries || []).filter(entry => entry.type === "file")
       .map(entry => String(entry.name || "").match(/^(\d{4})\.json(?:\.gz)?$/))
       .filter(Boolean).map(match => Number(match[1])).filter(validYear);
-    const sourceYears = [...new Set([...indexedYears, ...directoryYears, activeYear])]
-      .filter(sourceYear => validYear(sourceYear) && sourceYear !== year)
+    const candidateYears = [...new Set([...indexedYears, ...directoryYears, activeYear])]
+      .filter(sourceYear => validYear(sourceYear) && sourceYear !== year);
+    // When GitHub provided the folder listing, only scan years with an actual
+    // season file. This avoids probing stale index entries one-by-one.
+    const sourceYears = candidateYears.filter(sourceYear => !directory.found || sourceFiles.has(seasonPath(sourceYear)) || sourceFiles.has(legacySeasonPath(sourceYear)))
       .sort((a, b) => b - a);
     let nextYearIndex = 0;
     const worker = async () => {
       while (true) {
         const sourceYear = sourceYears[nextYearIndex++];
         if (!sourceYear) return;
-        const database = await loadSeasonDatabase(sourceYear);
-        const sourceAthletes = Array.isArray(database.state?.kaiserFantasyAthletes) ? database.state.kaiserFantasyAthletes : [];
+        const sourceAthletes = await loadSeasonAthleteProfiles(sourceYear, directory.found ? sourceFiles : null);
         for (const athlete of sourceAthletes) {
           if (!athlete || athlete.seriesArchived) continue;
           const key = normalizeBatchHistoryName(athlete.name);
@@ -1956,5 +2063,5 @@ if (require.main === module) main().catch(error => { console.error("Server start
 module.exports = {
   loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
   applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
-  normalizeDatabase, emptyDatabase, getSeasonRemote, main
+  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main
 };

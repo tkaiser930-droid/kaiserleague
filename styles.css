@@ -533,3 +533,6 @@ body[data-page="home"] #topUndraftedAthletes {
 .historical-race-team-actions{align-items:center}
 @media(max-width:820px){.historical-race-team-tool .historical-race-team-controls{grid-template-columns:1fr}}
 @media(max-width:650px){.historical-race-team-tool .historical-race-team-event-heading{align-items:flex-start;flex-direction:column}.historical-race-team-actions .btn{width:100%}}
+
+.historical-race-team-remove{display:flex;align-items:center;gap:8px;margin:4px 0 14px;color:#ffd5d5;font-size:12px;font-weight:700}
+.historical-race-team-remove input{flex:0 0 auto;margin:0}
