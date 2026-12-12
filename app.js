@@ -22,7 +22,7 @@ let draftOrderEditorRoom="",draftOrderEditorKeys=[],commissionerDataTabInitializ
 let draftProjectionCache=new Map(),draftProjectionPending=new Map(),activeDraftTab="draft";
 let selectedSeasonYear=Number(window.KFStorage?.seasonYear||2027),commissionerSeasonMeta={};
 const activeSeasonYear=()=>String(window.KFStorage?.activeYear||2027);
-const read=(k,d)=>{try{const value=window.KFStorage?.read?.(k);if(value!==null&&value!==undefined)return value;return JSON.parse(localStorage.getItem(k))??d}catch{return d}},write=(k,v)=>{if(window.KFStorage&&typeof window.KFStorage.write==="function"){if(k===K.S&&typeof window.KFStorage.writeLarge==="function"){const task=window.KFStorage.writeLarge(k,v);task?.catch?.(()=>{});return task}return window.KFStorage.write(k,v)}else localStorage.setItem(k,JSON.stringify(v))};
+const read=(k,d)=>{try{const value=window.KFStorage?.read?.(k);if(value!==null&&value!==undefined)return value;return JSON.parse(localStorage.getItem(k))??d}catch{return d}},write=(k,v)=>{if(window.KFStorage&&typeof window.KFStorage.write==="function"){if(k===K.S&&typeof window.KFStorage.writeLarge==="function"){const task=window.KFStorage.writeLarge(k,v);task?.catch?.(()=>{});return task}return window.KFStorage.write(k,v)}else localStorage.setItem(k,JSON.stringify(v))},writeMany=values=>{if(window.KFStorage&&typeof window.KFStorage.writeMany==="function")return window.KFStorage.writeMany(values);for(const [key,value] of Object.entries(values||{}))write(key,value);return Promise.resolve("browser")},writeEntities=(patches,values)=>window.KFStorage&&typeof window.KFStorage.writeEntities==="function"?window.KFStorage.writeEntities(patches,values):writeMany(values);
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();
 function raceNumberValue(a){const raw=clean(a?.number??a?.riderNumber??"").replace(/^#+/,"").trim(),match=raw.match(/\d+/);return match?Number(match[0]):Number.POSITIVE_INFINITY}
 function compareRiderNumbers(a,b){const an=raceNumberValue(a),bn=raceNumberValue(b);if(an!==bn)return an<bn?-1:1;return clean(a?.number??a?.riderNumber??"").localeCompare(clean(b?.number??b?.riderNumber??""),undefined,{numeric:true,sensitivity:"base"})||cls(a).localeCompare(cls(b))||name(a).localeCompare(name(b))}
@@ -812,11 +812,17 @@ function athletePlateScoringSnapshot(athlete={},division=cls(athlete),competitio
 }
 function normalizeNumber(value,athleteName){let n=clean(value).replace(/^#+/,"").trim();if(norm(athleteName)==="jorgeprado"&&!/^\d+$/.test(n))n="61";return n}
 const hash=async p=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(p)))].map(x=>x.toString(16).padStart(2,"0")).join("");
+function persistSeedUpdates(updates,label){
+ if(!updates||!Object.keys(updates).length)return;
+ const task=writeMany(updates);
+ task?.catch?.(error=>console.error(`${label} could not be confirmed in GitHub:`,error));
+}
 function migrateLegacyCanadianDraftRoom(){
  const draft=read(K.D,{picks:[]}),settings=read(K.DS,{});let draftChanged=false,settingsChanged=false;
  if(Array.isArray(draft.picks))draft.picks=draft.picks.map(p=>{if(p?.room==="CAN"){draftChanged=true;return {...p,room:"Triple Crown Series"}}return p});
  if(settings&&settings.CAN){if(!settings["Triple Crown Series"])settings["Triple Crown Series"]={...settings.CAN};delete settings.CAN;settingsChanged=true}
- if(draftChanged)write(K.D,draft);if(settingsChanged)write(K.DS,settings);
+ const changes={};if(draftChanged)changes[K.D]=draft;if(settingsChanged)changes[K.DS]=settings;
+ persistSeedUpdates(changes,"Legacy Canadian draft-room migration");
 }
 function migrateRemovedSeriesHistory(){
  const settings=read(K.DS,{});
@@ -824,7 +830,7 @@ function migrateRemovedSeriesHistory(){
  const remap=value=>SERIES_REMAP[norm(value)]||clean(value);
  const isRetired=value=>RETIRED_SERIES.has(norm(value));
  let scoreChanged=false,picksChanged=false,calendarChanged=false;
- const oldScores=read(K.S,[]);
+ const changes={},oldScores=read(K.S,[]);
  const nextScores=oldScores.map(record=>{
   const oldClass=clean(record.riderClass||record.athleteClass||record.division||"");
   const mapped=remap(oldClass);
@@ -844,7 +850,7 @@ function migrateRemovedSeriesHistory(){
   if(JSON.stringify(next)!==JSON.stringify(record))scoreChanged=true;
   return next;
  });
- if(scoreChanged)write(K.S,nextScores);
+ if(scoreChanged)changes[K.S]=nextScores;
  const draft=read(K.D,{picks:[]});
  if(Array.isArray(draft.picks)){
   const nextPicks=draft.picks.map(p=>{
@@ -856,12 +862,12 @@ function migrateRemovedSeriesHistory(){
    if(JSON.stringify(next)!==JSON.stringify(p))picksChanged=true;
    return next;
   });
-  if(picksChanged)write(K.D,{...draft,picks:nextPicks});
+  if(picksChanged)changes[K.D]={...draft,picks:nextPicks};
  }
  const calendar=read(K.CAL,[]);
  const nextCalendar=calendar.map(event=>{
   const original=clean(event.series);
-  const series=(["CAN","CAN 250","CAN 450","CAN WMX"].includes(original))?"Triple Crown Series":original;
+  const series=( ["CAN","CAN 250","CAN 450","CAN WMX"].includes(original) )?"Triple Crown Series":original;
   const next={...event,series};
   // Event-level sub-series selection was removed in this rollback. Event type
   // determines scoring eligibility; keep the event itself and its dates intact.
@@ -869,20 +875,35 @@ function migrateRemovedSeriesHistory(){
   if(JSON.stringify(next)!==JSON.stringify(event))calendarChanged=true;
   return next;
  });
- if(calendarChanged)write(K.CAL,nextCalendar);
- write(K.DS,{...(settings||{}),seriesTrimVersion:4});
+ if(calendarChanged)changes[K.CAL]=nextCalendar;
+ changes[K.DS]={...(settings||{}),seriesTrimVersion:4};
+ persistSeedUpdates(changes,"Legacy series cleanup migration");
 }
 function canonicalScoreSeries(value){const s=clean(value);return s==="CAN"?"Triple Crown Series":s}
-function seed(){if(!Array.isArray(read(K.T,null)))saveTeams(["Team One","Team Two","Team Three","Team Four","Team Five"].map((name,i)=>({key:"team-"+(i+1),name,owner:"",passwordHash:"",roster:[]})));
-if(!Array.isArray(read(K.A,null))){const data=[["Jett Lawrence","18","450","Team Honda HRC","Honda"],["Hunter Lawrence","96","450","Team Honda HRC","Honda"],["Chase Sexton","4","450","Red Bull KTM Factory Racing","KTM"],["Eli Tomac","3","450","Yamaha Star Racing","Yamaha"],["Haiden Deegan","38","250","Yamaha Star Racing","Yamaha"],["Jo Shimoda","30","250","Honda HRC","Honda"],["Levi Kitchen","47","250","Pro Circuit Kawasaki","Kawasaki"],["Tim Gajser","243","MXGP","Team HRC","Honda"],["Jorge Prado","61","MXGP","Red Bull KTM","KTM"],["Kay de Wolf","74","MX2","Husqvarna Factory Racing","Husqvarna"],["Simon Längenfelder","516","MX2","Red Bull KTM","KTM"],["Marc Márquez","93","MotoGP","Ducati Lenovo","Ducati"],["Francesco Bagnaia","63","MotoGP","Ducati Lenovo","Ducati"],["Fabio Quartararo","20","MotoGP","Yamaha MotoGP","Yamaha"],["Max Verstappen","1","F1","Red Bull Racing","Red Bull Racing"],["Lando Norris","4","F1","McLaren","McLaren"],["Charles Leclerc","16","F1","Ferrari","Ferrari"],["Oscar Piastri","81","F1","McLaren","McLaren"],["Lewis Hamilton","44","F1","Ferrari","Ferrari"]];saveAthletes(data.map(([name,number,c,raceTeam,manufacturer])=>({id:uid(),name,number:String(number).trim(),class:c,raceTeam,manufacturer,pointsLeader:false,reigningSMXChampion:false,reigningTripleCrownChampion:false,reigningWorldChampion:false})))}
-// Normalize racing numbers as strings (never parseInt, so numbers such as 01 stay intact).
-const storedAthletes=athletes().map(a=>{const n=normalizeAthleteSeries(a),nationality=normalizeNationality(a.nationality)||KNOWN_NATIONALITY[norm(name(a))]||"";return {...n,number:normalizeNumber(a.number,name(a)),nationality,nationalityRegion:normalizeRegion(nationality,a.nationalityRegion),reigningTripleCrownChampion:!!a.reigningTripleCrownChampion,reigningMXONChampion:!!a.reigningMXONChampion}});
-if(JSON.stringify(storedAthletes)!==JSON.stringify(athletes()))saveAthletes(storedAthletes);
-const normalizedTeams=teams().map(t=>({...t,roster:roster(t).map(a=>{const master=storedAthletes.find(m=>id(m)===id(a)||(norm(name(m))===norm(name(a))&&norm(cls(m))===norm(cls(a))));const merged=normalizeAthleteSeries(master?{...a,...master}:a),nationality=normalizeNationality(merged.nationality)||master?.nationality||KNOWN_NATIONALITY[norm(name(a))]||"";return {...merged,number:normalizeNumber(merged.number,name(merged)),nationality,nationalityRegion:normalizeRegion(nationality,merged.nationalityRegion||master?.nationalityRegion)}}).filter(a=>!a.seriesArchived)}));
-if(JSON.stringify(normalizedTeams)!==JSON.stringify(teams()))saveTeams(normalizedTeams);
-for(const k of [K.TR,K.CAL])if(!Array.isArray(read(k,null)))write(k,[]);if(scoreHistoryLoaded()&&!Array.isArray(read(K.S,null)))write(K.S,[]);if(!read(K.D,null))write(K.D,{picks:[]});if(!read(K.DS,null))write(K.DS,{});
-migrateLegacyCanadianDraftRoom();
-if(scoreHistoryLoaded())migrateRemovedSeriesHistory();
+function seed(){
+ const updates={};
+ const rawTeams=read(K.T,null),baseTeams=Array.isArray(rawTeams)?teams():["Team One","Team Two","Team Three","Team Four","Team Five"].map((name,i)=>({key:"team-"+(i+1),name,owner:"",passwordHash:"",roster:[]}));
+ if(!Array.isArray(rawTeams))updates[K.T]=baseTeams;
+ const rawAthletes=read(K.A,null);
+ let baseAthletes=Array.isArray(rawAthletes)?athletes():null;
+ if(!baseAthletes){
+  const data=[["Jett Lawrence","18","450","Team Honda HRC","Honda"],["Hunter Lawrence","96","450","Team Honda HRC","Honda"],["Chase Sexton","4","450","Red Bull KTM Factory Racing","KTM"],["Eli Tomac","3","450","Yamaha Star Racing","Yamaha"],["Haiden Deegan","38","250","Yamaha Star Racing","Yamaha"],["Jo Shimoda","30","250","Honda HRC","Honda"],["Levi Kitchen","47","250","Pro Circuit Kawasaki","Kawasaki"],["Tim Gajser","243","MXGP","Team HRC","Honda"],["Jorge Prado","61","MXGP","Red Bull KTM","KTM"],["Kay de Wolf","74","MX2","Husqvarna Factory Racing","Husqvarna"],["Simon Längenfelder","516","MX2","Red Bull KTM","KTM"],["Marc Márquez","93","MotoGP","Ducati Lenovo","Ducati"],["Francesco Bagnaia","63","MotoGP","Ducati Lenovo","Ducati"],["Fabio Quartararo","20","MotoGP","Yamaha MotoGP","Yamaha"],["Max Verstappen","1","F1","Red Bull Racing","Red Bull Racing"],["Lando Norris","4","F1","McLaren","McLaren"],["Charles Leclerc","16","F1","Ferrari","Ferrari"],["Oscar Piastri","81","F1","McLaren","McLaren"],["Lewis Hamilton","44","F1","Ferrari","Ferrari"]];
+  baseAthletes=data.map(([name,number,c,raceTeam,manufacturer])=>({id:uid(),name,number:String(number).trim(),class:c,raceTeam,manufacturer,pointsLeader:false,reigningSMXChampion:false,reigningTripleCrownChampion:false,reigningWorldChampion:false}));
+  updates[K.A]=baseAthletes;
+ }
+ // Normalize racing numbers as strings (never parseInt, so numbers such as 01 stay intact).
+ const storedAthletes=baseAthletes.map(a=>{const n=normalizeAthleteSeries(a),nationality=normalizeNationality(a.nationality)||KNOWN_NATIONALITY[norm(name(a))]||"";return {...n,number:normalizeNumber(a.number,name(a)),nationality,nationalityRegion:normalizeRegion(nationality,a.nationalityRegion),reigningTripleCrownChampion:!!a.reigningTripleCrownChampion,reigningMXONChampion:!!a.reigningMXONChampion}});
+ if(JSON.stringify(storedAthletes)!==JSON.stringify(baseAthletes))updates[K.A]=storedAthletes;
+ const teamRows=updates[K.T]||baseTeams;
+ const normalizedTeams=teamRows.map(t=>({...t,roster:roster(t).map(a=>{const master=storedAthletes.find(m=>id(m)===id(a)||(norm(name(m))===norm(name(a))&&norm(cls(m))===norm(cls(a))));const merged=normalizeAthleteSeries(master?{...a,...master}:a),nationality=normalizeNationality(merged.nationality)||master?.nationality||KNOWN_NATIONALITY[norm(name(a))]||"";return {...merged,number:normalizeNumber(merged.number,name(merged)),nationality,nationalityRegion:normalizeRegion(nationality,merged.nationalityRegion||master?.nationalityRegion)}}).filter(a=>!a.seriesArchived)}));
+ if(JSON.stringify(normalizedTeams)!==JSON.stringify(teamRows))updates[K.T]=normalizedTeams;
+ for(const key of [K.TR,K.CAL])if(!Array.isArray(read(key,null)))updates[key]=[];
+ if(scoreHistoryLoaded()&&!Array.isArray(read(K.S,null)))updates[K.S]=[];
+ if(!read(K.D,null))updates[K.D]={picks:[]};
+ if(!read(K.DS,null))updates[K.DS]={};
+ persistSeedUpdates(updates,"Season initialization and normalization");
+ migrateLegacyCanadianDraftRoom();
+ if(scoreHistoryLoaded())migrateRemovedSeriesHistory();
 }
 function owner(a){return teams().find(t=>roster(t).some((r,i)=>id(r)===id(a)||(norm(name(r))===norm(name(a))&&norm(cls(r))===norm(cls(a)))))}
 function total(t){if(!scoreHistoryLoaded())return Number(window.KFStorage?.getScoreSummary?.()?.teams?.[key(t)]?.total||0);return scoreIndex().byTeam.get(key(t))||0}
@@ -1408,6 +1429,7 @@ function batchResultDivision(row={}){
 }
 function batchResultAthleteMatch(row={}){
  const nameValue=clean(row.batchName??row.name),numberValue=clean(row.batchNumber??row.number),division=batchResultDivision(row),all=athletes().filter(a=>!a.seriesArchived),nameKey=normalizeImportedRiderName(nameValue);
+ if(row.batchHistoricalLookupPending)return {state:"pending",athlete:null,status:`Checking all available seasons for ${nameValue}…`};
  if(!division)return {state:"conflict",athlete:null,status:"Select a specific class; this combined MXON segment needs a class on each row."};
  if(!nameValue&&!numberValue)return {state:"conflict",athlete:null,status:"Rider name or number is required."};
  const sameName=nameValue?all.filter(a=>normalizeImportedRiderName(name(a))===nameKey):[];
@@ -1422,8 +1444,8 @@ function batchResultAthleteMatch(row={}){
   const updateNumber=numberValue&&importedAthleteNumber(oldNumber)!==importedAthleteNumber(numberValue);
   return {state:"update",athlete:match,division,updateNumber,oldNumber,status:updateNumber?`Update ${name(match)}: #${oldNumber||"—"} → #${numberValue}`:`Update existing ${name(match)}${athleteSeries(match).includes(division)?"":" · add " + division + " affiliation"}`};
  }
- if(row.batchHistoricalLookupName&&row.batchHistoricalLookupName!==nameKey)return {state:"conflict",athlete:null,status:"The rider name changed after the all-season lookup. Fetch the results again before applying."};
- if(row.batchHistoricalLookupUnavailable)return {state:"conflict",athlete:null,status:"All-season lookup could not be completed. Fetch the results again before creating this rider."};
+ if(row.batchHistoricalLookupName&&row.batchHistoricalLookupName!==nameKey)return {state:"conflict",athlete:null,status:"The rider name changed. Rechecking all available seasons is required before applying."};
+ if(row.batchHistoricalLookupUnavailable)return {state:"conflict",athlete:null,status:row.batchHistoricalLookupError||"All-season lookup could not be completed. Change the name or retry the lookup before creating this rider."};
  const historical=row.batchHistoricalMatch;
  if(historical&&historical.conflict)return {state:"conflict",athlete:null,status:historical.message||"Multiple season profiles match this rider. Resolve the historical match before applying."};
  if(historical?.found&&historical.athlete){
@@ -1491,7 +1513,7 @@ function batchResultRowSelected(row,analysis){
 async function lookupBatchHistoricalAthletes(rows){
  batchSeasonHistoricalLookupError="";
  const requests=rows.map((row,index)=>({row,index,name:clean(row.batchName??row.name),number:clean(row.batchNumber??row.number),division:batchResultDivision(row)}));
- for(const {row,name} of requests){row.batchHistoricalMatch=null;row.batchHistoricalLookupName=normalizeImportedRiderName(name);row.batchHistoricalLookupUnavailable=!!name;}
+ for(const {row,name} of requests){row.batchHistoricalMatch=null;row.batchHistoricalLookupName=normalizeImportedRiderName(name);row.batchHistoricalLookupUnavailable=!!name;row.batchHistoricalLookupPending=false;row.batchHistoricalLookupError="";}
  const riders=requests.filter(item=>item.name).map(item=>({name:item.name,number:item.number,division:item.division}));
  if(!riders.length)return {matched:0,scanned:0};
  const response=await fetch("/api/commissioner/batch-athlete-history",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({year:Number(selectedSeasonYear||activeSeasonYear()),riders})});
@@ -1499,6 +1521,40 @@ async function lookupBatchHistoricalAthletes(rows){
  const byIndex=new Map((payload.results||[]).map(result=>[Number(result.index),result]));let matched=0,requestIndex=0;
  for(const item of requests){if(!item.name)continue;const result=byIndex.get(requestIndex++);if(result){item.row.batchHistoricalMatch=result;item.row.batchHistoricalLookupUnavailable=false;if(result.found)matched++;}}
  return {matched,scanned:Number(payload.sourceYearsScanned)||0,years:Array.isArray(payload.sourceYears)?payload.sourceYears:[]};
+}
+async function recheckBatchHistoricalAthleteName(row,index){
+ if(!row)return;
+ const nameValue=clean(row.batchName??row.name),nameKey=normalizeImportedRiderName(nameValue),previousKey=clean(row.batchHistoricalLookupName);
+ if(nameKey===previousKey&&!row.batchHistoricalLookupUnavailable)return;
+ const revision=(Number(row.batchHistoricalLookupRevision)||0)+1;
+ row.batchHistoricalLookupRevision=revision;
+ row.batchHistoricalMatch=null;
+ row.batchHistoricalLookupName=nameKey;
+ row.batchHistoricalLookupUnavailable=!!nameValue;
+ row.batchHistoricalLookupPending=!!nameValue;
+ row.batchHistoricalLookupError="";
+ if(Array.isArray(batchTeamResearchResults))batchTeamResearchResults[index]=null;
+ renderBatchSeasonResultsTools();
+ if(!nameValue){row.batchHistoricalLookupPending=false;row.batchHistoricalLookupUnavailable=false;renderBatchSeasonResultsTools();return;}
+ const requestedScope=batchSeasonImportScope();
+ try{
+  const response=await fetch("/api/commissioner/batch-athlete-history",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({year:Number(selectedSeasonYear||activeSeasonYear()),riders:[{name:nameValue,number:clean(row.batchNumber??row.number),division:batchResultDivision(row)}]})});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(payload.error||`All-season athlete lookup failed (HTTP ${response.status}).`);
+  if(revision!==row.batchHistoricalLookupRevision||nameKey!==normalizeImportedRiderName(row.batchName??row.name))return;
+  if(requestedScope!==batchSeasonImportScope())throw new Error("The selected season or scoring scope changed during the edited-name lookup. Fetch the results again.");
+  const result=(payload.results||[]).find(item=>Number(item.index)===0);
+  if(!result)throw new Error("The all-season lookup returned no match result. Retry the lookup before applying this rider.");
+  row.batchHistoricalMatch=result;
+  row.batchHistoricalLookupUnavailable=false;
+ }catch(error){
+  if(revision!==row.batchHistoricalLookupRevision||nameKey!==normalizeImportedRiderName(row.batchName??row.name))return;
+  row.batchHistoricalMatch=null;
+  row.batchHistoricalLookupUnavailable=true;
+  row.batchHistoricalLookupError=error.message||"All-season lookup failed. Retry before applying this rider.";
+ }finally{
+  if(revision===row.batchHistoricalLookupRevision){row.batchHistoricalLookupPending=false;renderBatchSeasonResultsTools();}
+ }
 }
 function renderBatchSeasonResultsTools(){
  const tools=$("batchSeasonResultsTools"),tableNode=$("batchSeasonResultsTable"),summary=$("batchSeasonResultsSummary"),researchNode=$("batchTeamResearchResults");
@@ -1517,23 +1573,27 @@ function renderBatchSeasonResultsTools(){
   const researchText=research?`${research.provider&&research.provider!=="Unavailable"?`<small>${esc(research.provider)} search</small>`:""}${candidates||""}${sourceLinks||`<small>${esc(research.error||"No search results returned. Use the search link below.")}</small>`}${research.searchUrl?`<a href="${esc(research.searchUrl)}" rel="noopener noreferrer" target="_blank">Open web search ↗</a>`:""}`:'<span class="muted">Not researched</span>';
   const locationLabel=location.nationality?countryRegionLabel(location.nationality,location.nationalityRegion):location.lookup?.error||"Country / region will be researched when applying";
   const locationSource=location.lookup?.sourceUrl?`<a href="${esc(location.lookup.sourceUrl)}" rel="noopener noreferrer" target="_blank">Location source</a>`:"";
-  return `<tr><td><input class="batch-result-select" data-batch-result-index="${index}" type="checkbox" ${isSelected?"checked":""} ${analysis.state==="conflict"?"disabled":""} aria-label="Select ${esc(riderName)} to create or update"></td><td><input class="batch-result-number" data-batch-result-index="${index}" type="text" inputmode="numeric" value="${esc(number)}" aria-label="${esc(riderName)} racing number"></td><td><input class="batch-result-name" data-batch-result-index="${index}" type="text" value="${esc(riderName)}" aria-label="Athlete name"></td><td class="batch-points-leader-cell"><input class="batch-result-points-leader" data-batch-result-index="${index}" type="checkbox" ${pointsLeader?"checked":""} ${analysis.state==="conflict"?"disabled":""} aria-label="Set ${esc(riderName)} as current points leader"></td><td><input class="batch-result-hometown" data-batch-result-index="${index}" type="text" value="${esc(location.hometown)}" placeholder="City, state / province / country" aria-label="Hometown for ${esc(riderName)}"></td><td><small>${esc(locationLabel)}</small>${locationSource?`<br>${locationSource}`:""}</td><td class="${analysis.state==="conflict"?"official-import-unmatched":analysis.state==="create"?"official-import-blocked":"official-import-match"}">${esc(analysis.status)}</td><td><input class="batch-result-team" data-batch-result-index="${index}" type="text" value="${esc(team)}" placeholder="Keep current / enter team" aria-label="Race team for ${esc(riderName)}"></td><td><input class="batch-result-manufacturer" data-batch-result-index="${index}" type="text" value="${esc(manufacturer)}" placeholder="Manufacturer" aria-label="Manufacturer for ${esc(riderName)}"></td><td class="batch-team-research-cell">${researchText}</td></tr>`;
+  return `<tr><td><input class="batch-result-select" data-batch-result-index="${index}" type="checkbox" ${isSelected?"checked":""} ${analysis.state==="conflict"||analysis.state==="pending"?"disabled":""} aria-label="Select ${esc(riderName)} to create or update"></td><td><input class="batch-result-number" data-batch-result-index="${index}" type="text" inputmode="numeric" value="${esc(number)}" aria-label="${esc(riderName)} racing number"></td><td><input class="batch-result-name" data-batch-result-index="${index}" type="text" value="${esc(riderName)}" aria-label="Athlete name"></td><td class="batch-points-leader-cell"><input class="batch-result-points-leader" data-batch-result-index="${index}" type="checkbox" ${pointsLeader?"checked":""} ${analysis.state==="conflict"||analysis.state==="pending"?"disabled":""} aria-label="Set ${esc(riderName)} as current points leader"></td><td><input class="batch-result-hometown" data-batch-result-index="${index}" type="text" value="${esc(location.hometown)}" placeholder="City, state / province / country" aria-label="Hometown for ${esc(riderName)}"></td><td><small>${esc(locationLabel)}</small>${locationSource?`<br>${locationSource}`:""}</td><td class="${analysis.state==="conflict"?"official-import-unmatched":analysis.state==="pending"?"official-import-blocked":analysis.state==="create"?"official-import-blocked":"official-import-match"}">${esc(analysis.status)}</td><td><input class="batch-result-team" data-batch-result-index="${index}" type="text" value="${esc(team)}" placeholder="Keep current / enter team" aria-label="Race team for ${esc(riderName)}"></td><td><input class="batch-result-manufacturer" data-batch-result-index="${index}" type="text" value="${esc(manufacturer)}" placeholder="Manufacturer" aria-label="Manufacturer for ${esc(riderName)}"></td><td class="batch-team-research-cell">${researchText}</td></tr>`;
  }));
  const selectAll=tableNode.querySelector("[data-batch-select-all]");
- if(selectAll){const eligibleIndexes=analyses.map((item,index)=>item.state==="conflict"?-1:index).filter(index=>index>=0);const selectedEligible=eligibleIndexes.filter(index=>batchResultRowSelected(officialImportRows[index],analyses[index])).length;selectAll.checked=eligibleIndexes.length>0&&selectedEligible===eligibleIndexes.length;selectAll.indeterminate=selectedEligible>0&&selectedEligible<eligibleIndexes.length;selectAll.disabled=eligibleIndexes.length===0;selectAll.addEventListener("change",()=>{for(const index of eligibleIndexes)officialImportRows[index].batchSelected=selectAll.checked;renderBatchSeasonResultsTools();});}
+ if(selectAll){const eligibleIndexes=analyses.map((item,index)=>["conflict","pending"].includes(item.state)?-1:index).filter(index=>index>=0);const selectedEligible=eligibleIndexes.filter(index=>batchResultRowSelected(officialImportRows[index],analyses[index])).length;selectAll.checked=eligibleIndexes.length>0&&selectedEligible===eligibleIndexes.length;selectAll.indeterminate=selectedEligible>0&&selectedEligible<eligibleIndexes.length;selectAll.disabled=eligibleIndexes.length===0;selectAll.addEventListener("change",()=>{for(const index of eligibleIndexes)officialImportRows[index].batchSelected=selectAll.checked;renderBatchSeasonResultsTools();});}
  tableNode.querySelectorAll("[data-batch-result-index]").forEach(input=>input.addEventListener("change",()=>{
   const index=Number(input.dataset.batchResultIndex),row=officialImportRows[index];if(!row)return;
   if(input.classList.contains("batch-result-select"))row.batchSelected=input.checked;
   else if(input.classList.contains("batch-result-points-leader"))row.batchPointsLeader=input.checked;
   else if(input.classList.contains("batch-result-number"))row.batchNumber=clean(input.value);
-  else if(input.classList.contains("batch-result-name"))row.batchName=clean(input.value);
+  else if(input.classList.contains("batch-result-name")){
+   const nextName=clean(input.value),previousName=clean(row.batchName??row.name),previousKey=normalizeImportedRiderName(previousName),nextKey=normalizeImportedRiderName(nextName);
+   row.batchName=nextName;
+   if(nextKey!==previousKey){recheckBatchHistoricalAthleteName(row,index);return;}
+  }
   else if(input.classList.contains("batch-result-hometown")){row.batchHometown=clean(input.value);delete row.batchHometownLookup;}
   else if(input.classList.contains("batch-result-team"))row.batchTeam=clean(input.value);
   else if(input.classList.contains("batch-result-manufacturer"))row.batchManufacturer=canonicalImportedManufacturer(input.value);
   renderBatchSeasonResultsTools();
  }));
- const applyButton=$("applyBatchSeasonAthletes");if(applyButton){applyButton.disabled=selected===0;applyButton.textContent=selected?`Apply Rider Data to ${selected} Selected Athlete${selected===1?"":"s"}`:"Select Athletes to Apply";}
- const selectedResearchable=officialImportRows.some((row,index)=>batchResultRowSelected(row,analyses[index])&&analyses[index].state!=="conflict"&&!clean(row.batchTeam??row.team??analyses[index].athlete?.raceTeam));
+ const applyButton=$("applyBatchSeasonAthletes");if(applyButton){applyButton.disabled=selected===0||pending>0;applyButton.textContent=pending?`Checking ${pending} Edited Name${pending===1?"":"s"}…`:selected?`Apply Rider Data to ${selected} Selected Athlete${selected===1?"":"s"}`:"Select Athletes to Apply";}
+ const selectedResearchable=officialImportRows.some((row,index)=>batchResultRowSelected(row,analyses[index])&&["create","update","restore"].includes(analyses[index].state)&&!clean(row.batchTeam??row.team??analyses[index].athlete?.raceTeam));
  const researchButton=$("researchBatchRaceTeams");if(researchButton)researchButton.disabled=!selectedResearchable;
  tableNode.querySelectorAll("[data-team-candidate-index]").forEach(button=>button.addEventListener("click",()=>{
   const index=Number(button.dataset.teamCandidateIndex),row=officialImportRows[index];if(!row)return;
@@ -1547,7 +1607,7 @@ async function researchMissingBatchRaceTeams(){
  if(!batchSeasonScopeSnapshot||batchSeasonScopeSnapshot!==batchSeasonImportScope()){message.textContent="The selected season, series, class, event, round or scoring segment changed after preview. Fetch the results again before researching teams.";return}
  const series=$("scoreSeries")?.value||"SMX",division=$("scoreClass")?.value||"",riders=officialImportRows.map((row,index)=>({row,index,analysis:batchResultAthleteMatch(row)})).filter(({row,analysis})=>{
   const selected=batchResultRowSelected(row,analysis),current=analysis.athlete;
-  return selected&&analysis.state!=="conflict"&&!clean(row.batchTeam??row.team??current?.raceTeam)&&(clean(row.batchName??row.name)||clean(row.batchNumber??row.number));
+  return selected&&["create","update","restore"].includes(analysis.state)&&!clean(row.batchTeam??row.team??current?.raceTeam)&&(clean(row.batchName??row.name)||clean(row.batchNumber??row.number));
  });
  if(!riders.length){
   const selectedEligible=officialImportRows.some(row=>{const analysis=batchResultAthleteMatch(row);return batchResultRowSelected(row,analysis)&&analysis.state!=="conflict";});
@@ -1569,6 +1629,7 @@ async function applyBatchSeasonAthletesFromResults(){
  const message=$("batchSeasonResultsMessage");if(!officialImportRows.length){message.textContent="Fetch or upload a result list first.";return}
  if(!batchSeasonScopeSnapshot||batchSeasonScopeSnapshot!==batchSeasonImportScope()){message.textContent="The selected season, series, class, event, round or scoring segment changed after preview. Fetch the results again before creating or updating athletes.";return}
  const selectedRows=officialImportRows.map((row,index)=>({row,index,analysis:batchResultAthleteMatch(row)})).filter(({row,analysis})=>batchResultRowSelected(row,analysis)&&analysis.state!=="conflict");
+ if(officialImportRows.some(row=>row.batchHistoricalLookupPending)){message.textContent="Wait for the edited rider-name lookups to finish before applying athlete changes.";return}
  if(!selectedRows.length){message.textContent="Select at least one eligible rider in the batch table before creating or updating athletes.";return}
  const hometownRows=selectedRows.map(({row,index,analysis})=>({row,index,location:batchRowLocation(row,analysis.athlete)})).filter(item=>item.location.hometown&&(!item.location.nationality||!item.location.nationalityRegion));
  const uniqueHometowns=[...new Set(hometownRows.map(item=>item.location.hometown))];let hometownResearchCount=0,hometownLookupWarning="";
@@ -1899,8 +1960,9 @@ function replaceScoredResultGroup(currentScores,groupKey,records){
  const retained=groupKey?currentScores.filter(record=>scoreGroupKey(record)!==groupKey):currentScores.slice();
  return [...retained,...records];
 }
-async function persistScoringResults(nextScores){
+async function persistScoringResults(nextScores,replaceGroupKey,records){
  if(window.KFStorage?.mode==="server"){
+  if(Array.isArray(records)&&records.length&&typeof window.KFStorage.writeScoreGroup==="function")return await window.KFStorage.writeScoreGroup(replaceGroupKey,records,nextScores);
   if(typeof window.KFStorage.writeLarge==="function")return await window.KFStorage.writeLarge(K.S,nextScores);
   write(K.S,nextScores);
   if(typeof window.KFStorage.flush!=="function")throw new Error("GitHub storage is connected, but the save-confirmation function is unavailable. Refresh the site and try again.");
@@ -1909,6 +1971,10 @@ async function persistScoringResults(nextScores){
  }
  write(K.S,nextScores);
  return window.KFStorage?.mode||"browser";
+}
+async function persistHistoricalScoreCorrections(nextScores,changedRecords){
+ if(window.KFStorage?.mode==="server"&&typeof window.KFStorage.writeScoreRecords==="function")return await window.KFStorage.writeScoreRecords(changedRecords,nextScores);
+ return persistScoringResults(nextScores);
 }
 function scoredGroups(){const source=scores();if(source===scoredGroupsSource)return scoredGroupsCache;const map=new Map();source.forEach(s=>{const gkey=scoreGroupKey(s);if(!map.has(gkey))map.set(gkey,{key:gkey,records:[],series:canonicalScoreSeries(s.series||eventRoom(s.riderClass||s.division||"")),division:s.division||s.riderClass||"",event:s.event||"",round:s.round??"",eventType:s.eventType||"",supercrossScoringFormat:s.supercrossScoringFormat||"Standard",raceSize:Number(s.raceSize||0)||0,scoringPhase:s.scoringPhase||"",recordedAt:s.recordedAt||""});const g=map.get(gkey);g.records.push(s);if(String(s.recordedAt||"")>String(g.recordedAt||""))g.recordedAt=s.recordedAt||""});scoredGroupsSource=source;scoredGroupsCache=[...map.values()];return scoredGroupsCache}
 function renderScoredEventHistory(){
@@ -1950,7 +2016,7 @@ async function submitRaceResults(e){
  const nextScores=replaceScoredResultGroup(currentScores,originalEditKey,records);
  if(button)button.disabled=true;
  try{
-  var savedMode=await persistScoringResults(nextScores);
+  var savedMode=await persistScoringResults(nextScores,originalEditKey,records);
  }catch(error){
   const locallyStored=scores().some(record=>String(record.resultGroupId||"")===String(groupId));
   editingScoreGroupKey=locallyStored?`id:${groupId}`:originalEditKey;
@@ -1987,7 +2053,7 @@ function renderCommissionerAthletes(){
  renderCommissionerPagination(target,"commissionerAthletePagination",filtered.length,commissionerAthletePage,page=>{commissionerAthletePage=page;renderCommissionerAthletes()});
  const summary=$("commAthleteFilterSummary");if(summary)summary.textContent=`Showing ${filtered.length.toLocaleString()} of ${all.length.toLocaleString()} athletes · ${start+1}-${Math.min(filtered.length,start+visible.length)} on this page.`;
  target.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>beginEditAthlete(b.dataset.edit));
- target.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>{if(confirm("Delete athlete from database? Historic scores remain.")){const delId=b.dataset.delete;saveAthletes(athletes().filter(a=>id(a)!==delId));saveTeams(teams().map(t=>({...t,roster:roster(t).filter(a=>id(a)!==delId)})));renderComm();refresh()}});
+ target.querySelectorAll("[data-delete]").forEach(b=>b.onclick=async()=>{if(!confirm("Delete athlete from database? Historic scores remain."))return;const delId=b.dataset.delete,nextAthletes=athletes().filter(a=>id(a)!==delId),nextTeams=teams().map(t=>({...t,roster:roster(t).filter(a=>id(a)!==delId)}));b.disabled=true;try{const changedTeams=teams().filter(team=>roster(team).some(r=>id(r)===delId)).map(team=>({key:K.T,id:key(team),value:nextTeams.find(updated=>key(updated)===key(team))})).filter(patch=>patch.value);await writeEntities([{key:K.A,id:delId,deleted:true},...changedTeams],{[K.A]:nextAthletes,[K.T]:nextTeams});renderCommissionerAthletes()}catch(error){b.disabled=false;alert(`Could not confirm the athlete deletion: ${error.message||"GitHub save failed."} Your page copy remains available; retry before refreshing.`)}});
 }
 function renderCommissionerPagination(host,id,total,page,onPage){
  let controls=document.getElementById(id);
@@ -2044,9 +2110,9 @@ function beginEditAthlete(athleteId){
  if(!a)return;
  activateCommissionerTab("athletes");populateEditAthleteForm(a,id(a));
 }
-function saveEditedAthlete(e){
+async function saveEditedAthlete(e){
  e.preventDefault();
- const msg=$("editAthleteMessage");
+ const msg=$("editAthleteMessage"),form=$("editAthleteForm"),submit=form?.querySelector('button[type="submit"],button:not([type])');
  const oldId=clean($("editAthleteId").value),all=athletes(),current=all.find(a=>id(a)===oldId);
  if(!current){msg.textContent="Could not find that rider. Refresh the page and try again.";return}
  const primary=$("editAthClass").value,updated={...current,name:clean($("editAthName").value),number:normalizeNumber($("editAthNumber").value,clean($("editAthName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("editAthSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("editAthSecondaryNumberFields"),raceTeam:clean($("editRaceTeam").value),manufacturer:clean($("editManufacturer").value),nationality:normalizeNationality($("editAthNationality").value),nationalityRegion:normalizeRegion($("editAthNationality").value,$("editAthNationalityRegion").value),pointsLeader:$("editPointsLeader").checked,reigningSMXChampion:$("editSmxChampion").checked,reigningTripleCrownChampion:$("editTripleCrownChampion").checked,reigningWorldChampion:$("editWorldChampion").checked,reigningMXONChampion:$("editMXONChampion").checked};
@@ -2056,15 +2122,24 @@ function saveEditedAthlete(e){
  const matchesCurrent=r=>id(r)===oldId||(norm(name(r))===norm(name(current))&&norm(cls(r))===norm(cls(current)));
  const currentTeams=teams();
  for(const t of currentTeams){
-  const hasRider=roster(t).some(matchesCurrent); if(!hasRider)continue;
+  const hasRider=roster(t).some(matchesCurrent);if(!hasRider)continue;
   const nextRoster=roster(t).map(r=>matchesCurrent(r)?{...r,...updated}:r);
   if(nextRoster.length>MAX_ROSTER_SIZE){msg.textContent=`Cannot save: ${tname(t)} would exceed ${MAX_ROSTER_SIZE} roster spots.`;return}
   for(const series of SERIES){const count=nextRoster.filter(r=>cls(r)===series).length;if(count>REQ[series]){msg.textContent=`Cannot save: ${tname(t)} would have ${count} ${series} athletes, above its limit of ${REQ[series]}. Change the series or free a roster spot first.`;return}}
  }
- saveAthletes(all.map(a=>id(a)===oldId?updated:a));
- saveTeams(currentTeams.map(t=>({...t,roster:roster(t).map(r=>matchesCurrent(r)?{...r,...updated}:r)})));
- renderComm();refresh();
- msg.textContent="Rider changes saved. The athlete list and any current roster copies are updated; historical scores are unchanged.";
+ const nextAthletes=all.map(a=>id(a)===oldId?updated:a);
+ const nextTeams=currentTeams.map(t=>({...t,roster:roster(t).map(r=>matchesCurrent(r)?{...r,...updated}:r)}));
+ if(submit)submit.disabled=true;
+ msg.textContent="Saving athlete and roster changes…";
+ try{
+  const changedTeams=currentTeams.filter(team=>roster(team).some(matchesCurrent)).map(team=>({key:K.T,id:key(team),value:nextTeams.find(updatedTeam=>key(updatedTeam)===key(team))})).filter(patch=>patch.value);
+  const optimistic={ [K.A]:nextAthletes };if(changedTeams.length)optimistic[K.T]=nextTeams;
+  await writeEntities([{key:K.A,id:oldId,value:updated},...changedTeams],optimistic);
+  renderCommissionerAthletes();
+  msg.textContent="Rider changes saved. The athlete list and any current roster copies are updated; historical scores are unchanged.";
+ }catch(error){
+  msg.textContent=`Could not confirm the athlete save: ${error.message||"GitHub storage is unavailable."} Your changes remain in this page's working copy; retry the save before refreshing.`;
+ }finally{if(submit)submit.disabled=false;}
 }
 function draftOrderKeysValid(order,list=teams()){const keys=list.map(key),candidate=Array.isArray(order)?order.map(String):[];return candidate.length===keys.length&&new Set(candidate).size===keys.length&&keys.every(k=>candidate.includes(k))}
 function draftOrderEditorLocked(room,settings){const current=settings||read(K.DS,{})[room]||{status:"Not started"};return (current.status||"Not started")!=="Not started"||draftRoomPicks(room).length>0}
@@ -2081,6 +2156,63 @@ function commissionerSeasonYears(){
  for(let year=active;year>=2010;year--)years.push(String(year));
  return years;
 }
+let singleCopyAthleteSourceYear=0,singleCopyAthleteRows=[],singleCopyAthleteRequest=0,singleCopyAthleteLoaded=false;
+async function loadSingleCopyAthletes(force=false){
+ const sourceSelect=$("copySeasonSource"),athleteSelect=$("copySingleAthlete"),copyButton=$("copySingleSeasonAthlete"),message=$("historicalActionMessage");
+ if(!sourceSelect||!athleteSelect)return;
+ const sourceYear=Number(sourceSelect.value||0);
+ if(!Number.isInteger(sourceYear)||sourceYear<2010||sourceYear>2099){athleteSelect.replaceChildren(new Option("Choose a source season first…",""));athleteSelect.disabled=true;if(copyButton)copyButton.disabled=true;return;}
+ if(!force&&singleCopyAthleteLoaded&&singleCopyAthleteSourceYear===sourceYear)return;
+ const requestId=++singleCopyAthleteRequest;
+ athleteSelect.disabled=true;athleteSelect.replaceChildren(new Option("Loading athletes…",""));if(copyButton)copyButton.disabled=true;
+ if(message)message.textContent=`Loading athlete profiles from ${sourceYear}…`;
+ try{
+  const response=await window.KFStorage.getSeasonAthletes(sourceYear);
+  if(requestId!==singleCopyAthleteRequest||Number(sourceSelect.value)!==sourceYear)return;
+  singleCopyAthleteSourceYear=sourceYear;singleCopyAthleteLoaded=true;
+  singleCopyAthleteRows=Array.isArray(response.athletes)?response.athletes.slice():[];
+  const sorted=singleCopyAthleteRows.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""))||String(a.primarySeries||"").localeCompare(String(b.primarySeries||""))||String(a.number||"").localeCompare(String(b.number||"")));
+  athleteSelect.replaceChildren(new Option(sorted.length?"Choose an athlete…":"No athletes found in this season", ""));
+  for(const athlete of sorted){
+   const division=athlete.primarySeries||"Unassigned",number=athlete.number?` · #${athlete.number}`:"";
+   const secondary=Array.isArray(athlete.secondarySeries)&&athlete.secondarySeries.length?` · +${athlete.secondarySeries.join(", ")}`:"";
+   athleteSelect.add(new Option(`${athlete.name||"Unnamed athlete"} · ${division}${number}${secondary}`,String(athlete.index)));
+  }
+  athleteSelect.disabled=!sorted.length;
+  if(message)message.textContent=`Loaded ${sorted.length} athlete${sorted.length===1?"":"s"} from ${sourceYear}. Choose one athlete to copy into ${selectedSeasonYear}.`;
+ }catch(error){
+  if(requestId===singleCopyAthleteRequest&&Number(sourceSelect.value)===sourceYear){singleCopyAthleteSourceYear=0;singleCopyAthleteRows=[];singleCopyAthleteLoaded=false;athleteSelect.replaceChildren(new Option("Could not load athletes — change season or retry",""));athleteSelect.disabled=true;if(message)message.textContent=`Could not load source-season athletes: ${error.message}`;}
+ }finally{
+  if(requestId===singleCopyAthleteRequest)updateSingleCopyButtonState();
+ }
+}
+function updateSingleCopyButtonState(){
+ const source=Number($("copySeasonSource")?.value||0),target=Number(selectedSeasonYear),select=$("copySingleAthlete"),button=$("copySingleSeasonAthlete");
+ if(button)button.disabled=!select||select.disabled||!select.value||!source||source===target||singleCopyAthleteSourceYear!==source;
+}
+async function copyOneAthleteFromSeason(){
+ const source=Number($("copySeasonSource")?.value||0),target=Number(selectedSeasonYear),select=$("copySingleAthlete"),button=$("copySingleSeasonAthlete"),message=$("historicalActionMessage");
+ if(!source||!target||source===target){if(message)message.textContent="Choose a source season different from the currently selected destination season.";return;}
+ const index=Number(select?.value),athlete=singleCopyAthleteRows.find(item=>Number(item.index)===index);
+ if(!athlete||singleCopyAthleteSourceYear!==source){if(message)message.textContent="Choose one athlete from the loaded source-season list.";return;}
+ const description=`${athlete.name||"Unnamed athlete"} (${athlete.primarySeries||"Unassigned"}${athlete.number?`, #${athlete.number}`:""})`;
+ const action=confirm(`COPY ONE ATHLETE\n\n${description}\nFrom: ${source}\nTo: ${target}\n\nOnly this athlete profile will be copied. A matching athlete profile and any matching destination fantasy-team roster copies will be updated. No other athletes, scoring results, points, drafts, trades or schedules will be copied. The source season will remain unchanged.\n\nContinue?`);
+ if(!action)return;
+ if(button)button.disabled=true;
+ if(message)message.textContent=`Copying ${athlete.name} from ${source} to ${target}…`;
+ try{
+  const result=await window.KFStorage.copySingleAthlete(source,target,athlete);
+  let refreshWarning="";
+  if(Number(window.KFStorage?.seasonYear)===target){
+   try{await window.KFStorage.refreshFromServer();}
+   catch(refreshError){refreshWarning=` The GitHub copy succeeded, but this browser could not refresh the destination view: ${refreshError.message}. Reload the selected season to see the updated profile.`;}
+  }
+  seed();renderComm();
+  if(message)message.textContent=`Copied ${result.athlete?.name||athlete.name} from ${source} to ${target}. ${result.replacedExisting?"The existing destination profile was updated.":"A new destination athlete profile was added."} Updated ${result.updatedRosterCopies||0} matching roster copy/copies. The source season and destination scoring history were not changed.${refreshWarning}`;
+ }catch(error){if(message)message.textContent=`Single-athlete copy failed: ${error.message}`;}
+ finally{updateSingleCopyButtonState();}
+}
+
 async function renderCommissionerSeasonControls(metaOverride=null){
  const select=$("commissionerSeasonYear"),source=$("copySeasonSource");if(!select)return;
  try{commissionerSeasonMeta=metaOverride||await window.KFStorage.getSeasonMeta()}catch(error){commissionerSeasonMeta={activeYear:Number(activeSeasonYear()),seasons:{}}}
@@ -2089,7 +2221,10 @@ async function renderCommissionerSeasonControls(metaOverride=null){
  const label=year=>Number(year)===active?`${year} · Current Season`:`${year} · Archived`;
  const fill=(node,placeholder)=>{if(!node)return;const prior=node.value;node.replaceChildren(new Option(placeholder,""));years.forEach(year=>node.add(new Option(label(year),year)));if(years.includes(prior))node.value=prior};
  fill(select,"Choose season…");select.value=years.includes(String(selectedSeasonYear))?String(selectedSeasonYear):String(active);
- fill(source,"Copy from season…");if(source&&!source.value)source.value=String(active);
+ fill(source,"Copy from season…");
+ // Do not load another season just to initialize the Commissioner dashboard.
+ // Choosing a source year or pressing Refresh loads this picker on demand.
+ updateSingleCopyButtonState();
  const status=$("commissionerSeasonStatus");
  if(status)status.textContent=String(selectedSeasonYear)===String(active)?`You are editing the current ${active} season. Public standings use this season only.`:`You are editing archived season ${selectedSeasonYear}. It has the same editing and scoring tools as every archived year, and changes are saved only to its separate GitHub season file.`;
  const archiveButton=$("archiveCurrentSeason");if(archiveButton)archiveButton.disabled=String(selectedSeasonYear)!==String(active);
@@ -2131,6 +2266,24 @@ function historicalRecordMatchesAthlete(record,athlete){
  const recordDivisions=[record?.division,record?.riderClass,record?.athleteClass].map(norm).filter(Boolean);
  return !recordDivisions.length||recordDivisions.some(division=>athleteDivisions.has(division));
 }
+// One pass through the scoring ledger builds lookups by rider ID and name.
+// Maintenance tools then inspect only the records relevant to each athlete.
+function buildHistoricalRecordIndex(records,year=selectedSeasonYear){
+ const byId=new Map(),byName=new Map();
+ for(const record of records){
+  if(!historicalRecordBelongsToYear(record,year))continue;
+  const recordId=clean(record?.riderId),recordName=norm(record?.riderName||record?.athleteName||"");
+  if(recordId){if(!byId.has(recordId))byId.set(recordId,[]);byId.get(recordId).push(record)}
+  if(recordName){if(!byName.has(recordName))byName.set(recordName,[]);byName.get(recordName).push(record)}
+ }
+ return {recordsFor(athlete){
+  const athleteId=id(athlete),athleteName=norm(name(athlete)),divisions=new Set([cls(athlete),...(Array.isArray(athlete?.secondarySeries)?athlete.secondarySeries:[])].map(norm));
+  const matches=[],seen=new Set(),add=record=>{if(!seen.has(record)){seen.add(record);matches.push(record)}};
+  if(athleteId)for(const record of byId.get(athleteId)||[]){const recordName=norm(record?.riderName||record?.athleteName||"");if(!recordName||recordName===athleteName)add(record)}
+  if(athleteName)for(const record of byName.get(athleteName)||[]){const recordDivisions=[record?.division,record?.riderClass,record?.athleteClass].map(norm).filter(Boolean);if(!recordDivisions.length||recordDivisions.some(division=>divisions.has(division)))add(record)}
+  return matches;
+ }};
+}
 function historicalRosterMatchesAthlete(rosterAthlete,athlete){
  const rosterId=id(rosterAthlete),athleteId=id(athlete),rosterName=norm(name(rosterAthlete)),athleteName=norm(name(athlete));
  if(rosterId&&athleteId&&rosterId===athleteId&&rosterName===athleteName)return true;
@@ -2139,9 +2292,8 @@ function historicalRosterMatchesAthlete(rosterAthlete,athlete){
  const rosterClass=norm(cls(rosterAthlete)),athleteClass=norm(cls(athlete));
  return !rosterClass||!athleteClass||rosterClass===athleteClass||!rosterId||!athleteId;
 }
-function historicalNoResultRemovalPlan(athleteList,teamList,records,year=selectedSeasonYear){
- const seasonRecords=records.filter(record=>historicalRecordBelongsToYear(record,year));
- const removed=athleteList.filter(athlete=>!seasonRecords.some(record=>historicalRecordMatchesAthlete(record,athlete)));
+function historicalNoResultRemovalPlan(athleteList,teamList,records,year=selectedSeasonYear,recordIndex=buildHistoricalRecordIndex(records,year)){
+ const removed=athleteList.filter(athlete=>recordIndex.recordsFor(athlete).length===0);
  if(!removed.length)return {athletes:athleteList,teams:teamList,removed};
  const nextAthletes=athleteList.filter(athlete=>!removed.some(candidate=>historicalRosterMatchesAthlete(athlete,candidate)));
  const nextTeams=teamList.map(team=>({...team,roster:(Array.isArray(team.roster)?team.roster:[]).filter(rosterAthlete=>!removed.some(candidate=>historicalRosterMatchesAthlete(rosterAthlete,candidate)))}));
@@ -2156,10 +2308,10 @@ function historicalDivisionForRecord(record){
  const remapped=SERIES_REMAP[normalized]||raw;
  return PRIMARY_SERIES_OPTIONS.find(value=>norm(value)===norm(remapped))||"";
 }
-function historicalAssociationReconciliationPlan(athleteList,teamList,records,year=selectedSeasonYear){
- const seasonRecords=records.filter(record=>historicalRecordBelongsToYear(record,year)),updates=[],divisionOrder=new Map(PRIMARY_SERIES_OPTIONS.map((value,index)=>[value,index]));
+function historicalAssociationReconciliationPlan(athleteList,teamList,records,year=selectedSeasonYear,recordIndex=buildHistoricalRecordIndex(records,year)){
+ const updates=[],divisionOrder=new Map(PRIMARY_SERIES_OPTIONS.map((value,index)=>[value,index]));
  for(const athlete of athleteList){
-  const riderRecords=seasonRecords.filter(record=>historicalRecordMatchesAthlete(record,athlete));
+  const riderRecords=recordIndex.recordsFor(athlete);
   if(!riderRecords.length)continue;
   const eventSets=new Map(),latestNumbers=new Map();
   for(const record of riderRecords){
@@ -2263,7 +2415,7 @@ function updateHistoricalRaceTeamRecords(records,riderMatches,eventMatches,raceT
  const requestedRaceTeam=clean(raceTeam),requestedManufacturer=clean(manufacturer),requestedRiderNumber=clean(riderNumber);
  const requestedStatuses=plateStatusChanges&&typeof plateStatusChanges==="object"?plateStatusChanges:{};
  const updatePlateStatuses=Object.keys(requestedStatuses).length>0;
- let updatedRecords=0;const updatedEventKeys=new Set();
+ let updatedRecords=0;const updatedEventKeys=new Set(),changedRecords=[];
  const nextRecords=records.map(record=>{
   if(!riderMatches(record)||!eventMatches(record))return record;
   const teamChanged=!!requestedRaceTeam&&clean(record?.riderRaceTeam)!==requestedRaceTeam;
@@ -2279,14 +2431,14 @@ function updateHistoricalRaceTeamRecords(records,riderMatches,eventMatches,raceT
   }
   const changed=teamChanged||manufacturerChanged||numberChanged||Object.keys(updated).some(field=>updated[field]!==record[field]);
   if(!changed)return record;
-  updatedRecords++;updatedEventKeys.add(eventKeyForRecord(record));
+  updatedRecords++;updatedEventKeys.add(eventKeyForRecord(record));changedRecords.push(updated);
   // Event attribution and requested plate checkmarks are the only fields
   // corrected. When a plate checkmark is requested, only the plate background
   // and ink snapshots are recalculated; points, bonuses and separate team /
   // manufacturer color snapshots are deliberately preserved.
   return updated;
  });
- return {records:nextRecords,updatedRecords,updatedEvents:updatedEventKeys.size};
+ return {records:nextRecords,changedRecords,updatedRecords,updatedEvents:updatedEventKeys.size};
 }
 function renderHistoricalPlateStatusControls(records,resetTouched=false){
  const enable=$("historicalPlateStatusEnable"),note=$("historicalPlateStatusNote"),riderKey=$("historicalRaceTeamAthlete")?.value||"";
@@ -2329,11 +2481,13 @@ function renderHistoricalRaceTeamTool(records){
  if(!athleteSelect||!teamInput||!manufacturerInput||!numberInput||!eventList)return;
  const activeYear=Number(activeSeasonYear()),isArchive=Number(selectedSeasonYear)<activeYear;
  const note=$("historicalRaceTeamArchiveNote"),apply=$("historicalRaceTeamApply"),selectAll=$("historicalRaceTeamSelectAll"),clear=$("historicalRaceTeamClearSelection");
- const allAthletes=new Map();
+ const allAthletes=new Map(),profileRows=athletes(),profileById=new Map(profileRows.map(athlete=>[id(athlete),athlete])),profileByName=new Map();
+ for(const athlete of profileRows){const nameKey=norm(name(athlete));if(nameKey){if(!profileByName.has(nameKey))profileByName.set(nameKey,[]);profileByName.get(nameKey).push(athlete)}}
  for(const record of records){
   const riderKey=historicalRaceTeamRiderKey(record);if(!riderKey)continue;
-  const resolved=clean(scoredRecordAthleteId(record));
-  const profile=athletes().find(a=>(resolved&&id(a)===resolved&&scoreRecordNameMatchesAthlete(record,a))||(record.riderName&&norm(name(a))===norm(record.riderName)&&(!record.riderClass||norm(cls(a))===norm(record.riderClass))));
+  const resolved=clean(scoredRecordAthleteId(record)),idProfile=resolved?profileById.get(resolved):null;
+  const namedProfiles=record.riderName?profileByName.get(norm(record.riderName))||[]:[];
+  const profile=(idProfile&&scoreRecordNameMatchesAthlete(record,idProfile)?idProfile:null)||namedProfiles.find(athlete=>!record.riderClass||norm(cls(athlete))===norm(record.riderClass))||null;
   const candidate=profile||riderFromRecord(record);
   if(!allAthletes.has(riderKey))allAthletes.set(riderKey,{key:riderKey,athlete:candidate});
  }
@@ -2422,7 +2576,7 @@ Continue?`);
  if(!confirmed)return;
  if(button)button.disabled=true;if(message)message.textContent=`Saving ${preview.updatedRecords} historical scoring-record correction${preview.updatedRecords===1?"":"s"} to the ${year} archive…`;
  try{
-  await persistScoringResults(preview.records);
+  await persistHistoricalScoreCorrections(preview.records,preview.changedRecords);
   historicalRaceTeamSelectedEventKeys=new Set();historicalPlateFieldsTouched.clear();historicalPlateSelectionSignature="";
   const plateEnable=$("historicalPlateStatusEnable");if(plateEnable)plateEnable.checked=false;
   commissionerScoreHistorySource=null;scoredGroupsSource=null;historicalBreakdownSource=null;historicalEventSource=null;historicalSummarySource=null;scoreIndexCache.source=null;
@@ -2440,7 +2594,8 @@ function historicalAthleteMaintenancePlans(records){
  const athleteSource=athletes(),teamSource=teams(),year=Number(selectedSeasonYear);
  const cached=historicalMaintenanceCache;
  if(cached&&cached.records===records&&cached.athletes===athleteSource&&cached.teams===teamSource&&cached.year===year)return cached;
- historicalMaintenanceCache={records,athletes:athleteSource,teams:teamSource,year,noResult:historicalNoResultRemovalPlan(athleteSource,teamSource,records,year),associations:historicalAssociationReconciliationPlan(athleteSource,teamSource,records,year)};
+ const recordIndex=buildHistoricalRecordIndex(records,year);
+ historicalMaintenanceCache={records,athletes:athleteSource,teams:teamSource,year,noResult:historicalNoResultRemovalPlan(athleteSource,teamSource,records,year,recordIndex),associations:historicalAssociationReconciliationPlan(athleteSource,teamSource,records,year,recordIndex)};
  return historicalMaintenanceCache;
 }
 function renderHistoricalAthleteMaintenanceTool(records){
@@ -2465,10 +2620,9 @@ async function removeHistoricalAthletesWithoutResults(){
  if(button)button.disabled=true;
  if(message)message.textContent=`Removing ${plan.removed.length} athlete${plan.removed.length===1?"":"s"} without results from the ${year} archive…`;
  try{
-  await Promise.all([Promise.resolve(saveAthletes(plan.athletes)),Promise.resolve(saveTeams(plan.teams))]);
-  await window.KFStorage?.flush?.();
+  await writeMany({[K.A]:plan.athletes,[K.T]:plan.teams});
+  historicalMaintenanceCache=null;renderCommissionerAthletes();renderHistoricalSeasonPanel();
   if(message)message.textContent=`Removed ${plan.removed.length} athlete${plan.removed.length===1?"":"s"} with no recorded results from ${year}, including their roster copies. Draft history, trades, scoring records, and other seasons were preserved.`;
-  refresh();
  }catch(error){
   if(message)message.textContent=`Athlete cleanup could not be confirmed as saved: ${error.message||"Unknown storage error"}. Check GitHub status before retrying or refreshing.`;
  }finally{if(button)button.disabled=false;renderHistoricalAthleteMaintenanceTool(scores())}
@@ -2485,10 +2639,9 @@ async function reconcileHistoricalAthleteAssociations(){
  if(button)button.disabled=true;
  if(message)message.textContent=`Updating ${plan.updates.length} athlete associations in the ${year} archive…`;
  try{
-  await Promise.all([Promise.resolve(saveAthletes(plan.athletes)),Promise.resolve(saveTeams(plan.teams))]);
-  await window.KFStorage?.flush?.();
+  await writeMany({[K.A]:plan.athletes,[K.T]:plan.teams});
+  historicalMaintenanceCache=null;renderCommissionerAthletes();renderHistoricalSeasonPanel();
   if(message)message.textContent=`Updated primary and secondary associations for ${plan.updates.length} athlete${plan.updates.length===1?"":"s"} in ${year}. Unraced secondary divisions were removed; scored records and all saved scoring snapshots remain unchanged.`;
-  refresh();
  }catch(error){
   if(message)message.textContent=`Association changes could not be confirmed as saved: ${error.message||"Unknown storage error"}. Check GitHub status before retrying or refreshing.`;
  }finally{if(button)button.disabled=false;renderHistoricalAthleteMaintenanceTool(scores())}
@@ -2536,9 +2689,10 @@ async function switchCommissionerSeason(year){
   historicalRaceTeamSelectedEventKeys=new Set();historicalRaceTeamLastAthleteKey="";historicalMaintenanceCache=null;
   editingScoreGroupKey=null;scoringPhase="";commissionerAthletePage=0;commissionerScoredEventPage=0;historicalEventPage=0;
   if($("scoreSubmitButton")){$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;}
-  seed();await renderCommissionerSeasonControls();renderComm();
-  if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());
-  refresh();
+  seed();await renderCommissionerSeasonControls();
+  const activeTab=commissionerActiveTab();
+  if(activeTab==="scoring"||activeTab==="history")activateCommissionerTab(activeTab);
+  else renderComm();
  }catch(error){if(message)message.textContent=`Could not open ${target}: ${error.message}. The previous season remains selected.`;$("commissionerSeasonYear").value=String(selectedSeasonYear);}
  finally{if(panel)panel.inert=wasInert;}
 }
@@ -2548,7 +2702,7 @@ async function copyRidersFromSeason(){
  const label=series==="all"?"all series":series;
  const behavior=series==="all"?"This replaces the destination athlete directory and updates matching roster copies.":"This adds or updates athletes with this primary or secondary series affiliation, preserves destination athletes in other series, and updates matching roster copies.";
  if(!confirm(`Copy ${label} athletes from ${source} into ${target}? ${behavior} Rider numbers, race teams and manufacturers remain independent in each year's file.`))return;
- try{const result=await window.KFStorage.copySeason(source,target,["riders"],{riderSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied/updated ${result.copiedRiderCount??result.riderCount} ${label} athletes from ${source} to ${target}. Destination athletes outside the selected series were preserved.`;await renderCommissionerSeasonControls();renderComm();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());refresh();}
+ try{const result=await window.KFStorage.copySeason(source,target,["riders"],{riderSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied/updated ${result.copiedRiderCount??result.riderCount} ${label} athletes from ${source} to ${target}. Destination athletes outside the selected series were preserved.`;await renderCommissionerSeasonControls();renderComm();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());}
  catch(error){message.textContent=`Athlete copy failed: ${error.message}`;}
 }
 async function copyScheduleFromSeason(){
@@ -2557,7 +2711,7 @@ async function copyScheduleFromSeason(){
  const label=series==="all"?"all series":series;
  const behavior=series==="all"?"This replaces the entire destination schedule.":`This replaces only the destination ${series} events and preserves all other destination series events.`;
  if(!confirm(`Copy the ${label} schedule from ${source} into ${target}? ${behavior} Dates are shifted to ${target}; the source schedule remains unchanged.`))return;
- try{const result=await window.KFStorage.copySeason(source,target,["schedule"],{scheduleSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied ${result.copiedScheduleCount??result.scheduleCount} ${label} schedule events from ${source} to ${target}. Other destination series calendars were preserved.`;await renderCommissionerSeasonControls();renderCommSchedule();renderSchedule();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());}
+ try{const result=await window.KFStorage.copySeason(source,target,["schedule"],{scheduleSeries:series});await window.KFStorage.setSeasonYear(target);selectedSeasonYear=Number(target);sessionStorage.setItem("commSeasonYear",target);message.textContent=`Copied ${result.copiedScheduleCount??result.scheduleCount} ${label} schedule events from ${source} to ${target}. Other destination series calendars were preserved.`;await renderCommissionerSeasonControls();renderCommSchedule();if(commissionerActiveTab()==="scoring"||commissionerActiveTab()==="history")activateCommissionerTab(commissionerActiveTab());}
  catch(error){message.textContent=`Schedule copy failed: ${error.message}`;}
 }
 async function archiveCurrentSeason(){
@@ -2692,7 +2846,8 @@ function commInit(){
  $("historicalRaceTeamApply")?.addEventListener("click",applyHistoricalRaceTeamToSelectedEvents);
  $("historicalRemoveNoResultRiders")?.addEventListener("click",removeHistoricalAthletesWithoutResults);
  $("historicalReconcileAssociations")?.addEventListener("click",reconcileHistoricalAthleteAssociations);
- $("copySeasonRiders").onclick=copyRidersFromSeason;$("copySeasonSchedule").onclick=copyScheduleFromSeason;$("archiveCurrentSeason").onclick=archiveCurrentSeason;$("addAthleteForm").onsubmit=e=>{e.preventDefault();const primary=$("athClass").value,a={id:uid(),name:clean($("athName").value),number:normalizeNumber($("athNumber").value,clean($("athName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("athSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("athSecondaryNumberFields"),raceTeam:clean($("raceTeam").value),manufacturer:clean($("manufacturer").value),nationality:normalizeNationality($("athNationality").value),nationalityRegion:normalizeRegion($("athNationality").value,$("athNationalityRegion").value),pointsLeader:$("pointsLeader").checked,reigningSMXChampion:$("smxChampion").checked,reigningTripleCrownChampion:$("tripleCrownChampion").checked,reigningWorldChampion:$("worldChampion").checked,reigningMXONChampion:$("mxonChampion").checked};saveAthletes([...athletes(),a]);const k=$("assignTeam").value,t=teams().find(t=>key(t)===k);if(t&&!owner(a)&&hasOpenPrimaryRosterSlot(t,a)){t.roster.push({...a});saveTeams(teams().map(x=>key(x)===k?t:x))}e.target.reset();populateRegionSelect($("athNationalityRegion"),$("athNationality"));renderSecondarySeriesChecks("athSecondarySeries",[],$("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});$("addMessage").textContent="Athlete added.";renderComm();refresh()};$("scoreForm").onsubmit=submitRaceResults;
+ $("copySeasonSource")?.addEventListener("change",()=>{singleCopyAthleteSourceYear=0;singleCopyAthleteRows=[];singleCopyAthleteLoaded=false;loadSingleCopyAthletes(true)});$("copySingleAthlete")?.addEventListener("change",updateSingleCopyButtonState);$("refreshSingleCopyAthletes")?.addEventListener("click",()=>{singleCopyAthleteSourceYear=0;singleCopyAthleteRows=[];singleCopyAthleteLoaded=false;loadSingleCopyAthletes(true)});$("copySingleSeasonAthlete")?.addEventListener("click",copyOneAthleteFromSeason);
+ $("copySeasonRiders").onclick=copyRidersFromSeason;$("copySeasonSchedule").onclick=copyScheduleFromSeason;$("archiveCurrentSeason").onclick=archiveCurrentSeason;$("addAthleteForm").onsubmit=async e=>{e.preventDefault();const form=e.target,button=form.querySelector('button[type="submit"],button:not([type])'),primary=$("athClass").value,a={id:uid(),name:clean($("athName").value),number:normalizeNumber($("athNumber").value,clean($("athName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("athSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("athSecondaryNumberFields"),raceTeam:clean($("raceTeam").value),manufacturer:clean($("manufacturer").value),nationality:normalizeNationality($("athNationality").value),nationalityRegion:normalizeRegion($("athNationality").value,$("athNationalityRegion").value),pointsLeader:$("pointsLeader").checked,reigningSMXChampion:$("smxChampion").checked,reigningTripleCrownChampion:$("tripleCrownChampion").checked,reigningWorldChampion:$("worldChampion").checked,reigningMXONChampion:$("mxonChampion").checked};const nextAthletes=[...athletes(),a],k=$("assignTeam").value,t=teams().find(team=>key(team)===k),canAssign=!!(t&&!owner(a)&&hasOpenPrimaryRosterSlot(t,a)),nextTeams=canAssign?teams().map(team=>key(team)===k?{...team,roster:[...roster(team),{...a}]}:team):teams();if(button)button.disabled=true;$("addMessage").textContent="Saving athlete…";try{const patches=[{key:K.A,id:id(a),value:a}];if(canAssign){const updatedTeam=nextTeams.find(team=>key(team)===k);if(updatedTeam)patches.push({key:K.T,id:k,value:updatedTeam})}await writeEntities(patches,canAssign?{[K.A]:nextAthletes,[K.T]:nextTeams}:{[K.A]:nextAthletes});form.reset();populateRegionSelect($("athNationalityRegion"),$("athNationality"));renderSecondarySeriesChecks("athSecondarySeries",[],$("athClass").value);renderSecondaryNumberInputs("athSecondaryNumberFields",[],{});$("addMessage").textContent="Athlete added.";renderCommissionerAthletes()}catch(error){$("addMessage").textContent=`Could not confirm athlete save: ${error.message||"GitHub save failed."} Retry before refreshing.`}finally{if(button)button.disabled=false}};$("scoreForm").onsubmit=submitRaceResults;
  $("draftSeries").onchange=loadDraftAdminSettings;loadDraftAdminSettings();
  $("saveDraftOrder").onclick=()=>{const s=$("draftSeries").value,d=read(K.DS,{}),current=d[s]||{status:"Not started"},list=teams();if(draftOrderEditorLocked(s,current)){$("draftOrderMessage").textContent="Draft order cannot be changed after the draft has started.";return}if(!draftOrderKeysValid(draftOrderEditorKeys,list)){$("draftOrderMessage").textContent="The order must include every team exactly once.";return}current.orderTeamKeys=draftOrderEditorKeys.slice();d[s]=current;write(K.DS,d);$("draftOrderMessage").textContent=`Saved Round 1 order: ${draftOrderEditorKeys.map(k=>tname(list.find(t=>key(t)===k))).join(" → ")}. Round 2 will reverse this order.`;renderDraftOrderEditor()};
  $("saveDraftSettings").onclick=()=>{const d=read(K.DS,{}),s=$("draftSeries").value,current=d[s]||{status:"Not started"};current.scheduledStart=$("draftStart").value;if(current.status==="Not started"&&!current.scheduledStart&&current.start)current.start="";d[s]=current;write(K.DS,d);$("draftSettingsMessage").textContent=`${s} draft settings saved.`};
@@ -2874,7 +3029,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-mxon-champion-history-snapshot-20261211c")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-commissioner-2026-edit-speed-20261211c")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

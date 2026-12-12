@@ -15,6 +15,8 @@ assert(app.includes("function batchResultDivision"), "batch athlete import resol
 assert(app.includes("function batchResultAthleteMatch"), "batch athlete import matches existing athletes before creating new profiles");
 assert(app.includes("function applyBatchSeasonAthletesFromResults"), "batch application creates new athletes and updates existing ones");
 assert(app.includes("/api/commissioner/batch-athlete-history") && app.includes("lookupBatchHistoricalAthletes"), "batch preview searches other available seasons before treating a missing rider as new");
+assert(app.includes("async function recheckBatchHistoricalAthleteName") && app.includes("recheckBatchHistoricalAthleteName(row,index)"), "editing a batch rider name triggers a fresh all-season lookup for that edited row");
+assert(app.includes("batchHistoricalLookupPending") && app.includes("Wait for the edited rider-name lookups to finish"), "pending edited-name lookups cannot be applied before they finish");
 assert(app.includes("state===\"restore\"") && app.includes("buildBatchAthleteProfile"), "historical matches are prepared from the matching-season profile and current result details");
 assert(app.includes('if(!existing&&(analysis.state==="create"||analysis.state==="restore"))') && app.includes('history=analysis.state==="restore"?analysis.athlete:null'), "historical matches are automatically merged into a current-season profile during the selected batch apply action");
 assert(app.includes("Apply Rider Data to") && !app.includes("data-batch-edit-historical"), "historical profiles use the same batch apply action without a separate edit-form step");
@@ -87,6 +89,8 @@ assert.equal(context.batchResultRowSelected({}, { state: "create" }), true, "eli
 assert.equal(context.batchResultRowSelected({}, { state: "update" }), true, "eligible existing riders start selected by default");
 assert.equal(context.batchResultRowSelected({}, { state: "restore" }), true, "riders found in another available season start selected for automatic addition into the selected season");
 assert.equal(context.batchResultRowSelected({}, { state: "conflict" }), false, "rows needing attention start unselected");
+const pendingCheck = context.batchResultAthleteMatch({ name: "Changed Historical Name", number: "8", batchHistoricalLookupName: "changedhistoricalname", batchHistoricalLookupPending: true });
+assert.equal(pendingCheck.state, "pending", "a changed rider name is held until the all-season recheck completes");
 const manuallyDeselected = { batchSelected: false };
 assert.equal(context.batchResultRowSelected(manuallyDeselected, { state: "update" }), false, "manual per-rider deselection persists across preview rerenders");
 const manuallySelected = { batchSelected: true };
@@ -230,4 +234,39 @@ scopeContext.scope = { ...scopeContext.scope, division: "250" };
 scopeContext.selectedSeasonYear = 2026;
 assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "changing the selected season invalidates the batch preview snapshot");
 
-console.log("Batch season athlete import tests passed: create/update matching, primary and secondary number updates, collision safety, roster-copy updates, season/scope validation and commissioner-only online team research.");
+const recheckStart = app.indexOf("async function recheckBatchHistoricalAthleteName(");
+const recheckEnd = app.indexOf("function renderBatchSeasonResultsTools(", recheckStart);
+const recheckSource = app.slice(recheckStart, recheckEnd);
+const recheckRequests = [];
+const recheckContext = {
+  clean: value => String(value ?? "").trim(),
+  normalizeImportedRiderName: value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+  batchResultDivision: () => "250",
+  selectedSeasonYear: 2027,
+  activeSeasonYear: () => 2027,
+  batchSeasonImportScope: () => JSON.stringify({ year: 2027, series: "SMX", division: "250" }),
+  batchTeamResearchResults: [],
+  renderBatchSeasonResultsTools: () => {},
+  fetch: async (url, options) => {
+    recheckRequests.push({ url, body: JSON.parse(options.body) });
+    return { ok: true, json: async () => ({ results: [{ index: 0, found: true, sourceYear: 2026, athlete: { name: "Changed Rider", number: "77", primarySeries: "250" } }] }) };
+  }
+};
+vm.runInNewContext(`${recheckSource}; globalThis.recheck=recheckBatchHistoricalAthleteName;`, recheckContext);
+(async () => {
+  const editedRow = {
+    name: "Old Imported Name", batchName: "Changed Rider", batchNumber: "77",
+    batchHistoricalLookupName: "oldimportedname", batchHistoricalMatch: { found: false },
+    batchHistoricalLookupUnavailable: false
+  };
+  await recheckContext.recheck(editedRow, 0);
+  assert.equal(recheckRequests.length, 1, "changing a rider name sends a new all-season lookup request");
+  assert.equal(recheckRequests[0].url, "/api/commissioner/batch-athlete-history", "edited-name lookup uses the existing commissioner history endpoint");
+  assert.equal(recheckRequests[0].body.riders[0].name, "Changed Rider", "the updated name, not the original imported name, is sent to the all-season lookup");
+  assert.equal(recheckRequests[0].body.riders[0].number, "77", "the edited-name lookup also includes the row's current number for disambiguation");
+  assert.equal(editedRow.batchHistoricalLookupName, "changedrider", "the lookup marker is advanced to the changed name");
+  assert.equal(editedRow.batchHistoricalMatch.sourceYear, 2026, "the new historical match replaces the old lookup result");
+  assert.equal(editedRow.batchHistoricalLookupPending, false, "the edited-name row becomes ready after lookup completes");
+  assert.equal(editedRow.batchHistoricalLookupUnavailable, false, "a successful edited-name lookup clears the unavailable guard");
+  console.log("Batch season athlete import tests passed: create/update matching, cross-season name rechecks, primary and secondary number updates, collision safety, roster-copy updates, season/scope validation and commissioner-only online team research.");
+})().catch(error => { console.error(error); process.exitCode = 1; });

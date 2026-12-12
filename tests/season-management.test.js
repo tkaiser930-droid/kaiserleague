@@ -40,6 +40,13 @@ assert.match(APP_SOURCE, /Number\(b\.average\|\|0\)-Number\(a\.average\|\|0\)/, 
 assert.match(APP_SOURCE, /\["Projected Pick Number","Athlete","Average Points \/ Round"\]/, "projected pick table shows the requested three columns");
 assert.match(COMMISSIONER_HTML, /id="copyRiderSeries"/, "commissioner can select the athlete series to transfer");
 assert.match(COMMISSIONER_HTML, /id="copyScheduleSeries"/, "commissioner can select the schedule series to transfer independently");
+assert.match(COMMISSIONER_HTML, /id="copySingleAthlete"/, "commissioner can select one specific athlete from the source season");
+assert.match(COMMISSIONER_HTML, /id="copySingleSeasonAthlete"/, "commissioner has a dedicated action to copy one athlete to the selected season");
+assert.match(COMMISSIONER_HTML, /id="refreshSingleCopyAthletes"/, "commissioner can reload source-season athlete choices after changes");
+assert.match(APP_SOURCE, /async function copyOneAthleteFromSeason/, "commissioner has an explicit single-athlete copy workflow");
+assert.match(BOOTSTRAP_SOURCE, /async function getSeasonAthletes\(year\)/, "the storage bridge can load a season's athlete directory without switching the working season");
+assert.match(BOOTSTRAP_SOURCE, /async function copySingleAthlete\(sourceYear, destinationYear, athlete\)/, "the storage bridge exposes a single-athlete copy action");
+assert.match(SERVER_SOURCE, /url\.pathname === "\/api\/seasons\/copy-athlete"/, "the API provides an individual athlete copy endpoint");
 assert.match(BOOTSTRAP_SOURCE, /riderSeries: filters\.riderSeries \|\| "all", scheduleSeries: filters\.scheduleSeries \|\| "all"/, "season copy sends independent athlete and schedule series filters");
 assert.match(SERVER_SOURCE, /function athleteMatchesCopySeries/, "server filters athlete transfers using primary and secondary series affiliations");
 assert.match(SERVER_SOURCE, /function eventMatchesCopySeries/, "server filters schedule transfers by event series");
@@ -251,7 +258,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-mxon-champion-history-snapshot-20261211c";
+    const expectedStorageBuild = "kf-commissioner-2026-edit-speed-20261211c";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
@@ -323,25 +330,75 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.riderCount, 1);
     assert.equal(result.body.scheduleCount, 1);
 
-    result = await api(baseUrl, "/api/state/kaiserFantasyAthletes?year=2026", {
-      method: "PUT", body: JSON.stringify({ value: [{ ...initialLegacy.state.kaiserFantasyAthletes[0], number: "99", raceTeam: "2026 Independent Team" }], updatedAt: Date.now() })
+    const edited2026Athlete = { ...initialLegacy.state.kaiserFantasyAthletes[0], number: "99", raceTeam: "2026 Independent Team" };
+    const edited2026Team = { ...initialLegacy.state.kaiserFantasyTeams[0], roster: initialLegacy.state.kaiserFantasyTeams[0].roster.map(rider => ({ ...rider, number: "99", raceTeam: "2026 Independent Team" })) };
+    const stateOverlayPath = "league-data/seasons/2026-state-overrides.json.gz";
+    const stateOverlayWritesBeforeEntityEdit = fakeGithub.contentWriteCounts.get(stateOverlayPath) || 0;
+    result = await api(baseUrl, "/api/state/entities?year=2026", {
+      method: "PUT", body: JSON.stringify({ patches: [
+        { key: "kaiserFantasyAthletes", id: "rider-1", value: edited2026Athlete },
+        { key: "kaiserFantasyAthletes", id: "rider-2", value: { id: "rider-2", name: "Second Historic Racer", number: "12", class: "250", primarySeries: "250" } },
+        { key: "kaiserFantasyTeams", id: "team-1", value: edited2026Team }
+      ], updatedAt: Date.now() })
     }, cookie);
-    assert.equal(result.response.status, 200);
-    const season2026 = parseStoredFile(fakeGithub.files.get("league-data/seasons/2026.json.gz"));
-    assert.equal(season2026.state.kaiserFantasyAthletes[0].number, "99");
-    assert.equal(season2026.archived, true, "a saved historical season file carries the archived flag");
-    assert.equal(season2026.state.kaiserFantasySchedule[0].date, "2026-01-08", "schedule dates are shifted to the destination season");
+    assert.equal(result.response.status, 200, result.body.error || "single-athlete and affected team-roster edits save through the targeted endpoint");
+    assert.equal(result.body.updatedRecords, 3, "the targeted update records multiple athletes and the affected fantasy team in one request");
+    assert.equal(fakeGithub.contentWriteCounts.get(stateOverlayPath) || 0, stateOverlayWritesBeforeEntityEdit + 1, "the athlete profile and roster copy are committed together in one GitHub write");
     const season2026Path = "league-data/seasons/2026.json.gz";
+    const season2026 = parseStoredFile(fakeGithub.files.get(season2026Path));
+    const season2026StateOverlay = parseStoredFile(fakeGithub.files.get(stateOverlayPath));
+    assert.equal(season2026.state.kaiserFantasyAthletes[0].number, "21", "a small profile edit does not rewrite the full archived season file");
+    assert.equal(season2026StateOverlay.state.kaiserFantasyAthletes, undefined, "an individual athlete edit does not duplicate the complete athlete directory in the overlay");
+    assert.equal(season2026StateOverlay.entityUpserts["kaiserFantasyAthletes::rider-1"].value.number, "99", "the athlete is stored as one compact record patch");
+    assert.equal(season2026StateOverlay.entityUpserts["kaiserFantasyAthletes::rider-2"].value.name, "Second Historic Racer", "multiple entity patches for the same collection are retained in one commit");
+    assert.equal(season2026StateOverlay.entityUpserts["kaiserFantasyTeams::team-1"].value.roster[0].number, "99", "the updated fantasy-team roster copy is stored in the same compact patch commit");
+    assert.equal(season2026.archived, true, "the saved historical base season carries the archived flag");
+    assert.equal(season2026.state.kaiserFantasySchedule[0].date, "2026-01-08", "schedule dates are shifted to the destination season");
     const readsBeforeResultSave = fakeGithub.contentReadCounts.get(season2026Path) || 0;
     const writesBeforeResultSave = fakeGithub.contentWriteCounts.get(season2026Path) || 0;
+    const scoreOverlayPath = "league-data/seasons/2026-scores-overrides.json.gz";
+    const scoreOverlayWritesBefore = fakeGithub.contentWriteCounts.get(scoreOverlayPath) || 0;
 
-    result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
-      method: "PUT", body: JSON.stringify({ value: [{ id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" }], updatedAt: Date.now() })
+    result = await api(baseUrl, "/api/scoring/result-group?year=2026", {
+      method: "PUT", body: JSON.stringify({ replaceGroupKey: "", records: [{ id: "score-2026-1", resultGroupId: "result-2026-anaheim-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" }], updatedAt: Date.now() })
     }, cookie);
-    assert.equal(result.response.status, 200, "commissioner can enter and save scoring in any archived season");
-    assert.equal(fakeGithub.contentReadCounts.get(season2026Path) || 0, readsBeforeResultSave, "saving an already-loaded result reuses the cached GitHub SHA without downloading the season file first");
-    assert.equal(fakeGithub.contentWriteCounts.get(season2026Path) || 0, writesBeforeResultSave + 1, "a result save commits with one GitHub Contents API write");
-    assert.equal(parseStoredFile(fakeGithub.files.get(season2026Path)).state.kaiserFantasyScores.length, 1, "the compressed season retains the saved result");
+    assert.equal(result.response.status, 200, result.body.error || "commissioner can save a single scoring group in any archived season");
+    assert.equal(result.body.updatedRecords, 1, "only the submitted event-group row is sent to the server");
+    assert.equal(fakeGithub.contentReadCounts.get(season2026Path) || 0, readsBeforeResultSave, "saving an already-loaded result does not redownload the full season file");
+    assert.equal(fakeGithub.contentWriteCounts.get(season2026Path) || 0, writesBeforeResultSave, "a single result save does not rewrite the full season file");
+    assert.equal(fakeGithub.contentWriteCounts.get(scoreOverlayPath) || 0, scoreOverlayWritesBefore + 1, "a single result save commits one compact score-delta file");
+    const scoreOverlay = parseStoredFile(fakeGithub.files.get(scoreOverlayPath));
+    assert.equal(scoreOverlay.state.kaiserFantasyScores, undefined, "the score overlay does not duplicate the complete scoring ledger");
+    assert.equal(scoreOverlay.scoreUpserts["id:score-2026-1"].points, 18, "the compact score overlay contains the new result record");
+    result = await api(baseUrl, "/api/state/kaiserFantasyAthletes?year=2026", {}, cookie);
+    assert.equal(result.response.status, 200);
+    assert.equal(result.body.value[0].number, "99", "the state API merges the compact athlete-record patch transparently");
+    result = await api(baseUrl, "/api/state/kaiserFantasyTeams?year=2026", {}, cookie);
+    assert.equal(result.response.status, 200);
+    assert.equal(result.body.value[0].roster[0].number, "99", "the teams API merges the corresponding roster-copy patch transparently");
+    result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {}, cookie);
+    assert.equal(result.response.status, 200);
+    assert.equal(result.body.value.length, 1, "the scores API merges compact score deltas transparently");
+    assert.equal(result.body.value[0].points, 18);
+    const updatedScoringRecord = { ...result.body.value[0], points: 23, riderRaceTeam: "Updated Historic Team" };
+    result = await api(baseUrl, "/api/scoring/result-group?year=2026", {
+      method: "PUT", body: JSON.stringify({ replaceGroupKey: "id:result-2026-anaheim-1", records: [updatedScoringRecord], updatedAt: Date.now() })
+    }, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "editing a scored group updates it without resubmitting the full ledger");
+    result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {}, cookie);
+    assert.equal(result.body.value.length, 1, "editing a group replaces its old records rather than duplicating them");
+    assert.equal(result.body.value[0].points, 23, "the targeted group edit applies the updated points");
+    assert.equal(result.body.value[0].riderRaceTeam, "Updated Historic Team", "the targeted group edit applies the changed record fields");
+    const historicalCorrection = { ...result.body.value[0], riderRaceTeam: "Corrected Archive Team", riderNumber: "77" };
+    result = await api(baseUrl, "/api/scoring/records?year=2026", {
+      method: "PUT", body: JSON.stringify({ records: [historicalCorrection], updatedAt: Date.now() })
+    }, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "historical corrections can save only the changed scoring rows");
+    assert.equal(result.body.updatedRecords, 1, "the historical correction endpoint stores only the selected record");
+    result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {}, cookie);
+    assert.equal(result.body.value[0].riderRaceTeam, "Corrected Archive Team", "the targeted historical correction persists its changed team attribution");
+    assert.equal(result.body.value[0].riderNumber, "77", "the targeted historical correction persists its changed rider number");
+    assert.equal(result.body.value[0].points, 23, "historical attribution corrections leave saved scoring points unchanged");
 
     result = await api(baseUrl, "/api/state?year=2026");
     assert.equal(result.response.status, 401, "previous-year workspace reads remain commissioner-only after a separate year is created");
@@ -370,6 +427,70 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     };
     result = await api(baseUrl, "/api/state?year=2024", { method: "PUT", body: JSON.stringify({ state: transferSourceState, updatedAt: Date.now() }) }, cookie);
     assert.equal(result.response.status, 200, result.body.error || "the source season for series-specific transfers should save");
+
+    result = await api(baseUrl, "/api/seasons/athletes?year=2024");
+    assert.equal(result.response.status, 401, "source-season athlete directories are commissioner-only");
+    result = await api(baseUrl, "/api/seasons/athletes?year=2024", {}, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "commissioner can load only the athlete directory from a source season");
+    assert.equal(result.body.athletes.length, 5, "the source selector receives the complete athlete list without the scoring ledger");
+    const singleSourceAthlete = result.body.athletes.find(athlete => athlete.id === "transfer-secondary-f1");
+    assert.ok(singleSourceAthlete, "the source list includes the selected multi-series athlete");
+    assert.deepEqual(singleSourceAthlete.secondarySeries, ["F1"], "the source selector includes secondary affiliations for display and selection");
+
+    result = await api(baseUrl, "/api/state/kaiserFantasyTeams?year=2026", {
+      method: "PUT", body: JSON.stringify({ value: [{ key: "copy-target-team", name: "Copy Target Team", roster: [
+        { id: "destination-old-id", name: "Multi Series Driver", number: "88", class: "450", primarySeries: "450", raceTeam: "Old Destination Team", manufacturer: "Old Brand" }
+      ] }], updatedAt: Date.now() })
+    }, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "destination roster fixture should save before a single athlete copy");
+
+    result = await api(baseUrl, "/api/seasons/copy-athlete", {
+      method: "POST", body: JSON.stringify({
+        sourceYear: 2024, destinationYear: 2026, sourceAthleteIndex: singleSourceAthlete.index,
+        expectedId: singleSourceAthlete.id, expectedName: singleSourceAthlete.name,
+        expectedPrimarySeries: singleSourceAthlete.primarySeries
+      })
+    }, cookie);
+    assert.equal(result.response.status, 200, result.body.error || "commissioner can copy one selected athlete between seasons");
+    assert.equal(result.body.copiedCount, 1, "the individual copy reports exactly one copied athlete");
+    assert.equal(result.body.replacedExisting, false, "a previously absent destination athlete is added instead of replacing the directory");
+    assert.equal(result.body.updatedRosterCopies, 1, "matching destination roster copies are updated without assigning new fantasy teams");
+    result = await api(baseUrl, "/api/state?year=2026", {}, cookie);
+    const afterSingleAthleteCopy = result.body.state;
+    const copiedSingleAthlete = afterSingleAthleteCopy.kaiserFantasyAthletes.find(athlete => athlete.id === "transfer-secondary-f1");
+    assert.ok(copiedSingleAthlete, "the selected athlete profile exists in the destination directory");
+    assert.deepEqual(copiedSingleAthlete.secondarySeries, ["F1"], "the copied profile retains its secondary-series affiliations");
+    assert.equal(afterSingleAthleteCopy.kaiserFantasyAthletes.filter(athlete => athlete.id === "transfer-secondary-f1").length, 1, "copying one athlete never creates duplicate profiles");
+    assert.ok(!afterSingleAthleteCopy.kaiserFantasyAthletes.some(athlete => athlete.id === "transfer-smx" || athlete.id === "transfer-f1" || athlete.id === "transfer-motogp" || athlete.id === "transfer-mxon"), "other source-season athletes are not copied");
+    const copiedRosterEntry = afterSingleAthleteCopy.kaiserFantasyTeams.find(team => team.key === "copy-target-team").roster[0];
+    assert.equal(copiedRosterEntry.id, "transfer-secondary-f1", "a matching destination roster copy receives the source profile identity");
+    assert.equal(copiedRosterEntry.raceTeam, "Dual Series Team", "matching roster copies receive the copied profile fields");
+    assert.equal(result.body.keyUpdatedAt.kaiserFantasyAthletes > 0, true, "the destination athlete key receives an update stamp for an open browser cache");
+    assert.equal(result.body.keyUpdatedAt.kaiserFantasyTeams > 0, true, "updated destination roster copies receive a team-key update stamp");
+    assert.equal(afterSingleAthleteCopy.kaiserFantasyScores.length, 1, "copying an athlete does not copy or rewrite destination scoring history");
+    result = await api(baseUrl, "/api/state?year=2024", {}, cookie);
+    assert.equal(result.body.state.kaiserFantasyAthletes.length, 5, "the source season remains unchanged after an individual copy");
+
+    result = await api(baseUrl, "/api/seasons/copy-athlete", {
+      method: "POST", body: JSON.stringify({
+        sourceYear: 2024, destinationYear: 2026, sourceAthleteIndex: singleSourceAthlete.index,
+        expectedId: singleSourceAthlete.id, expectedName: singleSourceAthlete.name,
+        expectedPrimarySeries: singleSourceAthlete.primarySeries
+      })
+    }, cookie);
+    assert.equal(result.response.status, 200, "repeating a single-athlete copy updates the existing profile safely");
+    assert.equal(result.body.replacedExisting, true, "a repeated transfer updates the existing athlete rather than appending another profile");
+    result = await api(baseUrl, "/api/state?year=2026", {}, cookie);
+    assert.equal(result.body.state.kaiserFantasyAthletes.filter(athlete => athlete.id === "transfer-secondary-f1").length, 1, "repeating an individual copy does not duplicate the destination athlete");
+
+    result = await api(baseUrl, "/api/seasons/copy-athlete", {
+      method: "POST", body: JSON.stringify({
+        sourceYear: 2024, destinationYear: 2026, sourceAthleteIndex: singleSourceAthlete.index,
+        expectedId: singleSourceAthlete.id, expectedName: "Stale Edited Name",
+        expectedPrimarySeries: singleSourceAthlete.primarySeries
+      })
+    }, cookie);
+    assert.equal(result.response.status, 409, "a stale athlete selection cannot copy a different row after the source directory changes");
     result = await api(baseUrl, "/api/state/kaiserFantasySchedule?year=2026", {
       method: "PUT", body: JSON.stringify({ value: [
         { id: "event-2026-1", name: "Anaheim 1", date: "2026-01-08", endDate: "2026-01-08", series: "SMX", round: 1 },
@@ -428,15 +549,15 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     result = await api(baseUrl, "/api/public/athlete-history?riderId=rider-1&name=Historic%20Racer&class=450");
     assert.equal(result.response.status, 200);
     assert.deepEqual(result.body.seasons.map(season => season.year), [2027, 2026, 2025], "public profile history includes active and all archived seasons, including years previously labeled historical workspaces");
-    assert.equal(result.body.career.totalPoints, 78, "career history combines rider points across active and archived season files without changing team season totals");
+    assert.equal(result.body.career.totalPoints, 83, "career history reflects the revised archived scoring group across active and archived season files");
     assert.equal(result.body.career.rounds, 3, "career rounds accumulate across every season while multiple motos within each event count once");
-    assert.equal(result.body.career.average, 26, "career average is total points across active and archived seasons divided by unique event rounds across those seasons");
+    assert.equal(result.body.career.average, 83 / 3, "career average is total points across active and archived seasons divided by unique event rounds across those seasons");
     assert.equal(result.body.career.currentSeasonPoints, 35, "current-season points remain separately identifiable and do not include archived points");
     assert.equal(result.body.career.averages.length, 2, "career averages retain separate series/class buckets when a rider changes class between seasons");
     const average250 = result.body.career.averages.find(item => item.division === "250");
     const average450 = result.body.career.averages.find(item => item.division === "450");
     assert.deepEqual([average250.total, average250.rounds, average250.average], [25, 1, 25]);
-    assert.deepEqual([average450.total, average450.rounds, average450.average], [53, 2, 26.5]);
+    assert.deepEqual([average450.total, average450.rounds, average450.average], [58, 2, 29]);
     assert.equal(result.body.records[0].seasonYear, 2027, "combined results are ordered newest event first");
     assert.equal(result.body.records[0].eventDate, "2027-01-08", "older scoring records can derive race dates from that season's schedule");
     assert.equal(result.body.records[0].raceSize, 22, "public historical results expose the saved race field size");
@@ -584,7 +705,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       assert.equal(bytes[0], 0x1f, `${file} is stored as gzip`);
       assert.equal(bytes[1], 0x8b, `${file} has a valid gzip signature`);
     }
-    console.log("Historical season integration tests passed: per-year GitHub files, workspace-to-archive normalization, commissioner-only archived season editing/scoring, isolated rider edits, all-series and series-scoped athlete/schedule transfers with preservation of other series, event-round averages, public history for every archived season, and archive/new-season reset behavior.");
+    console.log("Historical season integration tests passed: per-year GitHub files, workspace-to-archive normalization, commissioner-only archived season editing/scoring, isolated rider edits, singular athlete copies with roster-copy refresh and no score/source changes, all-series and series-scoped athlete/schedule transfers with preservation of other series, event-round averages, public history for every archived season, and archive/new-season reset behavior.");
   } finally {
     child.kill("SIGTERM");
     await new Promise(resolve => {
@@ -595,7 +716,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     await close(fakeGithub.server);
     if (childOutput && /Server startup failed|API error:/.test(childOutput)) {
       // Only surface errors that are not expected 401 access-control checks.
-      const relevant = childOutput.split(/\r?\n/).filter(line => !/401|Commissioner sign-in/.test(line));
+      const relevant = childOutput.split(/\r?\n/).filter(line => !/401|Commissioner sign-in|409|source athlete changed after the list was loaded/i.test(line));
       if (relevant.length) process.stderr.write(relevant.join("\n") + "\n");
     }
   }

@@ -223,7 +223,7 @@ async function testGithubIsCanonicalOverStaleBrowserCache() {
   };
   const fetch = async (url, options = {}) => {
     if (String(url).startsWith("/api/github/status") && !options.method) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-mxon-champion-history-snapshot-20261211c", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-commissioner-2026-edit-speed-20261211c", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state") && !options.method) {
       return { ok: true, status: 200, json: async () => remote };
@@ -270,7 +270,7 @@ async function testSameYearRefreshAppliesRemoteCopy() {
   const fetch = async (url, options = {}) => {
     const textUrl = String(url);
     if (textUrl.startsWith("/api/github/status")) {
-      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-mxon-champion-history-snapshot-20261211c", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-commissioner-2026-edit-speed-20261211c", activeYear: 2027, statusYear: 2027 }) };
     }
     if (textUrl === "/api/state" || textUrl.startsWith("/api/state?year=2027")) {
       return {
@@ -330,7 +330,7 @@ async function testSeasonBrowserStateIsolatedAcrossYearSwitches() {
     const parsed = new URL(String(url), "https://league.example");
     const year = Number(parsed.searchParams.get("year") || 2027);
     if (parsed.pathname === "/api/github/status") {
-      return response({ configured: true, verified: true, build: "kf-mxon-champion-history-snapshot-20261211c", activeYear: 2027, statusYear: year });
+      return response({ configured: true, verified: true, build: "kf-commissioner-2026-edit-speed-20261211c", activeYear: 2027, statusYear: year });
     }
     if (parsed.pathname === "/api/state" && !options.method) {
       const state = {
@@ -391,7 +391,7 @@ async function testDelayedConflictResponseCannotOverwriteNewerWrite() {
     const parsed = new URL(String(url), "https://league.example");
     const year = Number(parsed.searchParams.get("year") || 2027);
     if (parsed.pathname === "/api/github/status") {
-      return response({ configured: true, verified: true, build: "kf-mxon-champion-history-snapshot-20261211c", activeYear: 2027, statusYear: year });
+      return response({ configured: true, verified: true, build: "kf-commissioner-2026-edit-speed-20261211c", activeYear: 2027, statusYear: year });
     }
     if (parsed.pathname === "/api/state" && !options.method) {
       stateReads++;
@@ -476,7 +476,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   const fetch = async (url) => {
     requests++;
     if (requests === 1) return { ok: false, status: 503, json: async () => ({ error: "GitHub temporarily unavailable" }) };
-    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-mxon-champion-history-snapshot-20261211c", activeYear: 2027, statusYear: 2027 }) };
+    if (String(url).startsWith("/api/github/status")) return { ok: true, status: 200, json: async () => ({ configured: true, verified: true, build: "kf-commissioner-2026-edit-speed-20261211c", activeYear: 2027, statusYear: 2027 }) };
     return { ok: true, status: 200, json: async () => remote };
   };
   const body = { prepend() {}, appendChild(node) { this.lastScript = node; } };
@@ -495,7 +495,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-mxon-champion-history-snapshot-20261211c");
+  assert.equal(body.lastScript.src, "app.js?v=kf-commissioner-2026-edit-speed-20261211c");
 }
 
 function testNoServerSideDiskPersistence() {

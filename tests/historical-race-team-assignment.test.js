@@ -115,7 +115,7 @@ for (const id of [
 
 assert.match(app, /if\(year>=active\).*Event-specific corrections are available only in archived seasons/s, "the correction action is restricted to archived years");
 assert.match(app, /renderHistoricalRaceTeamTool\(records\)/, "the historical correction controls render from the selected archive scoring ledger");
-assert.match(app, /await persistScoringResults\(preview\.records\)/, "historical team corrections wait for the existing GitHub save confirmation");
+assert.match(app, /await persistHistoricalScoreCorrections\(preview\.records,preview\.changedRecords\)/, "historical team corrections save only changed rows through the GitHub patch endpoint");
 assert.match(app, /if\(teamChanged\)updated\.riderRaceTeam=requestedRaceTeam/, "the correction writes race-team attribution only when requested");
 assert.match(app, /if\(manufacturerChanged\)updated\.manufacturer=requestedManufacturer/, "the correction writes manufacturer attribution only when requested");
 assert.match(app, /if\(numberChanged\)updated\.riderNumber=requestedRiderNumber/, "the correction writes rider number only when requested");

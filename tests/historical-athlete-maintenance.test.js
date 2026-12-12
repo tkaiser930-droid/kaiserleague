@@ -86,7 +86,7 @@ for (const control of ["historicalAthleteMaintenanceTool", "historicalRemoveNoRe
 }
 assert.match(app, /if\(year>=active\).*Athlete cleanup is available only in archived seasons/s, "no-result cleanup is restricted to archived seasons");
 assert.match(app, /if\(year>=active\).*Association reconciliation is available only in archived seasons/s, "association reconciliation is restricted to archived seasons");
-assert.match(app, /await Promise\.all\(\[Promise\.resolve\(saveAthletes\(plan\.athletes\)\),Promise\.resolve\(saveTeams\(plan\.teams\)\)\]\)/, "both athlete records and roster copies are saved together");
+assert.match(app, /await writeMany\(\{\[K\.A\]:plan\.athletes,\[K\.T\]:plan\.teams\}\)/, "both athlete records and roster copies are saved together in one request");
 assert.match(app, /The division with the most unique scored events becomes primary/, "the confirmation explains how division frequency is calculated");
 
 console.log("Historical athlete maintenance tests passed: selected-year no-result cleanup, team-roster copy cleanup, unique-event division counts, tie handling, unraced secondary removal, number mapping, MXON division normalization, and preserved scoring records.");

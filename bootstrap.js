@@ -140,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-mxon-champion-history-snapshot-20261211c\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-commissioner-2026-edit-speed-20261211c\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -201,7 +201,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-mxon-champion-history-snapshot-20261211c") {
+    if (status.build !== "kf-commissioner-2026-edit-speed-20261211c") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -254,6 +254,47 @@
     }
     return result;
   }
+  async function apiPutEntities(patches, updatedAt, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    return fetchJson(yearUrl("/api/state/entities", year), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patches, updatedAt }), cache: "no-store", credentials: "same-origin"
+    }, "GitHub individual-record save failed", 4);
+  }
+  async function apiPutScoreGroup(replaceGroupKey, records, updatedAt, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    return fetchJson(yearUrl("/api/scoring/result-group", year), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ replaceGroupKey: String(replaceGroupKey || ""), records, updatedAt }), cache: "no-store", credentials: "same-origin"
+    }, "GitHub scoring-group save failed", 4);
+  }
+  async function apiPutScoreRecords(records, updatedAt, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    return fetchJson(yearUrl("/api/scoring/records", year), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ records, updatedAt }), cache: "no-store", credentials: "same-origin"
+    }, "GitHub historical-record correction failed", 4);
+  }
+
+  async function apiPutMany(values, updatedAt, targetYear = seasonYear) {
+    const year = Number(targetYear);
+    const requestJson = JSON.stringify({ values, updatedAt });
+    let requestBody = requestJson;
+    const requestHeaders = { "Content-Type": "application/json" };
+    if (requestJson.length >= 128 * 1024 && typeof CompressionStream !== "undefined" && typeof Blob !== "undefined" && typeof Response !== "undefined") {
+      try {
+        const compressed = await new Response(new Blob([requestJson]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+        if (compressed.byteLength < requestJson.length) {
+          requestBody = compressed;
+          requestHeaders["Content-Encoding"] = "gzip";
+        }
+      } catch { /* Keep the valid uncompressed JSON body if browser compression fails. */ }
+    }
+    return fetchJson(yearUrl("/api/state/batch", year), {
+      method: "PUT", headers: requestHeaders, body: requestBody, cache: "no-store", credentials: "same-origin"
+    }, "GitHub batch save failed", 4);
+  }
+
   function clearLocal(key, targetYear = seasonYear) {
     const year = Number(targetYear);
     const token = seasonToken(year, key);
@@ -387,6 +428,140 @@
     try { return await task; } finally { keyLoadPromises.delete(token); }
   }
 
+  function storageWriteEntities(patches, optimisticValues = {}) {
+    if (!Array.isArray(patches) || !patches.length) return Promise.reject(new Error("No individual record changes were supplied."));
+    const patchedKeys = new Set(patches.map(patch => String(patch?.key || "")));
+    const entries = Object.entries(optimisticValues || {}).filter(([key]) => KEYS.includes(key) && patchedKeys.has(key));
+    if (!entries.length) return Promise.reject(new Error("The optimized record save needs its updated athlete/team collections."));
+    const targetYear = Number(seasonYear);
+    const updatedAt = Math.max(Date.now(), ...entries.map(([key]) => localTimeForYear(key, targetYear) + 1));
+    for (const [key, value] of entries) {
+      loadLocal(key, value, updatedAt, true, targetYear);
+      dirtyKeys.add(seasonToken(targetYear, key));
+    }
+    if (mode !== "server") return Promise.resolve("browser");
+    setStatus("Saving individual changes to GitHub…", "saving");
+    const task = pending.then(async () => {
+      const result = await apiPutEntities(patches, updatedAt, targetYear);
+      const applied = new Set(Array.isArray(result.appliedKeys) ? result.appliedKeys : []);
+      const conflicts = new Set(Array.isArray(result.conflicts) ? result.conflicts : []);
+      for (const [key, value] of entries) {
+        const token = seasonToken(targetYear, key);
+        if (applied.has(key)) {
+          if (localTimeForYear(key, targetYear) === updatedAt && JSON.stringify(parseScopedLocal(key, targetYear)) === JSON.stringify(value)) {
+            memoryUnsynced.delete(token);
+            localStorage.removeItem(seasonLocalKey(targetYear, key));
+            localStorage.removeItem(seasonLocalKey(targetYear, key, "saved_at"));
+            localStorage.removeItem(seasonLocalKey(targetYear, key, "unsynced"));
+            if (targetYear === Number(seasonYear)) localStorage.removeItem(UNSYNCED_PREFIX + key);
+            dirtyKeys.delete(token);
+          }
+        } else if (conflicts.has(key)) {
+          const remote = await apiKey(targetYear, key);
+          if (localTimeForYear(key, targetYear) <= updatedAt) {
+            if (remote.exists) loadLocal(key, remote.value, Number(remote.updatedAt || 0), false, targetYear);
+            else clearLocal(key, targetYear);
+            dirtyKeys.delete(token);
+          }
+        }
+      }
+      if (dirtyKeys.size === 0) {
+        lastError = null;
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      }
+      return "server";
+    }).catch(error => {
+      lastError = error;
+      if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + error.message + ". Your edit remains in this page's working copy; retry before refreshing.", "warn");
+      throw error;
+    });
+    pending = task.catch(error => { lastError = error; });
+    return task;
+  }
+
+  function storageWriteScoreGroup(replaceGroupKey, records, nextScores) {
+    if (!LARGE_MEMORY_KEYS.has("kaiserFantasyScores")) return Promise.reject(new Error("Scoring history is not available for optimized saving."));
+    const targetYear = Number(seasonYear), key = "kaiserFantasyScores", token = seasonToken(targetYear, key);
+    const updatedAt = Math.max(Date.now(), localTimeForYear(key, targetYear) + 1);
+    loadedKeys.add(token);
+    memoryValues.set(token, nextScores);
+    memoryUpdatedAt.set(token, updatedAt);
+    memoryUnsynced.add(token);
+    localStorage.removeItem(seasonLocalKey(targetYear, key));
+    localStorage.removeItem(seasonLocalKey(targetYear, key, "saved_at"));
+    localStorage.removeItem(seasonLocalKey(targetYear, key, "unsynced"));
+    if (targetYear === Number(seasonYear)) {
+      localStorage.removeItem(key);
+      localStorage.removeItem(TS_PREFIX + key);
+      localStorage.removeItem(UNSYNCED_PREFIX + key);
+      localStorage.removeItem(MIRROR_OWNER_PREFIX + key);
+    }
+    if (mode !== "server") return Promise.resolve("browser");
+    dirtyKeys.add(token);
+    if (targetYear === Number(seasonYear)) setStatus("Saving scoring-event changes to GitHub…", "saving");
+    const task = pending.then(async () => {
+      const result = await apiPutScoreGroup(replaceGroupKey, records, updatedAt, targetYear);
+      if (result.applied === false) throw new Error("A newer scoring update exists on GitHub. Refresh the scoring history before editing this event again.");
+      if (result.scoreSummary) scoreSummary = result.scoreSummary;
+      if (localTimeForYear(key, targetYear) === updatedAt && parseScopedLocal(key, targetYear) === nextScores) {
+        memoryUnsynced.delete(token);
+        dirtyKeys.delete(token);
+      }
+      if (dirtyKeys.size === 0) {
+        lastError = null;
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      }
+      return "server";
+    }).catch(error => {
+      lastError = error;
+      if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + error.message + ". Your scoring changes remain in this page's working copy; retry without refreshing.", "warn");
+      throw error;
+    });
+    pending = task.catch(error => { lastError = error; });
+    return task;
+  }
+
+  function storageWriteScoreRecords(records, nextScores) {
+    if (!Array.isArray(records) || !records.length) return Promise.reject(new Error("No changed historical scoring records were supplied."));
+    const targetYear = Number(seasonYear), key = "kaiserFantasyScores", token = seasonToken(targetYear, key);
+    const updatedAt = Math.max(Date.now(), localTimeForYear(key, targetYear) + 1);
+    loadedKeys.add(token);
+    memoryValues.set(token, nextScores);
+    memoryUpdatedAt.set(token, updatedAt);
+    memoryUnsynced.add(token);
+    localStorage.removeItem(seasonLocalKey(targetYear, key));
+    localStorage.removeItem(seasonLocalKey(targetYear, key, "saved_at"));
+    localStorage.removeItem(seasonLocalKey(targetYear, key, "unsynced"));
+    if (targetYear === Number(seasonYear)) {
+      localStorage.removeItem(key);
+      localStorage.removeItem(TS_PREFIX + key);
+      localStorage.removeItem(UNSYNCED_PREFIX + key);
+      localStorage.removeItem(MIRROR_OWNER_PREFIX + key);
+    }
+    if (mode !== "server") return Promise.resolve("browser");
+    dirtyKeys.add(token);
+    if (targetYear === Number(seasonYear)) setStatus("Saving selected historical result corrections to GitHub…", "saving");
+    const task = pending.then(async () => {
+      const result = await apiPutScoreRecords(records, updatedAt, targetYear);
+      if (result.applied === false) throw new Error("Newer scoring results exist on GitHub. Refresh the archive before applying these corrections again.");
+      if (localTimeForYear(key, targetYear) === updatedAt && parseScopedLocal(key, targetYear) === nextScores) {
+        memoryUnsynced.delete(token);
+        dirtyKeys.delete(token);
+      }
+      if (dirtyKeys.size === 0) {
+        lastError = null;
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      }
+      return "server";
+    }).catch(error => {
+      lastError = error;
+      if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + error.message + ". Your historical edits remain in this page's working copy; retry before refreshing.", "warn");
+      throw error;
+    });
+    pending = task.catch(error => { lastError = error; });
+    return task;
+  }
+
   function storageWriteLarge(key, value) {
     if (!LARGE_MEMORY_KEYS.has(key)) return Promise.reject(new Error("This large-payload save is only available for scoring history."));
     const targetYear = Number(seasonYear);
@@ -453,6 +628,58 @@
     });
     pending = pending.catch(err => { lastError = err; });
   }
+  function storageWriteMany(values) {
+    const entries = Object.entries(values || {}).filter(([key]) => KEYS.includes(key));
+    if (!entries.length) return Promise.resolve(mode === "server" ? "server" : "browser");
+    const targetYear = Number(seasonYear);
+    const updatedAt = Math.max(Date.now(), ...entries.map(([key]) => localTimeForYear(key, targetYear) + 1));
+    for (const [key, value] of entries) {
+      loadLocal(key, value, updatedAt, true, targetYear);
+      dirtyKeys.add(seasonToken(targetYear, key));
+    }
+    if (mode !== "server") return Promise.resolve("browser");
+    setStatus("Saving changes to GitHub…", "saving");
+    const task = pending.then(async () => {
+      const payload = Object.fromEntries(entries);
+      const result = await apiPutMany(payload, updatedAt, targetYear);
+      const applied = new Set(Array.isArray(result.appliedKeys) ? result.appliedKeys : []);
+      const conflicts = new Set(Array.isArray(result.conflicts) ? result.conflicts : []);
+      for (const [key, value] of entries) {
+        const token = seasonToken(targetYear, key);
+        if (applied.has(key)) {
+          const latestLocalTs = localTimeForYear(key, targetYear);
+          const hasNewerLocalWrite = latestLocalTs > updatedAt;
+          if (!hasNewerLocalWrite && latestLocalTs === updatedAt && JSON.stringify(parseScopedLocal(key, targetYear)) === JSON.stringify(value)) {
+            memoryUnsynced.delete(token);
+            localStorage.removeItem(seasonLocalKey(targetYear, key));
+            localStorage.removeItem(seasonLocalKey(targetYear, key, "saved_at"));
+            localStorage.removeItem(seasonLocalKey(targetYear, key, "unsynced"));
+            if (targetYear === Number(seasonYear)) localStorage.removeItem(UNSYNCED_PREFIX + key);
+            dirtyKeys.delete(token);
+          }
+        } else if (conflicts.has(key)) {
+          const remote = await apiKey(targetYear, key);
+          if (localTimeForYear(key, targetYear) <= updatedAt) {
+            if (remote.exists) loadLocal(key, remote.value, Number(remote.updatedAt || 0), false, targetYear);
+            else clearLocal(key, targetYear);
+            dirtyKeys.delete(token);
+          }
+        }
+      }
+      if (dirtyKeys.size === 0) {
+        lastError = null;
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      }
+      return "server";
+    }).catch(error => {
+      lastError = error;
+      if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + error.message + ". The changes are retained in this page’s working copy; retry the save without refreshing.", "warn");
+      throw error;
+    });
+    pending = task.catch(error => { lastError = error; });
+    return task;
+  }
+
   async function flush() {
     await pending;
     if (mode === "server" && dirtyKeys.size) {
@@ -657,6 +884,33 @@
     applyRemoteState(remote, seasonYear);
     return result;
   }
+  async function getSeasonAthletes(year) {
+    const target = Number(year);
+    if (!Number.isInteger(target)) throw new Error("Choose a valid source season.");
+    const url = yearUrl("/api/seasons/athletes", target);
+    const body = await fetchJson(url, { credentials: "same-origin" }, "Could not load source-season athletes");
+    if (!Array.isArray(body.athletes)) throw new Error("The source season returned an invalid athlete list.");
+    return body;
+  }
+  async function copySingleAthlete(sourceYear, destinationYear, athlete) {
+    await flush();
+    if (!athlete || !Number.isInteger(Number(athlete.index))) throw new Error("Choose one athlete to copy.");
+    const response = await fetch("/api/seasons/copy-athlete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceYear: Number(sourceYear),
+        destinationYear: Number(destinationYear),
+        sourceAthleteIndex: Number(athlete.index),
+        expectedId: athlete.id || "",
+        expectedName: athlete.name || "",
+        expectedPrimarySeries: athlete.primarySeries || ""
+      }),
+      credentials: "same-origin",
+      cache: "no-store"
+    });
+    return readJson(response, "Single-athlete season copy failed");
+  }
   async function copySeason(sourceYear, destinationYear, parts, filters = {}) {
     await flush();
     const res = await fetch("/api/seasons/copy", {
@@ -693,10 +947,14 @@
       return setStatus(text, state, ticket);
     },
     write: storageWrite,
+    writeMany: storageWriteMany,
+    writeEntities: storageWriteEntities,
+    writeScoreGroup: storageWriteScoreGroup,
+    writeScoreRecords: storageWriteScoreRecords,
     read: storageRead,
     writeLarge: storageWriteLarge,
     flush, refreshFromServer, loadServerState, loadKey, exportState, replaceState, clearAll,
-    commissionerLogin, commissionerSession, commissionerLogout, getSeasonMeta, setSeasonYear, archiveSeason, copySeason, reconnect,
+    commissionerLogin, commissionerSession, commissionerLogout, getSeasonMeta, setSeasonYear, archiveSeason, copySeason, getSeasonAthletes, copySingleAthlete, reconnect,
     keys: KEYS.slice()
   };
 
@@ -810,7 +1068,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-mxon-champion-history-snapshot-20261211c";
+    script.src = "app.js?v=kf-commissioner-2026-edit-speed-20261211c";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }
