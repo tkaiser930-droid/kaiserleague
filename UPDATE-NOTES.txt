@@ -1,3 +1,13 @@
+MXON reigning-champion history / result plate fix (2026-12-11)
+
+- Scoring snapshots now normalize MXON champion status values from booleans, numeric 1, and legacy string values, ensuring the saved `riderMXONChampionAtScoring` field is populated reliably for MXON-primary and MXON-secondary athletes.
+- Athlete history, full race results, and Commissioner historical views now read the same saved scoring-time MXON champion status; explicit false remains authoritative so current title status is not applied retroactively.
+- Commissioner historical summaries include the MXON champion flag when selecting the scoring-time plate snapshot.
+- Removed the white outer border and outline from flag-based MXON plates while retaining the full flag background and gold champion number.
+- Added round-trip tests for primary and secondary MXON class scoring, legacy status representations, false snapshot preservation, API output, and border removal.
+
+Build ID: kf-mxon-champion-history-snapshot-20261211c
+
 Commissioner result-save speed improvements (2026-12-09)
 
 - Per-season files are now stored as gzip-compressed JSON at league-data/seasons/YYYY.json.gz. Existing plain league-data/seasons/YYYY.json files remain readable as a backward-compatible migration source and are not deleted.
@@ -6,7 +16,7 @@ Commissioner result-save speed improvements (2026-12-09)
 - GitHub reads transparently decode both historical plain JSON and compressed season files. Data & Backup status checks also fall back to an existing plain JSON season file until it has been saved in the compressed format.
 - Added integration coverage for compressed-file round trips, cached-SHA single-write saves, no pre-save season download, gzip request bodies, historical season compatibility, and the complete regression suite. Full npm run check passes; the optional MotoGP PDF integration test remains skipped locally when pdfjs-dist is not installed.
 
-Build ID: kf-mxon-athlete-history-flag-plates-20261211b
+Build ID: kf-mxon-champion-history-snapshot-20261211c
 
 Performance optimization for large season files (2026-12-08)
 

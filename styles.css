@@ -488,7 +488,7 @@ body[data-page="home"] #topUndraftedAthletes {
 
 /* Every MXON plate is country-flag based, including MXON champions. The flag
    fills the complete number plate; championship status changes only number ink. */
-.race-number-mxon-champion,.race-number-mxon-regular{position:relative;isolation:isolate;overflow:hidden;background:transparent!important;border:1px solid #ffffff88!important;box-shadow:0 1px 2px #0005!important;color:#fff!important;text-shadow:none!important;border-radius:3px!important}
+.race-number-mxon-champion,.race-number-mxon-regular{position:relative;isolation:isolate;overflow:hidden;background:transparent!important;border:0!important;outline:0!important;box-shadow:0 1px 2px #0005!important;color:#fff!important;text-shadow:none!important;border-radius:3px!important}
 .race-number-mxon-country-flag{position:absolute;inset:-2px;z-index:0;display:flex;align-items:center;justify-content:center;white-space:nowrap;font-family:'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif;font-size:32px;line-height:1;opacity:1;filter:saturate(1.08);transform:scale(1.12,1.06);pointer-events:none}
 .race-number-mxon-country-missing{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;background:repeating-linear-gradient(135deg,#d8d8d8 0 6px,#555 6px 12px);color:#111;font:900 18px/1 Arial,sans-serif}
 .race-number-mxon-regular-value,.race-number-mxon-champion-value{position:relative;z-index:1;color:#fff;font:700 21px/1 'Teko',Impact,'Arial Black',sans-serif;font-style:italic;-webkit-text-stroke:.9px #000;paint-order:stroke fill;text-shadow:0 1px 1px #000,0 0 3px #000}

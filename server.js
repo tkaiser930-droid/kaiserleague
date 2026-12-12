@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-mxon-athlete-history-flag-plates-20261211b";
+const BUILD_ID = "kf-mxon-champion-history-snapshot-20261211c";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -64,6 +64,10 @@ function safeRelativePath(value) {
 function validYear(value) {
   const year = Number(value);
   return Number.isInteger(year) && year >= MIN_SEASON_YEAR && year <= MAX_SEASON_YEAR;
+}
+function savedSnapshotFlag(value) {
+  if (value === true || value === 1) return true;
+  return typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase());
 }
 function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json.gz`; }
 function legacySeasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json`; }
@@ -637,7 +641,7 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
       riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
       riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true,
-      riderMXONChampionAtScoring: record.riderMXONChampionAtScoring === true,
+      riderMXONChampionAtScoring: savedSnapshotFlag(record.riderMXONChampionAtScoring ?? record.reigningMXONChampionAtScoring ?? record.reigningMXONChampion ?? record.mxonChampionAtScoring),
       teamName: record.teamName || "Unrostered / Free Agent", recordedAt: record.recordedAt || "", seasonYear: Number(year)
     };
   });
@@ -729,7 +733,7 @@ function buildPublicRaceResults(database, recordId, resultGroupId, year) {
       riderSMXChampionAtScoring: record.riderSMXChampionAtScoring === true,
       riderTripleCrownChampionAtScoring: record.riderTripleCrownChampionAtScoring === true,
       riderWorldChampionAtScoring: record.riderWorldChampionAtScoring === true,
-      riderMXONChampionAtScoring: record.riderMXONChampionAtScoring === true
+      riderMXONChampionAtScoring: savedSnapshotFlag(record.riderMXONChampionAtScoring ?? record.reigningMXONChampionAtScoring ?? record.reigningMXONChampion ?? record.mxonChampionAtScoring)
     };
   }).sort((a, b) => Number(a.place || 999) - Number(b.place || 999)
     || a.riderName.localeCompare(b.riderName, undefined, { sensitivity: "base" }));
