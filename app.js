@@ -680,7 +680,7 @@ function manufacturerBannerHTML(value,displayValue=value,kicker="MANUFACTURER",v
 function isMXONDivision(series){return ["MXON MXGP","MXON MX2","MXON Open"].some(value=>norm(value)===norm(series))}
 function plateCompetitionSeries(athlete={},requestedSeries=""){
  const explicit=clean(requestedSeries||athlete.scoringSeries||athlete.competitionSeries||"");
- if(explicit){const key=norm(explicit);if(key==="smx")return "SMX";if(key==="triplecrownseries"||key==="can")return "Triple Crown Series";if(key==="mxgp")return "MXGP";if(key==="mxon")return "MXON";if(key==="f1")return "F1";if(key==="motogp")return "MotoGP";}
+ if(explicit){const key=norm(explicit);if(key==="smx")return "SMX";if(key==="triplecrownseries"||key==="can")return "Triple Crown Series";if(key==="mxgp")return "MXGP";if(["mxon","mxonmxgp","mxonmx2","mxonopen"].includes(key))return "MXON";if(key==="f1")return "F1";if(key==="motogp")return "MotoGP";}
  const division=clean(cls(athlete)).toUpperCase();
  if(isMXONDivision(division))return "MXON";
  if(["CAN 250","CAN 450"].includes(division))return "Triple Crown Series";
@@ -691,17 +691,26 @@ function plateCompetitionSeries(athlete={},requestedSeries=""){
 }
 function mxonPlateDivision(athlete={},requestedSeries=""){
  const competition=plateCompetitionSeries(athlete,requestedSeries);
- // The scoring competition takes precedence over a rider's permanent primary
- // class. A rider with MXON as a primary affiliation still gets the normal
- // plate when the result being rendered belongs to MXGP, SMX, or another series.
+ // The scored competition takes precedence over a rider's permanent primary
+ // class. In historical MXON records the event division can be stored as the
+ // generic "MXON" label while the rider's actual class is in riderClass or
+ // their saved MXON affiliations. Inspect every available per-result source.
  if(competition&&competition!=="MXON")return "";
- const candidates=[cls(athlete),athlete?.division,athlete?.riderClass,athlete?.athleteClass].map(clean).filter(Boolean);
- const direct=candidates.find(isMXONDivision);
+ const affiliationValues=[
+  cls(athlete),athlete?.division,athlete?.riderClass,athlete?.athleteClass,
+  requestedSeries,athlete?.scoringSeries,athlete?.competitionSeries,
+  ...(Array.isArray(athlete?.riderSecondarySeries)?athlete.riderSecondarySeries:[]),
+  ...(Array.isArray(athlete?.secondarySeries)?athlete.secondarySeries:[])
+ ].map(clean).filter(Boolean);
+ const direct=affiliationValues.find(isMXONDivision);
  if(direct)return ({mxonmxgp:"MXON MXGP",mxonmx2:"MXON MX2",mxonopen:"MXON Open"})[norm(direct)]||direct;
  if(competition!=="MXON")return "";
  const aliases={mxgp:"MXON MXGP",mxonmxgp:"MXON MXGP",mx2:"MXON MX2",mxonmx2:"MXON MX2",open:"MXON Open",mxonopen:"MXON Open"};
- for(const candidate of candidates){const mapped=aliases[norm(candidate)];if(mapped)return mapped}
- return "";
+ for(const candidate of affiliationValues){const mapped=aliases[norm(candidate)];if(mapped)return mapped}
+ // Some combined MXON race records only retain the competition label and not
+ // the class for each rider. The flag background is common to every MXON class,
+ // so still render the country-flag plate rather than falling back to class colors.
+ return "MXON";
 }
 function numberPlateColors(manufacturer,athlete={},requestedSeries=""){
  const mxonDivision=mxonPlateDivision(athlete,requestedSeries),division=clean(mxonDivision||cls(athlete)).toUpperCase(),competition=plateCompetitionSeries(athlete,requestedSeries);
@@ -751,12 +760,20 @@ function numberHTML(value,manufacturer,athlete={}){
  return `<span class="race-number" style="--number-color:${colors[0]};--number-ink:${colors[1]}" aria-label="Racing number ${esc(n)}">${esc(n)}</span>`
 }
 function athletePlateSnapshotFromRecord(athlete,record){
- const scoringSeries=record?.series||athlete?.scoringSeries||"",recordDivision=record?.division||record?.riderClass||record?.athleteClass||cls(athlete),mxonDivision=mxonPlateDivision({class:recordDivision,primarySeries:recordDivision,division:recordDivision,scoringSeries},scoringSeries);
- const plateDivision=mxonDivision||recordDivision||cls(athlete);
+ const eventText=clean([record?.event,record?.eventType,record?.scheduledEventSeries].filter(Boolean).join(" "));
+ const explicitSeries=record?.series||record?.scoringSeries||athlete?.scoringSeries||"";
+ const inferredMXON=!explicitSeries&&(norm(record?.eventType)==="mxon"||norm(record?.competitionSeries)==="mxon"||/motocross\s+of\s+the\s+nations|\bmxon\b/i.test(eventText));
+ const scoringSeries=explicitSeries||(inferredMXON?"MXON":""),recordDivision=record?.division||record?.riderClass||record?.athleteClass||cls(athlete);
+ const savedAffiliations=Array.isArray(record?.riderSecondarySeries)?record.riderSecondarySeries:(Array.isArray(athlete?.secondarySeries)?athlete.secondarySeries:[]);
+ const scoringContext={...athlete,class:recordDivision,primarySeries:recordDivision,division:record?.division||"",riderClass:record?.riderClass||"",athleteClass:record?.athleteClass||"",riderSecondarySeries:savedAffiliations,secondarySeries:savedAffiliations,scoringSeries};
+ const mxonDivision=mxonPlateDivision(scoringContext,scoringSeries),plateDivision=mxonDivision||recordDivision||cls(athlete);
  return {...athlete,
   primarySeries:plateDivision,
   class:plateDivision,
+  division:record?.division||recordDivision,
+  riderClass:record?.riderClass||recordDivision,
   scoringSeries,
+  competitionSeries:scoringSeries,
   raceTeam:record?.riderRaceTeam||athlete?.raceTeam||"",
   manufacturer:record?.manufacturer||athlete?.manufacturer||"",
   nationality:normalizeNationality(record?.nationality||record?.riderNationality||athlete?.nationality||athlete?.riderNationality||KNOWN_NATIONALITY[norm(record?.riderName||record?.athleteName||athlete?.name)]||""),
@@ -2849,7 +2866,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-mxon-flag-based-plates-20261211a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-mxon-athlete-history-flag-plates-20261211b")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

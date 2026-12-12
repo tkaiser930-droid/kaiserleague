@@ -147,6 +147,28 @@ assert.match(directShortMxgp, /race-number-mxon-country-flag[^>]*aria-hidden="tr
 const legacyShortMxgp = context.__test.athletePlateSnapshotFromRecord({ class: "450", nationality: "GB" }, { series: "MXON", division: "MXGP", riderClass: "450", nationality: "NZ", riderNumber: "5", riderMXONChampionAtScoring: false, riderNumberPlateBackgroundAtScoring: "#FFFFFF", riderNumberPlateInkAtScoring: "#000000" });
 assert.equal(legacyShortMxgp.class, "MXON MXGP", "legacy MXON records with a short MXGP division are normalized to the MXON plate class");
 assert.match(context.__test.numberHTML("5", "KTM", legacyShortMxgp), /race-number-mxon-country-flag[^>]*aria-hidden="true">🇳🇿/, "legacy MXON records render country-flag plates even when division is stored as MXGP");
+const genericMxOnHistory = context.__test.athletePlateSnapshotFromRecord(
+  { class: "450", primarySeries: "450", secondarySeries: ["MXON MXGP"], nationality: "GB" },
+  { series: "MXON", division: "MXON", riderClass: "450", riderSecondarySeries: ["MXON MXGP"], nationality: "NZ", riderNumber: "5" }
+);
+assert.equal(genericMxOnHistory.class, "MXON MXGP", "athlete history resolves a generic MXON event division from the scored rider affiliation");
+assert.match(context.__test.numberHTML("5", "KTM", genericMxOnHistory), /race-number-mxon-country-flag[^>]*aria-hidden="true">🇳🇿/, "generic MXON history rows use the nationality flag instead of the saved solid plate color");
+const genericMxOnHistoryClass = context.__test.athletePlateSnapshotFromRecord(
+  { class: "MXON MX2", nationality: "GB" },
+  { series: "MXON", division: "MXON", riderClass: "MXON MX2", nationality: "NZ", riderNumber: "84", riderNumberPlateBackgroundAtScoring: "#000000", riderNumberPlateInkAtScoring: "#FFFFFF" }
+);
+assert.equal(genericMxOnHistoryClass.class, "MXON MX2", "the per-rider MXON class wins over the generic competition division");
+assert.match(context.__test.numberHTML("84", "KTM", genericMxOnHistoryClass), /race-number-mxon-country-flag[^>]*aria-hidden="true">🇳🇿/, "MXON MX2 history entries use the country flag behind the number");
+const eventInferredMxOnHistory = context.__test.athletePlateSnapshotFromRecord(
+  { class: "450", nationality: "GB" },
+  { division: "MXON", riderClass: "450", eventType: "MXON", event: "Motocross of Nations", nationality: "NZ", riderNumber: "5" }
+);
+assert.match(context.__test.numberHTML("5", "KTM", eventInferredMxOnHistory), /race-number-mxon-country-flag[^>]*aria-hidden="true">🇳🇿/, "legacy athlete history infers MXON plate treatment from MXON event metadata when the series field is missing");
+const fullSeriesMxOnHistory = context.__test.athletePlateSnapshotFromRecord(
+  { class: "MXGP", nationality: "GB" },
+  { series: "MXON MXGP", division: "MXGP", nationality: "NZ", riderNumber: "5" }
+);
+assert.match(context.__test.numberHTML("5", "KTM", fullSeriesMxOnHistory), /race-number-mxon-country-flag[^>]*aria-hidden="true">🇳🇿/, "full MXON division labels stored in the series field are recognized in athlete history");
 const shortMx2Scoring = context.__test.athletePlateScoringSnapshot({ class: "MX2", manufacturer: "KTM", nationality: "NZ", reigningMXONChampion: true }, "MX2", "MXON");
 assert.equal(shortMx2Scoring.riderMXONChampionAtScoring, true, "MXON championship status is correctly snapshotted when the scoring division is the short MX2 label");
 
@@ -155,6 +177,7 @@ for (const key of ["riderPointsLeaderAtScoring", "riderSMXChampionAtScoring", "r
   assert.ok(server.includes(`${key}: record.${key} === true`), `public history API exposes ${key}`);
 }
 assert.match(server, /nationality: record\.nationality \|\| athlete\?\.nationality \|\| ""/, "public race results expose the saved nationality and use the master athlete as a legacy fallback");
+assert.match(server, /riderSecondarySeries: Array\.isArray\(record\.riderSecondarySeries\)/, "public athlete history and race-detail responses preserve per-result secondary affiliations for generic MXON divisions");
 for (const key of ["riderNumberPlateBackgroundAtScoring", "riderNumberPlateInkAtScoring"]) {
   assert.ok(server.includes(`${key}: record.${key} || ""`), `public history API exposes ${key}`);
 }
