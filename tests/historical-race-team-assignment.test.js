@@ -108,6 +108,7 @@ for (const index of [0, 1]) {
 
 for (const id of [
   "historicalRaceTeamTool", "historicalRaceTeamAthlete", "historicalRaceTeamName",
+  "historicalRaceTeamRemove",
   "historicalRaceTeamEvents", "historicalRaceManufacturer", "historicalRaceManufacturerOptions", "historicalRaceNumber",
   "historicalRaceTeamSelectAll", "historicalRaceTeamClearSelection",
   "historicalRaceTeamApply", "historicalRaceTeamMessage"
@@ -116,10 +117,13 @@ for (const id of [
 assert.match(app, /if\(year>=active\).*Event-specific corrections are available only in archived seasons/s, "the correction action is restricted to archived years");
 assert.match(app, /renderHistoricalRaceTeamTool\(records\)/, "the historical correction controls render from the selected archive scoring ledger");
 assert.match(app, /await persistHistoricalScoreCorrections\(preview\.records,preview\.changedRecords\)/, "historical team corrections save only changed rows through the GitHub patch endpoint");
-assert.match(app, /if\(teamChanged\)updated\.riderRaceTeam=requestedRaceTeam/, "the correction writes race-team attribution only when requested");
+assert.match(app, /const clearRaceTeam=removeRaceTeam===true/, "the correction supports an explicit race-team removal action");
+assert.match(app, /updated\.riderRaceTeam=clearRaceTeam\?"":requestedRaceTeam/, "the correction can clear race-team attribution without changing other fields");
+assert.match(app, /removeRaceTeam\?"REMOVE existing attribution"/, "the confirmation clearly identifies race-team removal");
 assert.match(app, /if\(manufacturerChanged\)updated\.manufacturer=requestedManufacturer/, "the correction writes manufacturer attribution only when requested");
 assert.match(app, /if\(numberChanged\)updated\.riderNumber=requestedRiderNumber/, "the correction writes rider number only when requested");
 assert.match(html, /Leave blank to keep current race team/, "blank race-team input explicitly means no change");
+assert.match(html, /Remove the existing race-team attribution from the selected events/, "the archive correction exposes an explicit race-team removal checkbox");
 assert.match(html, /Leave blank to keep current manufacturer/, "blank manufacturer input explicitly means no change");
 assert.match(html, /Leave blank to keep current number/, "blank rider-number input explicitly means no change");
 assert.match(app, /Existing number-plate background, ink, and team\/manufacturer color snapshots will remain unchanged/s, "attribution-only changes preserve existing plate and branding snapshots");
@@ -151,6 +155,58 @@ const raceTeamOnly = context.__test(
 );
 assert.equal(raceTeamOnly.records[0].riderRaceTeam, "New Team", "race-team-only correction works");
 assert.equal(raceTeamOnly.records[0].manufacturer, records[0].manufacturer, "blank manufacturer input preserves the current manufacturer");
+
+const removedRaceTeam = context.__test(
+  records,
+  record => record.riderId === "r1",
+  record => record.eventKey === "event-1",
+  "",
+  "",
+  record => record.eventKey,
+  "",
+  {},
+  true
+);
+assert.equal(removedRaceTeam.updatedRecords, 2, "explicit removal clears all selected scored sessions for the athlete");
+assert.equal(removedRaceTeam.records[0].riderRaceTeam, "", "race-team removal stores an empty attribution");
+assert.equal(removedRaceTeam.records[1].riderRaceTeam, "", "race-team removal clears each selected session");
+assert.equal(removedRaceTeam.records[2], records[2], "race-team removal leaves unselected events unchanged");
+assert.equal(removedRaceTeam.records[3], records[3], "race-team removal leaves other athletes unchanged");
+for (const index of [0, 1]) {
+  for (const key of Object.keys(records[index])) {
+    if (key === "riderRaceTeam") continue;
+    assert.deepEqual(removedRaceTeam.records[index][key], records[index][key], `race-team removal preserves ${key}`);
+  }
+}
+
+const removedLegacyRaceTeam = context.__test(
+  [{ id: "legacy", riderId: "r1", raceTeam: "Legacy Team", points: 5, eventKey: "event-legacy" }],
+  record => record.riderId === "r1",
+  () => true,
+  "",
+  "",
+  record => record.eventKey,
+  "",
+  {},
+  true
+);
+assert.equal(removedLegacyRaceTeam.records[0].raceTeam, "", "removal also clears the legacy raceTeam alias to prevent fallback display");
+assert.equal(removedLegacyRaceTeam.records[0].riderRaceTeam, "", "legacy records gain an explicit empty riderRaceTeam value");
+
+const removedAndManufacturerUpdated = context.__test(
+  records,
+  record => record.riderId === "r1",
+  record => record.eventKey === "event-1",
+  "",
+  "Suzuki",
+  record => record.eventKey,
+  "",
+  {},
+  true
+);
+assert.equal(removedAndManufacturerUpdated.records[0].riderRaceTeam, "", "race-team removal can be combined with another correction");
+assert.equal(removedAndManufacturerUpdated.records[0].manufacturer, "Suzuki", "manufacturer correction still works alongside race-team removal");
+assert.equal(removedAndManufacturerUpdated.records[0].riderTeamColorAtScoring, records[0].riderTeamColorAtScoring, "race-team removal preserves saved team-color snapshots");
 
 const combinedWithNumber = context.__test(
   records,

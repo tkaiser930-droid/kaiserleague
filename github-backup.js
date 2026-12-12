@@ -66,6 +66,17 @@ function createGithubBackup(root) {
   };
   const encodedDataPath = value => resolvedDataPath(value).split("/").map(encodeURIComponent).join("/");
   const encodeRefPath = branch => encodeURIComponent(branch).replace(/%2F/gi, "/");
+  // Cache the repository's resolved branch so cross-season lookups do not
+  // repeat repository metadata and branch-ref requests for every saved year.
+  let resolvedBranchCache = null;
+  let resolvedBranchPromise = null;
+  let resolvedBranchCacheKey = "";
+  const RESOLVED_BRANCH_CACHE_MS = 5 * 60 * 1000;
+  function invalidateResolvedBranchCache() {
+    resolvedBranchCache = null;
+    resolvedBranchPromise = null;
+    resolvedBranchCacheKey = "";
+  }
 
   const API_MAX_ATTEMPTS = Math.max(1, Math.min(5, Number(process.env.GITHUB_API_MAX_ATTEMPTS || 4)));
   const API_TIMEOUT_MS = Math.max(5000, Math.min(60000, Number(process.env.GITHUB_API_TIMEOUT_MS || 20000)));
@@ -91,15 +102,18 @@ function createGithubBackup(root) {
   async function api(endpoint, options = {}) {
     const cfg = config();
     if (!cfg.token) throw new Error("GitHub token is not configured. Set GITHUB_TOKEN in the hosting service environment.");
+    const { timeoutMs, maxAttempts, ...fetchOptions } = options;
+    const attemptLimit = Math.max(1, Math.min(API_MAX_ATTEMPTS, Number(maxAttempts) || API_MAX_ATTEMPTS));
+    const requestTimeoutMs = Math.max(1000, Math.min(API_TIMEOUT_MS, Number(timeoutMs) || API_TIMEOUT_MS));
     let lastNetworkError = null;
-    for (let attempt = 1; attempt <= API_MAX_ATTEMPTS; attempt++) {
+    for (let attempt = 1; attempt <= attemptLimit; attempt++) {
       let response;
       try {
         const timeoutSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-          ? AbortSignal.timeout(API_TIMEOUT_MS) : undefined;
+          ? AbortSignal.timeout(requestTimeoutMs) : undefined;
         response = await fetch(`${API_ROOT}${endpoint}`, {
-          ...options,
-          signal: options.signal || timeoutSignal,
+          ...fetchOptions,
+          signal: fetchOptions.signal || timeoutSignal,
           headers: {
             "Accept": "application/vnd.github+json",
             "Authorization": `Bearer ${cfg.token}`,
@@ -110,7 +124,7 @@ function createGithubBackup(root) {
         });
       } catch (error) {
         lastNetworkError = error;
-        if (attempt < API_MAX_ATTEMPTS) {
+        if (attempt < attemptLimit) {
           await wait(Math.min(4000, 250 * (2 ** (attempt - 1))));
           continue;
         }
@@ -121,7 +135,7 @@ function createGithubBackup(root) {
       try { text = await response.text(); }
       catch (error) {
         lastNetworkError = error;
-        if (attempt < API_MAX_ATTEMPTS) {
+        if (attempt < attemptLimit) {
           await wait(Math.min(4000, 250 * (2 ** (attempt - 1))));
           continue;
         }
@@ -136,7 +150,7 @@ function createGithubBackup(root) {
         if (response.status === 403) err.message = `GitHub denied access (403). The token needs Contents: Read and write plus Metadata: Read access to ${cfg.repository}. ${err.message}`;
         if (response.status === 404) err.message = `GitHub could not find ${cfg.repository} or the requested branch/file. Verify GITHUB_REPOSITORY is exactly \"${cfg.repository}\" and that GITHUB_TOKEN has access to this repository. ${err.message}`;
         if (response.status === 409 && /empty/i.test(err.message)) err.message = `The GitHub repository ${cfg.repository} has no first commit yet. The backup service will create its initial commit automatically.`;
-        if (transientHttp(response) && attempt < API_MAX_ATTEMPTS) {
+        if (transientHttp(response) && attempt < attemptLimit) {
           await wait(retryDelay(response, attempt));
           continue;
         }
@@ -158,29 +172,46 @@ function createGithubBackup(root) {
     return values.length ? Math.max(...values) : 0;
   }
 
-  async function resolveBranch() {
+  async function resolveBranch(options = {}) {
     const cfg = config();
-    const repository = await api(repoApi(""));
-    const preferred = cfg.branchOverride || repository.default_branch || "main";
-    try {
-      const ref = await api(repoApi(`/git/ref/heads/${encodeRefPath(preferred)}`));
-      return { branch: preferred, branchExists: true, ref, defaultBranch: repository.default_branch || "" };
-    } catch (err) {
-      if (!isMissingRef(err)) throw err;
-      const fallback = repository.default_branch;
-      if (fallback && fallback !== preferred) {
-        try {
-          const ref = await api(repoApi(`/git/ref/heads/${encodeRefPath(fallback)}`));
-          console.warn(`Configured GitHub branch \"${preferred}\" was not found; using repository default branch \"${fallback}\".`);
-          return { branch: fallback, branchExists: true, ref, defaultBranch: fallback, usedDefaultFallback: true };
-        } catch (fallbackErr) {
-          if (!isMissingRef(fallbackErr)) throw fallbackErr;
+    const cacheKey = `${API_ROOT}|${cfg.repository}|${cfg.branchOverride}`;
+    if (resolvedBranchCacheKey !== cacheKey) invalidateResolvedBranchCache();
+    if (!options.refresh && resolvedBranchCache && resolvedBranchCache.key === cacheKey && resolvedBranchCache.expiresAt > Date.now()) {
+      return resolvedBranchCache.value;
+    }
+    if (!options.refresh && resolvedBranchPromise) return resolvedBranchPromise;
+    resolvedBranchCacheKey = cacheKey;
+    const task = (async () => {
+      const repository = await api(repoApi(""));
+      const preferred = cfg.branchOverride || repository.default_branch || "main";
+      try {
+        const ref = await api(repoApi(`/git/ref/heads/${encodeRefPath(preferred)}`));
+        return { branch: preferred, branchExists: true, ref, defaultBranch: repository.default_branch || "" };
+      } catch (err) {
+        if (!isMissingRef(err)) throw err;
+        const fallback = repository.default_branch;
+        if (fallback && fallback !== preferred) {
+          try {
+            const ref = await api(repoApi(`/git/ref/heads/${encodeRefPath(fallback)}`));
+            console.warn(`Configured GitHub branch "${preferred}" was not found; using repository default branch "${fallback}".`);
+            return { branch: fallback, branchExists: true, ref, defaultBranch: fallback, usedDefaultFallback: true };
+          } catch (fallbackErr) {
+            if (!isMissingRef(fallbackErr)) throw fallbackErr;
+          }
         }
+        return { branch: preferred, branchExists: false, ref: null, defaultBranch: fallback || "" };
       }
-      // A brand-new repository has no branch until its first commit is created.
-      return { branch: preferred, branchExists: false, ref: null, defaultBranch: fallback || "" };
+    })();
+    resolvedBranchPromise = task;
+    try {
+      const value = await task;
+      if (resolvedBranchCacheKey === cacheKey) resolvedBranchCache = { key: cacheKey, value, expiresAt: Date.now() + RESOLVED_BRANCH_CACHE_MS };
+      return value;
+    } finally {
+      if (resolvedBranchPromise === task) resolvedBranchPromise = null;
     }
   }
+
 
   async function listDirectory(dataPathOverride) {
     if (!configured()) return { configured: false, found: false, entries: [], branchExists: false };
@@ -208,7 +239,7 @@ function createGithubBackup(root) {
     };
   }
 
-  async function getJsonFile(dataPathOverride) {
+  async function getJsonFile(dataPathOverride, requestOptions = {}) {
     if (!configured()) return { configured: false, found: false, data: null, savedAt: 0, sha: null, commit: null, branchExists: false };
     const dataPath = resolvedDataPath(dataPathOverride);
     const branchInfo = await resolveBranch();
@@ -217,7 +248,7 @@ function createGithubBackup(root) {
     }
     let file;
     try {
-      file = await api(repoApi(`/contents/${encodedDataPath(dataPath)}?ref=${encodeURIComponent(branchInfo.branch)}`));
+      file = await api(repoApi(`/contents/${encodedDataPath(dataPath)}?ref=${encodeURIComponent(branchInfo.branch)}`), requestOptions);
     } catch (err) {
       if (err.status === 404) return { configured: true, found: false, data: null, savedAt: 0, sha: null, commit: null, path: dataPath, branch: branchInfo.branch, branchExists: true };
       throw err;
@@ -240,7 +271,7 @@ function createGithubBackup(root) {
     } else if (file.sha) {
       let blob;
       try {
-        blob = await api(repoApi(`/git/blobs/${encodeURIComponent(file.sha)}`));
+        blob = await api(repoApi(`/git/blobs/${encodeURIComponent(file.sha)}`), requestOptions);
       } catch (error) {
         const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
         throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and its blob could not be read: ${error.message}`);
@@ -293,8 +324,8 @@ function createGithubBackup(root) {
     };
   }
 
-  async function getLatestLeagueData(dataPathOverride) {
-    const result = await getJsonFile(dataPathOverride);
+  async function getLatestLeagueData(dataPathOverride, requestOptions = {}) {
+    const result = await getJsonFile(dataPathOverride, requestOptions);
     if (result.found && (!result.data.state || typeof result.data.state !== "object" || Array.isArray(result.data.state))) {
       throw new Error(`The GitHub league save at ${result.path} does not contain a valid state object.`);
     }
@@ -388,6 +419,7 @@ function createGithubBackup(root) {
     }
     if (!current.branchExists) {
       const commit = await createFirstCommit(contentBytes, commitMessage, current.branch || cfg.branchOverride || "main", dataPath);
+      invalidateResolvedBranchCache();
       return {
         ok: true, changed: true, initialCommit: true, savedAt: savedAtMs(value), path: dataPath, branch: current.branch || cfg.branchOverride || "main",
         sha: commit.blobSha || "", compressed, storedBytes: contentBytes.length,

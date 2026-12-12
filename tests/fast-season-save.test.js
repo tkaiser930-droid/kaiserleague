@@ -49,13 +49,15 @@ function decodeJson(bytes) {
   let storedSha = "sha-initial";
   let commitCount = 0;
   let fileReads = 0;
+  let branchMetadataReads = 0;
+  let branchRefReads = 0;
   let fileWrites = 0;
   let uploadedBytes = 0;
   const fakeGithub = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const method = req.method.toUpperCase();
-    if (url.pathname === REPO && method === "GET") return response(res, 200, { default_branch: "main" });
-    if (url.pathname === `${REPO}/git/ref/heads/main` && method === "GET") return response(res, 200, { ref: "refs/heads/main", object: { sha: `branch-${commitCount}` } });
+    if (url.pathname === REPO && method === "GET") { branchMetadataReads++; return response(res, 200, { default_branch: "main" }); }
+    if (url.pathname === `${REPO}/git/ref/heads/main` && method === "GET") { branchRefReads++; return response(res, 200, { ref: "refs/heads/main", object: { sha: `branch-${commitCount}` } }); }
     if (url.pathname === FILE_URL && method === "GET") {
       fileReads++;
       const text = zlib.gunzipSync(storedBytes).toString("utf8");
@@ -102,6 +104,8 @@ function decodeJson(bytes) {
     const github = createGithubBackup(path.resolve(__dirname, ".."));
     const loaded = await github.getLatestLeagueData(FILE_PATH);
     assert.equal(loaded.found, true);
+    assert.equal(branchMetadataReads, 1, "the GitHub default-branch metadata is resolved once and reused for subsequent season reads");
+    assert.equal(branchRefReads, 1, "the GitHub branch ref is resolved once and reused for subsequent season reads");
     assert.equal(loaded.data.state.kaiserFantasyScores.length, 18000, "the gzip season file reconstructs the complete score ledger");
     const plainBytes = Buffer.byteLength(JSON.stringify(season));
     assert.ok(storedBytes.length < plainBytes * 0.12, `gzip should substantially reduce a repeated-field season file (${storedBytes.length} vs ${plainBytes} bytes)`);
@@ -124,6 +128,8 @@ function decodeJson(bytes) {
 
     const verified = await github.getLatestLeagueData(FILE_PATH);
     assert.equal(verified.data.state.kaiserFantasyScores[0].points, 99, "compressed writes round-trip to the exact saved score value");
+    assert.equal(branchMetadataReads, 1, "repeated file reads do not repeat the repository metadata request");
+    assert.equal(branchRefReads, 1, "repeated file reads do not repeat the branch-ref request");
     console.log(`Fast season-save tests passed: ${plainBytes.toLocaleString()} JSON bytes compressed to ${storedBytes.length.toLocaleString()} bytes; warmed save performed one GitHub write and no pre-save file download.`);
   } finally {
     await new Promise(resolve => fakeGithub.close(resolve));

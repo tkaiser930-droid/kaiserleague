@@ -31,8 +31,19 @@ assert(html.includes("Current Points Leader checkbox") && html.includes("only wh
 assert(app.includes("const selectedRows=officialImportRows.map") && app.includes("for(const {row,index,analysis:plannedAnalysis} of selectedRows)"), "only selected eligible riders are created or updated");
 assert(html.includes("Eligible create/update rows start selected") && html.includes("Apply Rider Data to Selected Athletes") && html.includes("automatically added from that profile"), "commissioner UI explains one-click automatic profile restoration through the batch workflow");
 assert(app.includes("function batchSeasonImportScope()"), "batch changes are tied to the exact season and scoring scope used for the imported results");
-assert(app.includes("const requestedBatchScope=batchSeasonImportScope()") && app.includes("batchSeasonScopeSnapshot=requestedBatchScope"), "the batch scope is captured before and after all-season rider lookup");
+assert(app.includes("requestedOfficialScope=officialImportScope(),requestedBatchScope=batchSeasonImportScope()") && app.includes("batchSeasonScopeSnapshot=requestedBatchScope"), "the batch scope is captured before fetching and after all-season rider lookup");
 assert(app.includes("batchSeasonScopeSnapshot!==batchSeasonImportScope()"), "team research and athlete changes are blocked if the year, series, class, event, round or session changes after preview");
+const batchRenderStart = app.indexOf("function renderBatchSeasonResultsTools()");
+const batchRenderEnd = app.indexOf("async function researchMissingBatchRaceTeams()", batchRenderStart);
+const batchRenderSource = app.slice(batchRenderStart, batchRenderEnd);
+assert(batchRenderSource.includes('const pending=analyses.filter(item=>item.state==="pending").length;'), "batch import calculates pending edited-name lookups before using the pending count");
+assert(batchRenderSource.indexOf("const pending=") >= 0 && batchRenderSource.indexOf("const pending=") < batchRenderSource.indexOf("pending>0"), "pending count is defined before Apply button state is rendered");
+const previewStart = app.indexOf("async function previewOfficialResults()");
+const previewEnd = app.indexOf("function shouldAutoSelectFastestQualifier", previewStart);
+const previewSource = app.slice(previewStart, previewEnd);
+assert(previewSource.indexOf("const requestedOfficialScope=officialImportScope(),requestedBatchScope=batchSeasonImportScope()") < previewSource.indexOf('fetch("/api/results/preview"'), "official and batch scope snapshots are captured before the network request starts");
+assert(previewSource.includes("requestedOfficialScope!==officialImportScope()||requestedBatchScope!==batchSeasonImportScope()"), "a preview is rejected only when the selection truly changes while fetching");
+assert(previewSource.includes("if(requestedBatchScope!==batchSeasonImportScope())throw historyError;"), "a changed season or scoring context cannot be swallowed as an ordinary historical-lookup warning");
 assert(app.includes("changed.set(oldId,updated)"), "updates are collected by stable athlete ID");
 assert(app.includes("changed.get(id(rider))"), "batch changes propagate to team-roster copies");
 assert(app.includes("row.number=number"), "confirmed batch plate changes flow back into the result matcher");
@@ -233,8 +244,15 @@ assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "chan
 scopeContext.scope = { ...scopeContext.scope, division: "250" };
 scopeContext.selectedSeasonYear = 2026;
 assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "changing the selected season invalidates the batch preview snapshot");
+scopeContext.selectedSeasonYear = 2027;
+scopeContext.scope = { ...scopeContext.scope, event: "Daytona" };
+assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "changing the selected event invalidates the batch preview snapshot");
+scopeContext.scope = { ...scopeContext.scope, event: "Anaheim 1", round: "2" };
+assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "changing the selected round invalidates the batch preview snapshot");
+scopeContext.scope = { ...scopeContext.scope, round: "1", scoringPhase: "Moto 2" };
+assert.notEqual(scopeContext.batchSeasonImportScope(), originalBatchScope, "changing the selected scoring segment invalidates the batch preview snapshot");
 
-const recheckStart = app.indexOf("async function recheckBatchHistoricalAthleteName(");
+const recheckStart = app.indexOf("function batchHistoricalLookupSignal()");
 const recheckEnd = app.indexOf("function renderBatchSeasonResultsTools(", recheckStart);
 const recheckSource = app.slice(recheckStart, recheckEnd);
 const recheckRequests = [];
@@ -252,7 +270,9 @@ const recheckContext = {
     return { ok: true, json: async () => ({ results: [{ index: 0, found: true, sourceYear: 2026, athlete: { name: "Changed Rider", number: "77", primarySeries: "250" } }] }) };
   }
 };
-vm.runInNewContext(`${recheckSource}; globalThis.recheck=recheckBatchHistoricalAthleteName;`, recheckContext);
+vm.runInNewContext(`${recheckSource}; globalThis.recheck=recheckBatchHistoricalAthleteName; globalThis.lookupFailure=batchHistoricalLookupFailure;`, recheckContext);
+assert.match(recheckContext.lookupFailure({ name: "TimeoutError" }), /exceeded 25 seconds/i, "a hung all-season lookup produces a clear retry message instead of leaving the row pending forever");
+assert.match(app, /data-batch-lookup-retry/, "failed historical name checks expose a manual retry control in the affected batch row");
 (async () => {
   const editedRow = {
     name: "Old Imported Name", batchName: "Changed Rider", batchNumber: "77",
