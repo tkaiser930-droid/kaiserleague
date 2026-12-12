@@ -20,6 +20,16 @@ const context = {
   eventRoom: value => String(value ?? "").trim(),
   plateCompetitionSeries: (_athlete, requested) => String(requested ?? "").trim(),
   isMXONDivision: value => ["MXON MXGP", "MXON MX2", "MXON Open"].includes(String(value ?? "").trim()),
+  mxonPlateDivision: (athlete, requested = "") => {
+    const competition = String(requested || athlete?.scoringSeries || "").trim();
+    if (competition && competition !== "MXON") return "";
+    const candidates = [athlete?.class, athlete?.primarySeries, athlete?.division, athlete?.riderClass].map(value => String(value ?? "").trim());
+    const full = candidates.find(value => ["MXON MXGP", "MXON MX2", "MXON Open"].includes(value));
+    if (full) return full;
+    if (competition !== "MXON") return "";
+    const aliases = { MXGP: "MXON MXGP", MX2: "MXON MX2", Open: "MXON Open" };
+    return candidates.map(value => aliases[value]).find(Boolean) || "";
+  },
   numberPlateColors: (_manufacturer, athlete, competition) => {
     const division = String(athlete.class || "");
     if (["MXON MXGP", "MXON MX2", "MXON Open"].includes(division)) {
@@ -189,7 +199,15 @@ assert.equal(plateCorrected.records[1].riderNumberPlateInkAtScoring, "#F2D16B", 
 assert.equal(plateCorrected.records[2].riderWorldChampionAtScoring, true, "World champion checkmark applies to MXGP");
 assert.equal(plateCorrected.records[2].riderNumberPlateBackgroundAtScoring, "#000000", "World champion checkbox regenerates black plate background");
 assert.equal(plateCorrected.records[3].riderMXONChampionAtScoring, true, "MXON champion checkmark applies to an MXON division");
-assert.equal(plateCorrected.records[3].riderNumberPlateBackgroundAtScoring, "#171717", "MXON champion checkbox regenerates the MXON champion plate background");
+assert.equal(plateCorrected.records[3].riderNumberPlateBackgroundAtScoring, "#171717", "MXON champion checkbox regenerates the MXON champion snapshot backing color");
+const shortDivisionMxon = context.__test(
+  [{ id: "mxon-short", riderId: "r1", series: "MXON", division: "MXGP", eventKey: "mxon-short-event", riderMXONChampionAtScoring: false, riderNumber: "5", manufacturer: "KTM" }],
+  record => record.riderId === "r1",
+  () => true,
+  "", "", record => record.eventKey, "",
+  { reigningMXONChampion: true }
+);
+assert.equal(shortDivisionMxon.records[0].riderMXONChampionAtScoring, true, "MXON champion correction recognizes legacy short-form MXGP divisions under the MXON competition");
 for (let index = 0; index < plateRecords.length; index++) {
   for (const key of ["points", "bonuses", "riderNumber", "riderTeamColorAtScoring", "riderTeamAccentAtScoring", "riderManufacturerColorAtScoring"]) {
     assert.deepEqual(plateCorrected.records[index][key], plateRecords[index][key], `${key} is preserved when correcting number-plate checkmarks`);

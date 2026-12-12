@@ -7,7 +7,7 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const bootstrap = fs.readFileSync(path.join(root, "bootstrap.js"), "utf8");
-const buildId = "kf-fast-github-season-save-20261209b";
+const buildId = "kf-mxon-flag-based-plates-20261211a";
 
 function section(source, start, end) {
   const a = source.indexOf(start);
