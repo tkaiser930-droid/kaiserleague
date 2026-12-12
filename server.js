@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-mxon-champion-history-snapshot-20261211c";
+const BUILD_ID = "kf-commissioner-2026-edit-speed-20261211c";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -41,6 +41,10 @@ let indexLoadPromise = null;
 const seasonCache = new Map();
 const seasonLoadPromises = new Map();
 const seasonRemoteVersions = new Map();
+const seasonBaseSavedAt = new Map();
+const seasonOverlayCache = new Map();
+const seasonOverlayLoadPromises = new Map();
+const seasonOverlayRemoteVersions = new Map();
 let githubOperationQueue = Promise.resolve();
 let githubAutoLastError = "";
 let githubIndexSaveFailed = false;
@@ -70,6 +74,7 @@ function savedSnapshotFlag(value) {
   return typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase());
 }
 function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json.gz`; }
+function seasonOverlayPath(year, kind = "state") { return `${SEASON_DIRECTORY}/${Number(year)}-${kind}-overrides.json.gz`; }
 function legacySeasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json`; }
 function emptyState() {
   return {
@@ -242,6 +247,366 @@ function rememberSeasonRemoteVersion(year, remote) {
     branch: remote.branch || "",
     branchExists: !!remote.branchExists
   });
+  seasonBaseSavedAt.set(Number(year), Number(remote.savedAt || 0));
+}
+
+function seasonOverlayKindForKey(key) {
+  return key === "kaiserFantasyScores" ? "scores" : "state";
+}
+function seasonOverlayCacheKey(year, kind) { return `${Number(year)}::${kind}`; }
+async function loadSeasonOverlay(year, kind = "state") {
+  const target = Number(year), cacheKey = seasonOverlayCacheKey(target, kind);
+  if (seasonOverlayCache.has(cacheKey)) return seasonOverlayCache.get(cacheKey);
+  if (seasonOverlayLoadPromises.has(cacheKey)) return seasonOverlayLoadPromises.get(cacheKey);
+  const task = (async () => {
+    const path = seasonOverlayPath(target, kind);
+    const remote = await githubBackup.getLatestLeagueData(path);
+    seasonOverlayRemoteVersions.set(path, {
+      path, sha: remote.path === path ? (remote.sha || "") : "",
+      branch: remote.branch || "", branchExists: !!remote.branchExists
+    });
+    const overlay = remote.found ? remote.data : {
+      version: 1, seasonYear: target, baseSavedAt: Number(seasonBaseSavedAt.get(target) || 0),
+      savedAt: 0, keyUpdatedAt: {}, state: {}, scoreUpserts: {}, scoreDeletes: []
+    };
+    if (!overlay.state || typeof overlay.state !== "object" || Array.isArray(overlay.state)) overlay.state = {};
+    if (!overlay.keyUpdatedAt || typeof overlay.keyUpdatedAt !== "object" || Array.isArray(overlay.keyUpdatedAt)) overlay.keyUpdatedAt = {};
+    if (!overlay.scoreUpserts || typeof overlay.scoreUpserts !== "object" || Array.isArray(overlay.scoreUpserts)) overlay.scoreUpserts = {};
+    if (!Array.isArray(overlay.scoreDeletes)) overlay.scoreDeletes = [];
+    if (!overlay.entityUpserts || typeof overlay.entityUpserts !== "object" || Array.isArray(overlay.entityUpserts)) overlay.entityUpserts = {};
+    if (!Array.isArray(overlay.entityDeletes)) overlay.entityDeletes = [];
+    seasonOverlayCache.set(cacheKey, overlay);
+    return overlay;
+  })();
+  seasonOverlayLoadPromises.set(cacheKey, task);
+  try { return await task; } finally { seasonOverlayLoadPromises.delete(cacheKey); }
+}
+async function applySeasonOverlays(year, database) {
+  const target = Number(year), baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+  const [stateOverlay, scoreOverlay] = await Promise.all([
+    loadSeasonOverlay(target, "state"), loadSeasonOverlay(target, "scores")
+  ]);
+  for (const [kind, overlay] of [["state", stateOverlay], ["scores", scoreOverlay]]) {
+    // Overlays apply only to the exact base snapshot they were created against.
+    // A full-season save advances baseSavedAt and makes old overlays inert without
+    // requiring destructive deletes or a multi-file GitHub transaction.
+    if (Number(overlay.baseSavedAt || 0) !== baseSavedAt) continue;
+    for (const [key, value] of Object.entries(overlay.state || {})) {
+      if (!KEYS.has(key)) continue;
+      const overlayStamp = Number(overlay.keyUpdatedAt?.[key] || 0);
+      if (overlayStamp > Number(database.keyUpdatedAt?.[key] || 0)) {
+        database.state[key] = value;
+        database.keyUpdatedAt[key] = overlayStamp;
+        database.savedAt = Math.max(Number(database.savedAt || 0), overlayStamp, Number(overlay.savedAt || 0));
+      }
+    }
+    if (kind === "state") {
+      const entityPatches = [
+        ...(Array.isArray(overlay.entityDeletes) ? overlay.entityDeletes.map(item => ({ ...item, deleted: true })) : []),
+        ...Object.values(overlay.entityUpserts || {}).map(item => ({ ...item, deleted: false }))
+      ];
+      const eligibleCollections = new Set(["kaiserFantasyAthletes", "kaiserFantasyTeams"].filter(key => Number(overlay.keyUpdatedAt?.[key] || 0) > Number(database.keyUpdatedAt?.[key] || 0)));
+      for (const patch of entityPatches) {
+        const key = patch?.key, entityId = String(patch?.id ?? "");
+        if (!eligibleCollections.has(key) || !entityId) continue;
+        const rows = Array.isArray(database.state[key]) ? database.state[key] : [];
+        const index = rows.findIndex(item => seasonEntityId(key, item) === entityId);
+        if (patch.deleted) {
+          if (index >= 0) rows.splice(index, 1);
+        } else if (patch.value && typeof patch.value === "object" && !Array.isArray(patch.value)) {
+          if (index >= 0) rows[index] = patch.value;
+          else rows.push(patch.value);
+        }
+        database.state[key] = rows;
+      }
+      for (const key of eligibleCollections) {
+        database.keyUpdatedAt[key] = Number(overlay.keyUpdatedAt[key] || 0);
+        database.savedAt = Math.max(Number(database.savedAt || 0), Number(overlay.keyUpdatedAt[key] || 0), Number(overlay.savedAt || 0));
+      }
+    }
+    if (kind === "scores" && Number(overlay.keyUpdatedAt?.kaiserFantasyScores || 0) > Number(database.keyUpdatedAt?.kaiserFantasyScores || 0)) {
+      const records = Array.isArray(database.state.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
+      const byKey = new Map(records.map((record, index) => [scoreOverlayRecordKey(record, index), record]));
+      for (const key of overlay.scoreDeletes || []) byKey.delete(String(key));
+      for (const [key, record] of Object.entries(overlay.scoreUpserts || {})) byKey.set(key, record);
+      database.state.kaiserFantasyScores = [...byKey.values()];
+      database.keyUpdatedAt.kaiserFantasyScores = Number(overlay.keyUpdatedAt.kaiserFantasyScores || 0);
+      database.savedAt = Math.max(Number(database.savedAt || 0), database.keyUpdatedAt.kaiserFantasyScores, Number(overlay.savedAt || 0));
+    }
+  }
+  return database;
+}
+function scoreOverlayRecordKey(record, index = 0) {
+  const id = String(record?.id || "").trim();
+  if (id) return `id:${id}`;
+  const parts = [record?.resultGroupId, record?.riderId || record?.riderName || record?.athleteName,
+    record?.series, record?.division || record?.riderClass, record?.scoringPhase, record?.event, record?.round, record?.place];
+  const identity = parts.map(value => String(value ?? "").trim()).join("|");
+  return `legacy:${identity || `row-${index}`}`;
+}
+function updateScoreOverlay(currentRecords, incomingRecords, overlay) {
+  const current = Array.isArray(currentRecords) ? currentRecords : [];
+  const incoming = Array.isArray(incomingRecords) ? incomingRecords : [];
+  const currentMap = new Map(current.map((record, index) => [scoreOverlayRecordKey(record, index), record]));
+  const incomingMap = new Map(incoming.map((record, index) => [scoreOverlayRecordKey(record, index), record]));
+  const upserts = { ...(overlay.scoreUpserts || {}) };
+  const deletes = new Set((overlay.scoreDeletes || []).map(String));
+  for (const [key] of currentMap) {
+    if (!incomingMap.has(key)) {
+      delete upserts[key];
+      deletes.add(key);
+    }
+  }
+  for (const [key, record] of incomingMap) {
+    const before = currentMap.get(key);
+    if (!before || JSON.stringify(before) !== JSON.stringify(record)) {
+      upserts[key] = record;
+      deletes.delete(key);
+    }
+  }
+  return { scoreUpserts: upserts, scoreDeletes: [...deletes] };
+}
+
+async function saveSeasonKeyBatch(year, database, values, stamp, message = "Kaiser Family Fantasy SMX: update season data") {
+  const target = Number(year), entries = Object.entries(values || {}).filter(([key]) => KEYS.has(key));
+  if (!entries.length) throw new Error("No valid season data keys were supplied.");
+  const applied = [], conflicts = [];
+  const accepted = [];
+  for (const [key, value] of entries) {
+    const currentStamp = Number(database.keyUpdatedAt?.[key] || 0);
+    if (Number(stamp) >= currentStamp) accepted.push([key, value, Math.max(Number(stamp) || Date.now(), currentStamp + 1)]);
+    else conflicts.push(key);
+  }
+  const groups = new Map();
+  for (const entry of accepted) {
+    const kind = seasonOverlayKindForKey(entry[0]);
+    if (!groups.has(kind)) groups.set(kind, []);
+    groups.get(kind).push(entry);
+  }
+  for (const [kind, group] of groups) {
+    const path = seasonOverlayPath(target, kind), cacheKey = seasonOverlayCacheKey(target, kind);
+    await queueGithubOperation(async () => {
+      const current = await loadSeasonOverlay(target, kind);
+      const baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+      const next = Number(current.baseSavedAt || 0) === baseSavedAt
+        ? { ...current, state: { ...(current.state || {}) }, keyUpdatedAt: { ...(current.keyUpdatedAt || {}) }, scoreUpserts: { ...(current.scoreUpserts || {}) }, scoreDeletes: [...(current.scoreDeletes || [])], entityUpserts: { ...(current.entityUpserts || {}) }, entityDeletes: [...(current.entityDeletes || [])] }
+        : { version: 1, seasonYear: target, baseSavedAt, savedAt: 0, state: {}, keyUpdatedAt: {}, scoreUpserts: {}, scoreDeletes: [], entityUpserts: {}, entityDeletes: [] };
+      for (const [key, value, keyStamp] of group) {
+        // A complete replacement of a category supersedes any older per-row patches for it.
+        for (const [token, patch] of Object.entries(next.entityUpserts || {})) if (patch?.key === key) delete next.entityUpserts[token];
+        next.entityDeletes = (next.entityDeletes || []).filter(patch => patch?.key !== key);
+        if (key === "kaiserFantasyScores") {
+          const delta = updateScoreOverlay(database.state[key], value, next);
+          next.scoreUpserts = delta.scoreUpserts;
+          next.scoreDeletes = delta.scoreDeletes;
+        } else next.state[key] = value;
+        next.keyUpdatedAt[key] = keyStamp;
+      }
+      next.baseSavedAt = baseSavedAt;
+      next.savedAt = Math.max(Date.now(), Number(next.savedAt || 0) + 1, Number(stamp) || 0);
+      const version = seasonOverlayRemoteVersions.get(path) || null;
+      const saved = await githubBackup.saveLeagueData(next, message, path, version);
+      seasonOverlayRemoteVersions.set(path, { path, sha: saved.sha || "", branch: saved.branch || version?.branch || "", branchExists: true });
+      seasonOverlayCache.set(cacheKey, next);
+      for (const [key, value, keyStamp] of group) {
+        database.state[key] = value;
+        database.keyUpdatedAt[key] = keyStamp;
+        applied.push(key);
+      }
+      database.savedAt = Math.max(Number(database.savedAt || 0), next.savedAt);
+    });
+  }
+  if (applied.length) {
+    seasonCache.set(target, database);
+    scoreSummaryCache.delete(target);
+    githubAutoLastError = "";
+    githubAutoLastAt = new Date().toISOString();
+    githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: `Saved ${applied.length} season data categor${applied.length === 1 ? "y" : "ies"} for ${target} using a compact update file.` };
+  }
+  return { appliedKeys: applied, conflicts, savedAt: database.savedAt };
+}
+
+function seasonEntityToken(key, id) { return `${key}::${String(id)}`; }
+function seasonEntityId(key, value) {
+  if (key !== "kaiserFantasyTeams") return String(value?.id ?? "");
+  const raw = String(value?.key ?? value?.id ?? "");
+  return raw || String(value?.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+async function saveSeasonEntityPatches(year, database, patches, stamp, message = "Kaiser Family Fantasy SMX: update individual season records") {
+  const target = Number(year), accepted = [], conflicts = [];
+  if (!Array.isArray(patches) || !patches.length || patches.length > 300) throw new Error("Choose between 1 and 300 individual athlete or team updates.");
+  for (const patch of patches) {
+    const key = String(patch?.key || ""), id = String(patch?.id ?? "");
+    if (!["kaiserFantasyAthletes", "kaiserFantasyTeams"].includes(key) || !id) throw new Error("An individual update has an invalid collection or record ID.");
+    const operation = patch.deleted === true ? "delete" : "upsert";
+    if (operation === "upsert") {
+      if (!patch.value || typeof patch.value !== "object" || Array.isArray(patch.value) || seasonEntityId(key, patch.value) !== id) {
+        throw new Error(`The ${key === "kaiserFantasyAthletes" ? "athlete" : "team"} update does not match its record ID.`);
+      }
+    }
+    const currentStamp = Number(database.keyUpdatedAt?.[key] || 0);
+    if (Number(stamp) < currentStamp) conflicts.push(key);
+    else accepted.push({ key, id, deleted: operation === "delete", value: patch.value });
+  }
+  if (!accepted.length) return { appliedKeys: [], conflicts: [...new Set(conflicts)], savedAt: database.savedAt };
+  const byKind = new Map();
+  for (const patch of accepted) {
+    if (!byKind.has("state")) byKind.set("state", []);
+    byKind.get("state").push(patch);
+  }
+  for (const [kind, group] of byKind) {
+    const path = seasonOverlayPath(target, kind), cacheKey = seasonOverlayCacheKey(target, kind);
+    await queueGithubOperation(async () => {
+      const current = await loadSeasonOverlay(target, kind);
+      const baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+      const next = Number(current.baseSavedAt || 0) === baseSavedAt
+        ? { ...current, state: { ...(current.state || {}) }, keyUpdatedAt: { ...(current.keyUpdatedAt || {}) }, scoreUpserts: { ...(current.scoreUpserts || {}) }, scoreDeletes: [...(current.scoreDeletes || [])], entityUpserts: { ...(current.entityUpserts || {}) }, entityDeletes: [...(current.entityDeletes || [])] }
+        : { version: 1, seasonYear: target, baseSavedAt, savedAt: 0, state: {}, keyUpdatedAt: {}, scoreUpserts: {}, scoreDeletes: [], entityUpserts: {}, entityDeletes: [] };
+      const deletes = new Map((next.entityDeletes || []).map(item => [seasonEntityToken(item.key, item.id), item]));
+      for (const patch of group) {
+        const token = seasonEntityToken(patch.key, patch.id);
+        if (patch.deleted) {
+          delete next.entityUpserts[token];
+          deletes.set(token, { key: patch.key, id: patch.id });
+        } else {
+          next.entityUpserts[token] = { key: patch.key, id: patch.id, value: patch.value };
+          deletes.delete(token);
+        }
+      }
+      next.entityDeletes = [...deletes.values()];
+      const keyStamp = Math.max(Number(stamp) || Date.now(), ...group.map(p => Number(database.keyUpdatedAt?.[p.key] || 0) + 1));
+      for (const key of new Set(group.map(p => p.key))) next.keyUpdatedAt[key] = keyStamp;
+      next.baseSavedAt = baseSavedAt;
+      next.savedAt = Math.max(Date.now(), Number(next.savedAt || 0) + 1, keyStamp);
+      const version = seasonOverlayRemoteVersions.get(path) || null;
+      const saved = await githubBackup.saveLeagueData(next, message, path, version);
+      seasonOverlayRemoteVersions.set(path, { path, sha: saved.sha || "", branch: saved.branch || version?.branch || "", branchExists: true });
+      seasonOverlayCache.set(cacheKey, next);
+      for (const patch of group) {
+        const rows = Array.isArray(database.state[patch.key]) ? database.state[patch.key] : [];
+        const index = rows.findIndex(item => seasonEntityId(patch.key, item) === patch.id);
+        if (patch.deleted) { if (index >= 0) rows.splice(index, 1); }
+        else if (index >= 0) rows[index] = patch.value;
+        else rows.push(patch.value);
+        database.state[patch.key] = rows;
+        database.keyUpdatedAt[patch.key] = keyStamp;
+      }
+      database.savedAt = Math.max(Number(database.savedAt || 0), next.savedAt);
+    });
+  }
+  seasonCache.set(target, database);
+  scoreSummaryCache.delete(target);
+  githubAutoLastError = "";
+  githubAutoLastAt = new Date().toISOString();
+  githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: `Saved ${accepted.length} individual athlete/team record update${accepted.length === 1 ? "" : "s"} for ${target}.` };
+  return { appliedKeys: [...new Set(accepted.map(p => p.key))], conflicts: [...new Set(conflicts)], savedAt: database.savedAt, updatedRecords: accepted.length };
+}
+function scoreGroupKeyForServer(record) {
+  if (record?.resultGroupId) return `id:${record.resultGroupId}`;
+  const canonicalSeries = value => String(value || "").trim() === "CAN" ? "Triple Crown Series" : String(value || "").trim();
+  const norm = value => String(value ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  return `legacy:${norm(canonicalSeries(record?.series))}|${norm(record?.division || record?.riderClass || "")}|${norm(record?.eventType || "")}|${norm(record?.scoringPhase || "")}|${norm(record?.event || "")}|${String(record?.round ?? "").trim()}`;
+}
+async function saveSeasonScoreGroup(year, database, replaceGroupKey, records, stamp, message = "Kaiser Family Fantasy SMX: save one scored event group") {
+  const target = Number(year), currentStamp = Number(database.keyUpdatedAt?.kaiserFantasyScores || 0);
+  if (!Array.isArray(records) || records.length > 100 || records.some(record => !record || typeof record !== "object" || Array.isArray(record))) throw new Error("The scored event update must contain between zero and 100 valid rider records.");
+  if (Number(stamp) < currentStamp) return { applied: false, conflicts: ["kaiserFantasyScores"], savedAt: database.savedAt };
+  const incomingGroup = records[0]?.resultGroupId ? `id:${records[0].resultGroupId}` : "";
+  if (!incomingGroup || records.some(record => `id:${record.resultGroupId}` !== incomingGroup)) throw new Error("All submitted results must belong to the same result group.");
+  if (replaceGroupKey && typeof replaceGroupKey !== "string") throw new Error("The result group being replaced is invalid.");
+  const currentRecords = Array.isArray(database.state.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
+  const replaceKey = String(replaceGroupKey || "");
+  const removed = replaceKey ? currentRecords.map((record, index) => ({ record, index })).filter(item => scoreGroupKeyForServer(item.record) === replaceKey) : [];
+  if (replaceKey && !removed.length && !records.length) throw new Error("The selected scored event was not found.");
+  const path = seasonOverlayPath(target, "scores"), cacheKey = seasonOverlayCacheKey(target, "scores");
+  await queueGithubOperation(async () => {
+    const current = await loadSeasonOverlay(target, "scores");
+    const baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+    const next = Number(current.baseSavedAt || 0) === baseSavedAt
+      ? { ...current, state: { ...(current.state || {}) }, keyUpdatedAt: { ...(current.keyUpdatedAt || {}) }, scoreUpserts: { ...(current.scoreUpserts || {}) }, scoreDeletes: [...(current.scoreDeletes || [])], entityUpserts: { ...(current.entityUpserts || {}) }, entityDeletes: [...(current.entityDeletes || [])] }
+      : { version: 1, seasonYear: target, baseSavedAt, savedAt: 0, state: {}, keyUpdatedAt: {}, scoreUpserts: {}, scoreDeletes: [], entityUpserts: {}, entityDeletes: [] };
+    const deletes = new Set((next.scoreDeletes || []).map(String));
+    for (const { record, index } of removed) {
+      const key = scoreOverlayRecordKey(record, index);
+      delete next.scoreUpserts[key];
+      deletes.add(key);
+    }
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index], key = scoreOverlayRecordKey(record, index);
+      next.scoreUpserts[key] = record;
+      deletes.delete(key);
+    }
+    next.scoreDeletes = [...deletes];
+    const keyStamp = Math.max(Number(stamp) || Date.now(), currentStamp + 1);
+    next.keyUpdatedAt.kaiserFantasyScores = keyStamp;
+    next.baseSavedAt = baseSavedAt;
+    next.savedAt = Math.max(Date.now(), Number(next.savedAt || 0) + 1, keyStamp);
+    const version = seasonOverlayRemoteVersions.get(path) || null;
+    const saved = await githubBackup.saveLeagueData(next, message, path, version);
+    seasonOverlayRemoteVersions.set(path, { path, sha: saved.sha || "", branch: saved.branch || version?.branch || "", branchExists: true });
+    seasonOverlayCache.set(cacheKey, next);
+    const retained = replaceKey ? currentRecords.filter(record => scoreGroupKeyForServer(record) !== replaceKey) : currentRecords.slice();
+    database.state.kaiserFantasyScores = [...retained, ...records];
+    database.keyUpdatedAt.kaiserFantasyScores = keyStamp;
+    database.savedAt = Math.max(Number(database.savedAt || 0), next.savedAt);
+  });
+  seasonCache.set(target, database);
+  scoreSummaryCache.delete(target);
+  githubAutoLastError = "";
+  githubAutoLastAt = new Date().toISOString();
+  githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: `Saved ${records.length} scoring record${records.length === 1 ? "" : "s"} for one ${target} event group.` };
+  return { applied: true, savedAt: database.savedAt, updatedRecords: records.length, replacedRecords: removed.length };
+}
+
+async function saveSeasonScoreRecords(year, database, records, stamp, message = "Kaiser Family Fantasy SMX: correct selected historical scoring records") {
+  const target = Number(year), currentStamp = Number(database.keyUpdatedAt?.kaiserFantasyScores || 0);
+  if (!Array.isArray(records) || !records.length || records.length > 5000 || records.some(record => !record || typeof record !== "object" || Array.isArray(record))) {
+    throw new Error("The historical correction must contain between 1 and 5,000 scoring records.");
+  }
+  if (Number(stamp) < currentStamp) return { applied: false, conflicts: ["kaiserFantasyScores"], savedAt: database.savedAt };
+  const currentRecords = Array.isArray(database.state.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
+  const currentIndexById = new Map(currentRecords.map((record, index) => [String(record?.id || ""), index]).filter(([id]) => id));
+  const updates = new Map();
+  for (const record of records) {
+    const id = String(record.id || ""), index = id ? currentIndexById.get(id) : currentRecords.findIndex((candidate, candidateIndex) => scoreOverlayRecordKey(candidate, candidateIndex) === scoreOverlayRecordKey(record, candidateIndex));
+    if (index === undefined || index < 0) throw new Error(`A historical scoring record could not be found (${id || record.riderName || "unknown rider"}). Refresh the archive before applying the correction.`);
+    const original = currentRecords[index];
+    if (id && String(original?.id || "") !== id) throw new Error("A historical scoring record changed while the correction was being prepared. Refresh and try again.");
+    const token = scoreOverlayRecordKey(original, index);
+    updates.set(token, { index, record });
+  }
+  const path = seasonOverlayPath(target, "scores"), cacheKey = seasonOverlayCacheKey(target, "scores");
+  await queueGithubOperation(async () => {
+    const current = await loadSeasonOverlay(target, "scores");
+    const baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
+    const next = Number(current.baseSavedAt || 0) === baseSavedAt
+      ? { ...current, state: { ...(current.state || {}) }, keyUpdatedAt: { ...(current.keyUpdatedAt || {}) }, scoreUpserts: { ...(current.scoreUpserts || {}) }, scoreDeletes: [...(current.scoreDeletes || [])], entityUpserts: { ...(current.entityUpserts || {}) }, entityDeletes: [...(current.entityDeletes || [])] }
+      : { version: 1, seasonYear: target, baseSavedAt, savedAt: 0, state: {}, keyUpdatedAt: {}, scoreUpserts: {}, scoreDeletes: [], entityUpserts: {}, entityDeletes: [] };
+    const deletes = new Set((next.scoreDeletes || []).map(String));
+    for (const [token, update] of updates) {
+      next.scoreUpserts[token] = update.record;
+      deletes.delete(token);
+      currentRecords[update.index] = update.record;
+    }
+    next.scoreDeletes = [...deletes];
+    const keyStamp = Math.max(Number(stamp) || Date.now(), currentStamp + 1);
+    next.keyUpdatedAt.kaiserFantasyScores = keyStamp;
+    next.baseSavedAt = baseSavedAt;
+    next.savedAt = Math.max(Date.now(), Number(next.savedAt || 0) + 1, keyStamp);
+    const version = seasonOverlayRemoteVersions.get(path) || null;
+    const saved = await githubBackup.saveLeagueData(next, message, path, version);
+    seasonOverlayRemoteVersions.set(path, { path, sha: saved.sha || "", branch: saved.branch || version?.branch || "", branchExists: true });
+    seasonOverlayCache.set(cacheKey, next);
+    database.state.kaiserFantasyScores = currentRecords;
+    database.keyUpdatedAt.kaiserFantasyScores = keyStamp;
+    database.savedAt = Math.max(Number(database.savedAt || 0), next.savedAt);
+  });
+  seasonCache.set(target, database);
+  scoreSummaryCache.delete(target);
+  githubAutoLastError = "";
+  githubAutoLastAt = new Date().toISOString();
+  githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: `Saved ${updates.size} targeted historical scoring correction${updates.size === 1 ? "" : "s"} for ${target}.` };
+  return { applied: true, savedAt: database.savedAt, updatedRecords: updates.size };
 }
 
 async function loadSeasonDatabase(year) {
@@ -263,12 +628,16 @@ async function loadSeasonDatabase(year) {
           seasonRemoteVersions.set(target, { path: seasonPath(target), sha: migratedSave.sha || "", branch: migratedSave.branch || seasonRemoteVersions.get(target)?.branch || "", branchExists: true });
           seasonIndex.seasons[String(target)] = { year: target, status: "current", archived: false, migratedFrom: legacyPath, updatedAt: new Date().toISOString() };
           await persistSeasonIndex(`Kaiser Family Fantasy SMX: register ${target} season file`);
+          seasonBaseSavedAt.set(target, Number(migrated.savedAt || 0));
+          await applySeasonOverlays(target, migrated);
           seasonCache.set(target, migrated);
           return migrated;
         }
       }
     }
     const database = remote.found ? normalizeDatabase(remote.data, target, remote.savedAt) : emptyDatabase(target);
+    if (!remote.found) seasonBaseSavedAt.set(target, Number(database.savedAt || 0));
+    await applySeasonOverlays(target, database);
     if (remote.found && !seasonIndex.seasons[String(target)]) {
       seasonIndex.seasons[String(target)] = { year: target, status: target < activeYear || database.archived ? "archived" : target === activeYear ? "current" : "workspace", archived: target < activeYear || !!database.archived, createdAt: new Date().toISOString() };
       await persistSeasonIndex(`Kaiser Family Fantasy SMX: register existing ${target} season file`);
@@ -282,7 +651,10 @@ async function loadSeasonDatabase(year) {
 async function saveSeasonDatabase(year, database, message = "Kaiser Family Fantasy SMX: season save") {
   const target = Number(year);
   if (!validYear(target)) throw new Error("Invalid season year.");
-  const normalized = normalizeDatabase({ ...database, savedAt: Math.max(Date.now(), Number(database.savedAt || 0) + 1) }, target);
+  const snapshotStamp = Math.max(Date.now(), Number(database.savedAt || 0) + 1, maxKeyTimestamp(database.keyUpdatedAt) + 1);
+  const normalized = normalizeDatabase({ ...database, savedAt: snapshotStamp }, target);
+  // A full-season snapshot contains every current key, including any previously
+  // applied overlays. Advancing its base timestamp retires those overlays safely.
   const wasIndexed = !!seasonIndex.seasons[String(target)];
   let result;
   try {
@@ -292,6 +664,7 @@ async function saveSeasonDatabase(year, database, message = "Kaiser Family Fanta
     githubAutoLastError = `GitHub save for season ${target} failed: ${error.message || "Unknown GitHub error"}`;
     throw error;
   }
+  seasonBaseSavedAt.set(target, snapshotStamp);
   seasonCache.set(target, normalized);
   scoreSummaryCache.delete(target);
   const entry = seasonIndex.seasons[String(target)] || { year: target, createdAt: new Date().toISOString() };
@@ -345,6 +718,8 @@ async function reloadSeasonFromGithub(year) {
   if (!remote.found) throw new Error(`No saved GitHub season file exists for ${target}.`);
   rememberSeasonRemoteVersion(target, remote);
   const database = normalizeDatabase(remote.data, target, remote.savedAt);
+  seasonBaseSavedAt.set(target, Number(remote.savedAt || database.savedAt || 0));
+  await applySeasonOverlays(target, database);
   seasonCache.set(target, database);
   scoreSummaryCache.delete(target);
   githubLastSync = { source: "GitHub", at: new Date().toISOString(), message: `Loaded season ${target} from GitHub.` };
@@ -893,6 +1268,98 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, archivedYear: year, currentYear: nextYear, path: seasonPath(nextYear), commit: nextSave.commit || null });
   }
 
+  if (url.pathname === "/api/seasons/athletes" && req.method === "GET") {
+    requireCommissioner(req);
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const database = await loadSeasonDatabase(year);
+    const athletes = Array.isArray(database.state.kaiserFantasyAthletes) ? database.state.kaiserFantasyAthletes : [];
+    return send(res, 200, {
+      year,
+      athletes: athletes.map((athlete, index) => ({
+        index,
+        id: String(athlete?.id || athlete?.riderId || ""),
+        name: String(athlete?.name || athlete?.riderName || ""),
+        number: String(athlete?.number || athlete?.racingNumber || ""),
+        primarySeries: String(athlete?.primarySeries || athlete?.class || athlete?.riderClass || ""),
+        secondarySeries: Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries.map(String) : [],
+        raceTeam: String(athlete?.raceTeam || ""),
+        manufacturer: String(athlete?.manufacturer || "")
+      }))
+    });
+  }
+
+  if (url.pathname === "/api/seasons/copy-athlete" && req.method === "POST") {
+    requireCommissioner(req);
+    await ensureGithubReady();
+    const body = await readBody(req);
+    const sourceYear = Number(body.sourceYear), destinationYear = Number(body.destinationYear);
+    const sourceAthleteIndex = Number(body.sourceAthleteIndex);
+    if (!validYear(sourceYear) || !validYear(destinationYear) || sourceYear === destinationYear) {
+      throw new Error("Choose two different valid seasons for the athlete copy.");
+    }
+    if (!Number.isInteger(sourceAthleteIndex) || sourceAthleteIndex < 0) throw new Error("Choose one athlete from the source season.");
+    const source = await loadSeasonDatabase(sourceYear);
+    const sourceAthletes = Array.isArray(source.state.kaiserFantasyAthletes) ? source.state.kaiserFantasyAthletes : [];
+    const sourceAthlete = sourceAthletes[sourceAthleteIndex];
+    if (!sourceAthlete) return send(res, 409, { error: "That source athlete is no longer available. Reload the source athlete list and try again." });
+    const expectedId = String(body.expectedId || "").trim();
+    const expectedName = String(body.expectedName || "").trim();
+    const expectedClass = String(body.expectedPrimarySeries || "").trim();
+    if ((expectedId && expectedId !== String(sourceAthlete.id || sourceAthlete.riderId || ""))
+      || (expectedName && normalizedName(expectedName) !== normalizedName(sourceAthlete.name || sourceAthlete.riderName || ""))
+      || (expectedClass && normalizedName(expectedClass) !== normalizedName(sourceAthlete.primarySeries || sourceAthlete.class || sourceAthlete.riderClass || ""))) {
+      return send(res, 409, { error: "The source athlete changed after the list was loaded. Reload the athlete list before copying." });
+    }
+    const destination = await loadSeasonDatabase(destinationYear);
+    const destinationAthletes = Array.isArray(destination.state.kaiserFantasyAthletes)
+      ? cloneJson(destination.state.kaiserFantasyAthletes) : [];
+    const existingIndex = destinationAthletes.findIndex(existing => sameRiderIdentity(existing, sourceAthlete));
+    const copiedAthlete = cloneJson(sourceAthlete);
+    const replacedExisting = existingIndex >= 0;
+    if (replacedExisting) destinationAthletes[existingIndex] = copiedAthlete;
+    else destinationAthletes.push(copiedAthlete);
+    destination.state.kaiserFantasyAthletes = destinationAthletes;
+
+    let updatedRosterCopies = 0;
+    const destinationTeams = Array.isArray(destination.state.kaiserFantasyTeams) ? destination.state.kaiserFantasyTeams : [];
+    destination.state.kaiserFantasyTeams = destinationTeams.map(team => ({
+      ...team,
+      roster: (Array.isArray(team.roster) ? team.roster : []).map(rosterAthlete => {
+        if (!sameRiderIdentity(rosterAthlete, sourceAthlete)) return rosterAthlete;
+        updatedRosterCopies++;
+        return cloneJson(copiedAthlete);
+      })
+    }));
+    // Give the browser season cache an explicit per-key update marker so an
+    // already-open destination season refreshes its athlete/roster copies.
+    const updatedAt = Math.max(Date.now(), ...Object.values(destination.keyUpdatedAt || {}).map(value => Number(value) || 0)) + 1;
+    destination.keyUpdatedAt = {
+      ...(destination.keyUpdatedAt || {}),
+      kaiserFantasyAthletes: updatedAt,
+      ...(updatedRosterCopies ? { kaiserFantasyTeams: updatedAt } : {})
+    };
+
+    const saved = await saveSeasonDatabase(
+      destinationYear,
+      destination,
+      `Kaiser Family Fantasy SMX: copy ${copiedAthlete.name || "athlete"} from ${sourceYear} to ${destinationYear}`
+    );
+    publicHistoryCache.delete(destinationYear);
+    return send(res, 200, {
+      ok: true,
+      sourceYear,
+      destinationYear,
+      athlete: { id: String(copiedAthlete.id || copiedAthlete.riderId || ""), name: String(copiedAthlete.name || copiedAthlete.riderName || ""), primarySeries: String(copiedAthlete.primarySeries || copiedAthlete.class || copiedAthlete.riderClass || ""), number: String(copiedAthlete.number || "") },
+      copiedCount: 1,
+      replacedExisting,
+      updatedRosterCopies,
+      destinationAthleteCount: destination.state.kaiserFantasyAthletes.length,
+      path: saved.path
+    });
+  }
+
   if (url.pathname === "/api/seasons/copy" && req.method === "POST") {
     requireCommissioner(req);
     await ensureGithubReady();
@@ -1310,6 +1777,53 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, source: "GitHub", seasonYear: year, savedAt: database.savedAt, message: `Loaded season ${year} from GitHub.` });
   }
 
+  if (url.pathname === "/api/state/batch" && req.method === "PUT") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const body = await readBody(req);
+    if (!body.values || typeof body.values !== "object" || Array.isArray(body.values)) return send(res, 400, { error: "The submitted season updates must be an object keyed by data category." });
+    const values = onlyKnownState(body.values);
+    if (!Object.keys(values).length || Object.keys(values).length !== Object.keys(body.values).length) return send(res, 400, { error: "The submitted season updates contain no valid categories or include an unknown category." });
+    const database = await loadSeasonDatabase(year);
+    const stamp = Number(body.updatedAt) || Date.now();
+    const result = await saveSeasonKeyBatch(year, database, values, stamp, `Kaiser Family Fantasy SMX: batch update ${year} season data`);
+    return send(res, 200, { ok: true, ...result, storage: "GitHub", seasonYear: year });
+  }
+
+  if (url.pathname === "/api/state/entities" && req.method === "PUT") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const body = await readBody(req);
+    const database = await loadSeasonDatabase(year);
+    const stamp = Number(body.updatedAt) || Date.now();
+    const result = await saveSeasonEntityPatches(year, database, body.patches, stamp, `Kaiser Family Fantasy SMX: update individual ${year} athlete/team records`);
+    return send(res, 200, { ok: true, ...result, storage: "GitHub", seasonYear: year });
+  }
+
+  if (url.pathname === "/api/scoring/records" && req.method === "PUT") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const body = await readBody(req);
+    const database = await loadSeasonDatabase(year);
+    const stamp = Number(body.updatedAt) || Date.now();
+    const result = await saveSeasonScoreRecords(year, database, body.records, stamp, `Kaiser Family Fantasy SMX: correct selected ${year} historical scoring records`);
+    return send(res, 200, { ok: true, ...result, storage: "GitHub", seasonYear: year });
+  }
+
+  if (url.pathname === "/api/scoring/result-group" && req.method === "PUT") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const body = await readBody(req);
+    const database = await loadSeasonDatabase(year);
+    const stamp = Number(body.updatedAt) || Date.now();
+    const result = await saveSeasonScoreGroup(year, database, body.replaceGroupKey || "", body.records, stamp, `Kaiser Family Fantasy SMX: save one scored ${year} event group`);
+    return send(res, 200, { ok: true, ...result, storage: "GitHub", seasonYear: year });
+  }
+
   if (url.pathname === "/api/state" && req.method === "GET") {
     await ensureGithubReady();
     const year = selectedYear(url);
@@ -1377,14 +1891,8 @@ async function handleApi(req, res, url) {
     if (!Object.prototype.hasOwnProperty.call(body, "value")) return send(res, 400, { error: "The data category value is missing." });
     const database = await loadSeasonDatabase(year);
     const stamp = Number(body.updatedAt) || Date.now();
-    const current = Number(database.keyUpdatedAt[key] || 0);
-    if (stamp >= current) {
-      database.state[key] = body.value;
-      database.keyUpdatedAt[key] = stamp;
-      const saved = await saveSeasonDatabase(year, database, `Kaiser Family Fantasy SMX: save ${key} for ${year} to GitHub`);
-      return send(res, 200, { ok: true, applied: true, savedAt: database.savedAt, storage: "GitHub", seasonYear: year, commit: saved.commit || null });
-    }
-    return send(res, 200, { ok: true, applied: false, savedAt: database.savedAt, storage: "GitHub", seasonYear: year });
+    const result = await saveSeasonKeyBatch(year, database, { [key]: body.value }, stamp, `Kaiser Family Fantasy SMX: save ${key} for ${year} to GitHub`);
+    return send(res, 200, { ok: true, applied: result.appliedKeys.includes(key), appliedKeys: result.appliedKeys, conflicts: result.conflicts, savedAt: database.savedAt, storage: "GitHub", seasonYear: year });
   }
 
   return send(res, 404, { error: "API endpoint not found." });
@@ -1443,4 +1951,10 @@ async function main() {
   });
 }
 
-main().catch(error => { console.error("Server startup failed:", error); process.exit(1); });
+if (require.main === module) main().catch(error => { console.error("Server startup failed:", error); process.exit(1); });
+
+module.exports = {
+  loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
+  applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
+  normalizeDatabase, emptyDatabase, getSeasonRemote, main
+};

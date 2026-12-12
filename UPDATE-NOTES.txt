@@ -1,3 +1,25 @@
+Single-athlete season transfer (2026-12-11)
+
+- Added a Commissioner option under Historical Results → Copy Between Seasons to load an athlete list from a chosen source season and copy exactly one selected athlete profile into the currently selected destination season.
+- The server checks the source athlete index and expected ID/name/primary division again when copying, preventing a stale selection from copying a different row if the source season changes while the form is open.
+- If a matching destination profile already exists, it is updated instead of duplicated. Any matching athlete copies already present in destination fantasy-team rosters are updated; the function does not assign the athlete to a new team.
+- Only the selected athlete profile and matching roster copies are transferred. The source season remains unchanged; other athletes, scores/results, points, drafts, trades, and schedule events are not copied.
+- Destination athlete/roster key timestamps are advanced so an already-open destination-season browser refreshes the updated records without reloading the full scoring ledger.
+- Added integration tests for commissioner-only source listing, primary/secondary affiliation copy, one-athlete-only transfer, existing-roster-copy update, idempotent upsert, stale-selection protection, and preserving source and destination scoring data. Full `npm run check` passes; the optional MotoGP PDF integration test remains skipped locally because `pdfjs-dist` is not installed.
+
+Build ID: kf-commissioner-2026-edit-speed-20261211b
+
+Batch import edited-name recheck (2026-12-11)
+
+- Editing a rider name in the batch season athlete table now clears the previous cross-season profile match and automatically reruns the Commissioner all-season athlete-history lookup using the edited name, current result number, and selected division.
+- Rows show a checking state while the lookup runs; pending rows cannot be selected or applied until the new-name lookup completes.
+- The lookup result replaces the old historical match, so a renamed rider can correctly resolve to a different historical profile, an ambiguous match, or a brand-new athlete.
+- Any online race-team research suggestion attached to the previous name is cleared when the name changes.
+- Stale lookup responses are ignored when a newer name edit occurs, and a changed season/scoring scope prevents the edited-name result from being accepted.
+- Added regression tests for the changed name and row number being sent to the cross-season endpoint and for applying only after the new lookup completes. Full npm run check passes; the optional MotoGP PDF integration test remains skipped locally if pdfjs-dist is not installed.
+
+Build ID: kf-commissioner-2026-edit-speed-20261211b
+
 MXON reigning-champion history / result plate fix (2026-12-11)
 
 - Scoring snapshots now normalize MXON champion status values from booleans, numeric 1, and legacy string values, ensuring the saved `riderMXONChampionAtScoring` field is populated reliably for MXON-primary and MXON-secondary athletes.
@@ -644,3 +666,12 @@ MXON athlete-history flag plate correction (2026-12-11)
 - Public athlete-history and race-detail payloads now retain the scoring-time secondary-series affiliations needed to resolve a rider's MXON division.
 - When the saved MXON record lacks a class label entirely, athlete history still renders the country-flag plate rather than falling back to a solid class-color number.
 - Non-MXON results continue to use their actual scoring competition and do not inherit an MXON plate from an athlete's primary or secondary affiliations.
+
+2026-12-11 — Commissioner 2026 Editing and Save Performance
+- Build ID: kf-commissioner-2026-edit-speed-20261211c.
+- Single-athlete add/edit/delete operations now persist compact entity patches for the changed athlete and only affected fantasy-team roster copies, instead of rewriting the full athlete and team collections.
+- Commissioner result entry/edit now persists only the changed event's scoring rows through a result-group endpoint. The rest of the scoring ledger remains unchanged and is not included in the save request.
+- Archived event corrections for race team, manufacturer, rider number and number-plate checkmarks now persist only the changed scoring records.
+- The server stores targeted changes in the compressed season state overlay; routine edits no longer require rewriting the full season base snapshot.
+- Existing full collection saves remain available for intentional bulk operations. Existing scoring records, points, bonuses and historical snapshots are preserved unless directly included in the selected edit.
+- No season data migration is required; the existing LeagueSave repository and compressed state format remain in use.
