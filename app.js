@@ -677,6 +677,14 @@ function manufacturerBannerHTML(value,displayValue=value,kicker="MANUFACTURER",v
  const logoClass=b?.fit==="wide"?"wide":b?.fit==="square"?"square":"standard";
  return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo ${logoClass}" src="${image}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
 }
+function snapshotStatusEnabled(value){
+ if(value===true||value===1)return true;
+ return typeof value==="string"&&["true","1","yes","on"].includes(value.trim().toLowerCase());
+}
+function mxonChampionSnapshotEnabled(record){
+ const value=record?.riderMXONChampionAtScoring??record?.reigningMXONChampionAtScoring??record?.reigningMXONChampion??record?.mxonChampionAtScoring;
+ return snapshotStatusEnabled(value);
+}
 function isMXONDivision(series){return ["MXON MXGP","MXON MX2","MXON Open"].some(value=>norm(value)===norm(series))}
 function plateCompetitionSeries(athlete={},requestedSeries=""){
  const explicit=clean(requestedSeries||athlete.scoringSeries||athlete.competitionSeries||"");
@@ -740,7 +748,7 @@ function numberHTML(value,manufacturer,athlete={}){
  const mxonDivision=mxonPlateDivision(athlete);
  if(mxonDivision){
   const nationality=normalizeNationality(athlete.nationality||athlete.riderNationality||KNOWN_NATIONALITY[norm(athlete.riderName||athlete.name)]||"");
-  const flag=flagEmoji(nationality),champion=athlete.reigningMXONChampion===true;
+  const flag=flagEmoji(nationality),champion=snapshotStatusEnabled(athlete.reigningMXONChampion)||snapshotStatusEnabled(athlete.riderMXONChampionAtScoring)||snapshotStatusEnabled(athlete.reigningMXONChampionAtScoring);
   const flagMarkup=flag?`<span class="race-number-mxon-country-flag" aria-hidden="true">${esc(flag)}</span>`:`<span class="race-number-mxon-country-missing" aria-hidden="true">?</span>`;
   const numberClass=champion?"race-number-mxon-champion-value":"race-number-mxon-regular-value";
   const accessible=flag?`${countryName(nationality)} flag background` : "country flag unavailable";
@@ -784,7 +792,7 @@ function athletePlateSnapshotFromRecord(athlete,record){
   reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
   reigningTripleCrownChampion:record?.riderTripleCrownChampionAtScoring===true,
   reigningWorldChampion:record?.riderWorldChampionAtScoring===true,
-  reigningMXONChampion:record?.riderMXONChampionAtScoring===true
+  reigningMXONChampion:mxonChampionSnapshotEnabled(record)
  };
 }
 function athletePlateScoringSnapshot(athlete={},division=cls(athlete),competitionSeries=""){
@@ -797,7 +805,7 @@ function athletePlateScoringSnapshot(athlete={},division=cls(athlete),competitio
   riderSMXChampionAtScoring:competition==="SMX"&&!!athlete.reigningSMXChampion,
   riderTripleCrownChampionAtScoring:competition==="Triple Crown Series"&&!!athlete.reigningTripleCrownChampion,
   riderWorldChampionAtScoring:["MXGP","F1","MotoGP"].includes(competition)&&!!athlete.reigningWorldChampion,
-  riderMXONChampionAtScoring:competition==="MXON"&&!!mxonDivision&&!!athlete.reigningMXONChampion,
+  riderMXONChampionAtScoring:competition==="MXON"&&!!mxonDivision&&snapshotStatusEnabled(athlete.reigningMXONChampion),
   riderNumberPlateBackgroundAtScoring:colors[0],
   riderNumberPlateInkAtScoring:colors[1]
  };
@@ -2089,7 +2097,7 @@ async function renderCommissionerSeasonControls(metaOverride=null){
 function historicalScoringBreakdown(records){
  if(records===historicalBreakdownSource)return historicalBreakdownCache;
  const groups=new Map(),athleteById=new Map(athletes().map(athlete=>[id(athlete),athlete]));
- const snapshotKeys=["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring"];
+ const snapshotKeys=["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring","riderMXONChampionAtScoring"];
  for(const record of records){
   const riderId=String(record.riderId||norm(record.riderName||record.athleteName));
   const series=canonicalScoreSeries(record.series||eventRoom(record.riderClass||record.division||""));
@@ -2223,7 +2231,7 @@ function historicalNumberPlateSnapshotForRecord(record,updatedRecord,requestedSt
   reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
   reigningTripleCrownChampion:record?.riderTripleCrownChampionAtScoring===true,
   reigningWorldChampion:record?.riderWorldChampionAtScoring===true,
-  reigningMXONChampion:record?.riderMXONChampionAtScoring===true
+  reigningMXONChampion:mxonChampionSnapshotEnabled(record)
  };
  const snapshot={};
  for(const field of HISTORICAL_PLATE_STATUS_FIELDS){
@@ -2294,7 +2302,7 @@ function renderHistoricalPlateStatusControls(records,resetTouched=false){
  for(const field of HISTORICAL_PLATE_STATUS_FIELDS){
   const input=$(field.inputId);if(!input)continue;
   if(!historicalPlateFieldsTouched.has(field.changeKey)){
-   const values=new Set(selectedRecords.map(record=>record?.[field.recordKey]===true));
+   const values=new Set(selectedRecords.map(record=>field.changeKey==="reigningMXONChampion"?mxonChampionSnapshotEnabled(record):record?.[field.recordKey]===true));
    input.checked=values.size===1&&values.has(true);
    input.indeterminate=values.size>1;
   }else input.indeterminate=false;
@@ -2866,7 +2874,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-mxon-athlete-history-flag-plates-20261211b")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-mxon-champion-history-snapshot-20261211c")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

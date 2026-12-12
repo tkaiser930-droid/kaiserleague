@@ -71,7 +71,7 @@ assert(source.includes('PRIMARY_SERIES_GROUPS={...SERIES_GROUPS,MXON:MXON_SUB_SE
 assert(source.includes('PRIMARY_SERIES_OPTIONS.includes(cls(a))'), "public and commissioner athlete lists include MXON-primary riders");
 assert(source.includes('if(isMXONDivision(selected))return selected;'), "batch imports use the selected MXON class as primary even when history has a regular primary class");
 assert(source.includes('primarySeriesProfileForImportedResult(existing,division,number)'), "batch updates can promote existing profiles to the selected MXON primary class");
-assert(source.includes('riderMXONChampionAtScoring:competition==="MXON"&&!!mxonDivision&&!!athlete.reigningMXONChampion'), "MXON champion status remains available when scoring a primary MXON class or a short-form MXON division");
+assert(source.includes('riderMXONChampionAtScoring:competition==="MXON"&&!!mxonDivision&&snapshotStatusEnabled(athlete.reigningMXONChampion)'), "MXON champion status remains available when scoring a primary MXON class or a short-form MXON division, including legacy truthy flags");
 
 const rosterStart = source.indexOf("function hasOpenPrimaryRosterSlot(");
 const rosterEnd = source.indexOf("\nfunction quota(", rosterStart);

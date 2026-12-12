@@ -20,6 +20,11 @@ const context = {
   eventRoom: value => String(value ?? "").trim(),
   plateCompetitionSeries: (_athlete, requested) => String(requested ?? "").trim(),
   isMXONDivision: value => ["MXON MXGP", "MXON MX2", "MXON Open"].includes(String(value ?? "").trim()),
+  snapshotStatusEnabled: value => value === true || value === 1 || (typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase())),
+  mxonChampionSnapshotEnabled: record => {
+    const value = record?.riderMXONChampionAtScoring ?? record?.reigningMXONChampionAtScoring ?? record?.reigningMXONChampion ?? record?.mxonChampionAtScoring;
+    return value === true || value === 1 || (typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase()));
+  },
   mxonPlateDivision: (athlete, requested = "") => {
     const competition = String(requested || athlete?.scoringSeries || "").trim();
     if (competition && competition !== "MXON") return "";

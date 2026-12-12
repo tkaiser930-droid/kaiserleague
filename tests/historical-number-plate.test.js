@@ -109,6 +109,7 @@ assert.deepEqual(JSON.parse(JSON.stringify([updatedMotoGPWorldResave.riderNumber
 assert.match(app, /\.\.\.athletePlateScoringSnapshot\(x\.a,division,series\)/, "re-saved results refresh plate status using both division and competition series");
 assert.doesNotMatch(app, /riderPointsLeaderAtScoring:old\?old\.riderPointsLeaderAtScoring/, "re-saving no longer preserves stale points-leader status");
 assert.match(app, /athletePlateSnapshotFromRecord\(\{\.\.\.athlete,primarySeries:resultClass,class:resultClass\},record\)/, "each public historical result renders its own scoring-time plate");
+assert.match(app, /snapshotKeys=\["riderPointsLeaderAtScoring","riderSMXChampionAtScoring","riderTripleCrownChampionAtScoring","riderWorldChampionAtScoring","riderMXONChampionAtScoring"\]/, "Commissioner historical summaries include the MXON champion flag when choosing the scoring-time plate snapshot");
 assert.match(app, /athleteNameHTML\(riderFromRecord\(s\),true,true,s\.division\|\|s\.riderClass,s\.riderNumber,s\.series\)/, "team and Commissioner score-history rows pass the scored competition to the MXON plate renderer");
 assert.deepEqual(JSON.parse(JSON.stringify(context.__test.numberPlateColors("KTM", { class: "MXON MX2", pointsLeader: true }))), ["#000000", "#FFFFFF"], "MXON MX2 retains white-on-black even if the athlete is also a points leader");
 assert.deepEqual(JSON.parse(JSON.stringify(context.__test.numberPlateColors("KTM", { class: "MXON MXGP", reigningWorldChampion: true }))), ["#FFFFFF", "#000000"], "MXON MXGP retains black-on-white regardless of non-MXON champion statuses");
@@ -126,6 +127,21 @@ const mxonChampionPlate = context.__test.numberHTML("5", "KTM", { class: "MXON M
 assert.match(mxonChampionPlate, /race-number-mxon-champion/);
 assert.match(mxonChampionPlate, /🇳🇿/);
 assert.match(mxonChampionPlate, /race-number-mxon-champion-value[^>]*>5/);
+const stringTrueMXONChampion = context.__test.numberHTML("5", "KTM", { class: "MXON MXGP", nationality: "NZ", reigningMXONChampion: "true" });
+assert.match(stringTrueMXONChampion, /race-number-mxon-champion-value/, "legacy string-valued MXON champion profile flags still render the champion plate");
+const numericTrueMXONChampion = context.__test.athletePlateSnapshotFromRecord({ class: "MXON MXGP", nationality: "GB" }, { series: "MXON", division: "MXON", riderClass: "MXON MXGP", nationality: "NZ", riderMXONChampionAtScoring: 1 });
+assert.equal(numericTrueMXONChampion.reigningMXONChampion, true, "numeric legacy MXON champion snapshots are normalized to true for history display");
+assert.match(context.__test.numberHTML("5", "KTM", numericTrueMXONChampion), /race-number-mxon-champion-value/, "numeric saved MXON champion status renders the gold champion number");
+const savedFalseMXONChampion = context.__test.athletePlateSnapshotFromRecord({ class: "MXON MXGP", nationality: "NZ", reigningMXONChampion: true }, { series: "MXON", division: "MXON", riderClass: "MXON MXGP", riderMXONChampionAtScoring: false });
+assert.equal(savedFalseMXONChampion.reigningMXONChampion, false, "an explicit false historical snapshot is not overwritten by the athlete's current champion flag");
+const mxonPrimaryScoringRecord = context.__test.athletePlateScoringSnapshot({ class: "MXON MXGP", nationality: "NZ", reigningMXONChampion: "true" }, "MXON MXGP", "MXON");
+assert.equal(mxonPrimaryScoringRecord.riderMXONChampionAtScoring, true, "scoring saves MXON champion status for an MXON primary-class athlete");
+const mxonSecondaryScoringRecord = context.__test.athletePlateScoringSnapshot({ class: "450", secondarySeries: ["MXON MXGP"], nationality: "NZ", reigningMXONChampion: true }, "MXON", "MXON");
+assert.equal(mxonSecondaryScoringRecord.riderMXONChampionAtScoring, true, "scoring saves MXON champion status for a regular-primary athlete with an MXON secondary affiliation");
+const roundTripMXONHistory = context.__test.athletePlateSnapshotFromRecord({ class: "450", secondarySeries: ["MXON MXGP"], nationality: "GB" }, { ...mxonSecondaryScoringRecord, series: "MXON", division: "MXON", riderClass: "450", riderSecondarySeries: ["MXON MXGP"], nationality: "NZ" });
+const roundTripMXONPlate = context.__test.numberHTML("5", "KTM", roundTripMXONHistory);
+assert.match(roundTripMXONPlate, /race-number-mxon-champion/, "a champion status saved during scoring round-trips into the historical champion plate class");
+assert.match(roundTripMXONPlate, /race-number-mxon-country-flag[^>]*>🇳🇿/, "the saved champion status retains the country flag in the plate background");
 const nonMxOnChampionPlate = context.__test.numberHTML("5", "KTM", { class: "MXGP", manufacturer: "KTM", nationality: "NZ", reigningMXONChampion: true });
 assert.doesNotMatch(nonMxOnChampionPlate, /race-number-mxon-champion/, "MXON champion plate styling is never applied to MXGP or other non-MXON divisions");
 const mxonStatusOnTCS = context.__test.numberHTML("5", "KTM", { class: "CAN 450", scoringSeries: "Triple Crown Series", manufacturer: "KTM", nationality: "NZ", reigningMXONChampion: true });
@@ -173,9 +189,11 @@ const shortMx2Scoring = context.__test.athletePlateScoringSnapshot({ class: "MX2
 assert.equal(shortMx2Scoring.riderMXONChampionAtScoring, true, "MXON championship status is correctly snapshotted when the scoring division is the short MX2 label");
 
 const server = fs.readFileSync(require.resolve("../server.js"), "utf8");
-for (const key of ["riderPointsLeaderAtScoring", "riderSMXChampionAtScoring", "riderTripleCrownChampionAtScoring", "riderWorldChampionAtScoring", "riderMXONChampionAtScoring"]) {
+for (const key of ["riderPointsLeaderAtScoring", "riderSMXChampionAtScoring", "riderTripleCrownChampionAtScoring", "riderWorldChampionAtScoring"]) {
   assert.ok(server.includes(`${key}: record.${key} === true`), `public history API exposes ${key}`);
 }
+assert.equal((server.match(/riderMXONChampionAtScoring: savedSnapshotFlag\(record\.riderMXONChampionAtScoring \?\? record\.reigningMXONChampionAtScoring \?\? record\.reigningMXONChampion \?\? record\.mxonChampionAtScoring\)/g)||[]).length, 2, "both athlete-history and full race-result APIs normalize canonical and legacy MXON champion snapshot fields");
+assert.match(server, /function savedSnapshotFlag\(value\)/, "server normalizes legacy boolean / string / numeric snapshot flags");
 assert.match(server, /nationality: record\.nationality \|\| athlete\?\.nationality \|\| ""/, "public race results expose the saved nationality and use the master athlete as a legacy fallback");
 assert.match(server, /riderSecondarySeries: Array\.isArray\(record\.riderSecondarySeries\)/, "public athlete history and race-detail responses preserve per-result secondary affiliations for generic MXON divisions");
 for (const key of ["riderNumberPlateBackgroundAtScoring", "riderNumberPlateInkAtScoring"]) {
@@ -189,6 +207,7 @@ assert.match(app, /reigningMXONChampion:\$\("editMXONChampion"\)\.checked/, "edi
 assert.match(app, /isMXONDivision\(displaySeries\)&&a\.reigningMXONChampion\?"MXON Champion":""/, "MXON champion badge is restricted to MXON divisions");
 const css = fs.readFileSync(require.resolve("../styles.css"), "utf8");
 assert.match(css, /\.race-number-mxon-champion[^{}]*\{[^}]*background:transparent!important/i, "MXON champion plate does not use a solid status-color background");
+assert.match(css, /\.race-number-mxon-champion,\.race-number-mxon-regular\{[^}]*border:0!important;outline:0!important/i, "MXON flag plates have no white outer border or outline");
 assert.match(css, /\.race-number-mxon-country-flag\{[^}]*position:absolute;inset:-2px/i, "country flag fills the MXON plate behind the number");
 console.log("Historical number-plate tests passed: scoring-time plate snapshots, MXON division colors, country-flag champion plate and status isolation.");
 

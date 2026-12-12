@@ -11,7 +11,8 @@ const helperEnd = server.indexOf("async function handleApi(", helperStart);
 assert(historyHelperStart >= 0 && historyHelperEnd > historyHelperStart, "public athlete-history schedule helpers exist");
 assert(helperStart >= 0 && helperEnd > helperStart, "public race-result grouping helper exists");
 const serverContext = {
-  normalizedName: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")
+  normalizedName: value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+  savedSnapshotFlag: value => value === true || value === 1 || (typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase()))
 };
 vm.runInNewContext(`${server.slice(historyHelperStart, historyHelperEnd)}\n${server.slice(helperStart, helperEnd)}\nglobalThis.__test={buildPublicRaceResults};`, serverContext);
 
@@ -65,6 +66,12 @@ assert.equal(race.results[0].bonusPoints, 4);
 assert.deepEqual(JSON.parse(JSON.stringify(race.results[0].bonuses)), ["Race 3 Winner", "Race 3 Fastest Lap"]);
 assert.equal(race.results[1].riderName, "Michael Mosiman");
 assert.equal(serverContext.__test.buildPublicRaceResults(database, "missing", "missing", 2026), null);
+const mxonChampionDetailDatabase = { state: {
+  kaiserFantasyScores: [{ id: "mxon-champion", resultGroupId: "mxon-moto-1", riderId: "mxon-rider", riderName: "MXON Champion", riderClass: "MXON MXGP", division: "MXON", series: "MXON", nationality: "NZ", riderNumber: "5", riderMXONChampionAtScoring: "true", place: 1, points: 25 }],
+  kaiserFantasySchedule: []
+}};
+const mxonChampionDetail = serverContext.__test.buildPublicRaceResults(mxonChampionDetailDatabase, "mxon-champion", "", 2026);
+assert.equal(mxonChampionDetail.results[0].riderMXONChampionAtScoring, true, "full race-result API preserves legacy string-valued reigning MXON champion snapshots");
 const tcsLegacyDatabase = {state:{
   kaiserFantasyScores:[
     {id:"tcs-race-2",resultGroupId:"tcs-walton-r2",riderId:"rider-tcs",riderName:"Test Rider",riderClass:"CAN 450",division:"CAN 450",series:"Triple Crown Series",event:"Walton",round:9,scoringPhase:"Race 2",eventDate:"2026-08-22",place:1,points:25}
