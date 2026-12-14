@@ -693,3 +693,11 @@ BATCH IMPORT CROSS-SEASON NAME CHECK PERFORMANCE
 - Profile and athlete-overlay reads use bounded request timeouts/retries. Browser checks time out with an actionable message instead of spinning indefinitely.
 - Failed edited-name checks display a Retry name check control.
 - No existing athlete, scoring, or historical data is rewritten by these lookup optimizations.
+
+
+2026-12-13 — SMX 24-rider scoring tables
+- SMX main events and Standard / Triple Crown Supercross now offer selectable 20-, 22-, and 24-rider scoring fields.
+- The existing 20-rider and 22-rider points tables are unchanged.
+- The new 24-rider table retains the full 22-rider point schedule and adds two zero-point positions for 23rd and 24th. Those positions remain available for applicable bonus selections.
+- The chosen field size and 24-row scoring table are restored when editing previously saved scoring groups and are saved on each new scoring segment.
+- F1 and MotoGP field-size choices and scoring tables are unchanged.
