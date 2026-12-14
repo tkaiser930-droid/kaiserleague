@@ -536,3 +536,5 @@ body[data-page="home"] #topUndraftedAthletes {
 
 .historical-race-team-remove{display:flex;align-items:center;gap:8px;margin:4px 0 14px;color:#ffd5d5;font-size:12px;font-weight:700}
 .historical-race-team-remove input{flex:0 0 auto;margin:0}
+
+.scoring-action-buttons{display:flex;align-items:center;gap:6px;white-space:nowrap}.scoring-action-buttons .scoring-delete-button{padding:7px 10px;margin:2px;font-size:11px}.scoring-action-buttons button:disabled{opacity:.55;cursor:wait}

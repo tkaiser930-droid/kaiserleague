@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-batch-history-profile-cache-20261211b";
+const BUILD_ID = "kf-scoring-group-delete-20261213a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -520,12 +520,13 @@ async function saveSeasonScoreGroup(year, database, replaceGroupKey, records, st
   if (!Array.isArray(records) || records.length > 100 || records.some(record => !record || typeof record !== "object" || Array.isArray(record))) throw new Error("The scored event update must contain between zero and 100 valid rider records.");
   if (Number(stamp) < currentStamp) return { applied: false, conflicts: ["kaiserFantasyScores"], savedAt: database.savedAt };
   const incomingGroup = records[0]?.resultGroupId ? `id:${records[0].resultGroupId}` : "";
-  if (!incomingGroup || records.some(record => `id:${record.resultGroupId}` !== incomingGroup)) throw new Error("All submitted results must belong to the same result group.");
-  if (replaceGroupKey && typeof replaceGroupKey !== "string") throw new Error("The result group being replaced is invalid.");
-  const currentRecords = Array.isArray(database.state.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
   const replaceKey = String(replaceGroupKey || "");
+  if (records.length && (!incomingGroup || records.some(record => `id:${record.resultGroupId}` !== incomingGroup))) throw new Error("All submitted results must belong to the same result group.");
+  if (replaceKey && typeof replaceGroupKey !== "string") throw new Error("The result group being replaced is invalid.");
+  if (!records.length && !replaceKey) throw new Error("A result group must be selected before its scoring records can be deleted.");
+  const currentRecords = Array.isArray(database.state.kaiserFantasyScores) ? database.state.kaiserFantasyScores : [];
   const removed = replaceKey ? currentRecords.map((record, index) => ({ record, index })).filter(item => scoreGroupKeyForServer(item.record) === replaceKey) : [];
-  if (replaceKey && !removed.length && !records.length) throw new Error("The selected scored event was not found.");
+  if (replaceKey && !removed.length && !records.length) throw new Error("The selected scored event was not found. Refresh the scoring page before trying again.");
   const path = seasonOverlayPath(target, "scores"), cacheKey = seasonOverlayCacheKey(target, "scores");
   await queueGithubOperation(async () => {
     const current = await loadSeasonOverlay(target, "scores");
@@ -562,8 +563,10 @@ async function saveSeasonScoreGroup(year, database, replaceGroupKey, records, st
   scoreSummaryCache.delete(target);
   githubAutoLastError = "";
   githubAutoLastAt = new Date().toISOString();
-  githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: `Saved ${records.length} scoring record${records.length === 1 ? "" : "s"} for one ${target} event group.` };
-  return { applied: true, savedAt: database.savedAt, updatedRecords: records.length, replacedRecords: removed.length };
+  githubLastSync = { source: "GitHub", at: githubAutoLastAt, message: records.length
+    ? `Saved ${records.length} scoring record${records.length === 1 ? "" : "s"} for one ${target} event group.`
+    : `Deleted ${removed.length} scoring record${removed.length === 1 ? "" : "s"} from one ${target} event group.` };
+  return { applied: true, savedAt: database.savedAt, updatedRecords: records.length, replacedRecords: removed.length, deletedRecords: records.length ? 0 : removed.length };
 }
 
 async function saveSeasonScoreRecords(year, database, records, stamp, message = "Kaiser Family Fantasy SMX: correct selected historical scoring records") {
