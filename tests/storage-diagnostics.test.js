@@ -57,11 +57,11 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-scoring-group-delete-20261213a/,
+      assert.match(html, /bootstrap\.js\?v=kf-scoring-group-delete-20261213a-smx24/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-scoring-group-delete-20261213a/,
+  assert.match(bootstrap, /app\.js\?v=kf-scoring-group-delete-20261213a-smx24/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");

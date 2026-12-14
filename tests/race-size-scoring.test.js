@@ -14,13 +14,18 @@ const context = {
   SX_MX_POSITION_POINTS: [25,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1],
   F1_SPRINT_POSITION_POINTS: Array.from({ length: 22 }, (_, index) => index < 8 ? 8 - index : 0)
 };
-vm.runInNewContext(`${helpers}\nglobalThis.__test = { smxSupercrossPointsForRaceSize, f1PointsForRaceSize };`, context);
+vm.runInNewContext(`${helpers}\nglobalThis.__test = { smxSupercrossPointsForRaceSize, smxRaceSizePointsDescription, f1PointsForRaceSize };`, context);
 const smx20 = Array.from(context.__test.smxSupercrossPointsForRaceSize(20));
 const smx22 = Array.from(context.__test.smxSupercrossPointsForRaceSize(22));
+const smx24 = Array.from(context.__test.smxSupercrossPointsForRaceSize(24));
 assert.equal(smx20.length, 20);
 assert.deepEqual(smx20, [25,22,20,18,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1], "20-rider SMX scoring remains unchanged");
 assert.equal(smx22.length, 22);
 assert.deepEqual(smx22, [25,22,20,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0], "22-rider SMX scoring uses 25, 22, 20, 18, 17 then decreases by one to 0");
+assert.equal(smx24.length, 24, "24-rider SMX scoring creates 24 finish positions");
+assert.deepEqual(smx24.slice(0,22), smx22, "24-rider SMX preserves all 22-rider finish points");
+assert.deepEqual(smx24.slice(22), [0,0], "23rd and 24th receive zero points in the 24-rider SMX table");
+assert.match(context.__test.smxRaceSizePointsDescription(24), /23rd and 24th receiving 0 points/);
 const f1_20 = Array.from(context.__test.f1PointsForRaceSize(20));
 const f1_22 = Array.from(context.__test.f1PointsForRaceSize(22));
 const f1_24 = Array.from(context.__test.f1PointsForRaceSize(24));
@@ -54,7 +59,7 @@ const configContext = {
   scoringPhase: "Grand Prix",
   currentSmxEventType: () => ui.scoreSmxEventType.value,
   selectedScoringRaceSize: series => {
-    const allowed = series === "F1" ? [20,22,24] : series === "MotoGP" ? [22,24] : [20,22];
+    const allowed = series === "F1" ? [20,22,24] : series === "MotoGP" ? [22,24] : [20,22,24];
     const selected = Number(ui.scoreRaceSize.value);
     return allowed.includes(selected) ? selected : (["F1","MotoGP"].includes(series) ? 22 : 20);
   },
@@ -77,9 +82,16 @@ smxConfig = configContext.__config();
 assert.equal(smxConfig.rowCount, 22, "SMX main-event expands to 22 scoring positions");
 assert.equal(smxConfig.raceSize, 22, "SMX main-event saves the selected 22-rider format");
 assert.deepEqual(Array.from(smxConfig.positionPoints), [25,22,20,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0]);
+ui.scoreRaceSize.value = "24";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 24, "SMX main-event creates 24 scoring positions");
+assert.equal(smxConfig.raceSize, 24, "SMX main-event saves the selected 24-rider format");
+assert.deepEqual(Array.from(smxConfig.positionPoints).slice(0,22), [25,22,20,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0]);
+assert.deepEqual(Array.from(smxConfig.positionPoints).slice(22), [0,0], "SMX 24-rider places 23 and 24 receive zero points");
 assert.deepEqual(JSON.parse(JSON.stringify(smxConfig.bonuses.map(([key, label, points]) => [key, points]))), [
   ["fastestQualifier", 2], ["moto1FastestLap", 1], ["moto2FastestLap", 1], ["moto1Winner", 3], ["moto2Winner", 3]
 ], "SMX bonuses are unchanged in the 22-rider format");
+ui.scoreRaceSize.value = "22";
 ui.scoreRound.value = "2";
 smxConfig = configContext.__config();
 assert.equal(smxConfig.multiplier, 2, "SMX Round 2 multiplier remains active with the 22-rider format");
@@ -93,6 +105,20 @@ ui.scoreSmxSupercrossFormat.value = "Triple Crown";
 smxConfig = configContext.__config();
 assert.equal(smxConfig.rowCount, 22, "Supercross still supports the 22-rider format");
 assert.equal(smxConfig.supercrossScoringFormat, "Triple Crown");
+ui.scoreSmxSupercrossFormat.value = "Standard";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 22, "standard Supercross retains the 22-rider format");
+ui.scoreRaceSize.value = "24";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 24, "standard Supercross supports a 24-rider field");
+assert.deepEqual(Array.from(smxConfig.positionPoints).slice(22), [0,0]);
+ui.scoreSmxSupercrossFormat.value = "Triple Crown";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.supercrossScoringFormat, "Triple Crown");
+ui.scoreRaceSize.value = "24";
+smxConfig = configContext.__config();
+assert.equal(smxConfig.rowCount, 24, "Triple Crown Supercross supports a 24-rider field");
+assert.deepEqual(Array.from(smxConfig.positionPoints).slice(22), [0,0]);
 
 ui.scoreSeries.value = "MotoGP";
 ui.scoreRaceSize.value = "22";
@@ -119,7 +145,7 @@ ui.scoreRaceSize.value = "20";
 configContext.scoringPhase = "Grand Prix";
 
 assert.match(app, /raceSizeWrap\.hidden=!\(isSupercross\|\|isSmxMainEvent\|\|isF1\|\|isMotoGP\)/, "race-size selector is visible for SMX main events, Supercross, F1, and MotoGP");
-assert.match(app, /choices=isF1\?\[20,22,24\]:isMotoGP\?\[22,24\]:\[20,22\]/, "MotoGP selector offers exactly 22- and 24-rider formats");
+assert.match(app, /choices=isF1\?\[20,22,24\]:isMotoGP\?\[22,24\]:\[20,22,24\]/, "SMX selector offers 20-, 22-, and 24-rider formats, while MotoGP offers 22 and 24");
 assert.match(app, /\[\"F1\",\"MotoGP\"\]\.includes\(series\.value\)\?\"22\":\"20\"/, "switching into MotoGP defaults the race size to 22");
 assert.match(app, /\[\"F1\",\"MotoGP\"\]\.includes\(group\.series\)\?22:20/, "editing existing MotoGP scoring restores the saved size or defaults legacy records to 22");
 assert.match(app, /first\.raceSize/, "editing a scored event restores its original field size");
@@ -131,4 +157,4 @@ assert.match(commissioner, /id="scoredEventDivisionFilter"/, "previously scored 
 assert.match(commissioner, /id="scoredEventSearch"/, "previously scored events can be searched before editing");
 assert.match(app, /const seriesGroups=allGroups\.filter\(g=>!seriesFilter\|\|g\.series===seriesFilter\)/, "scored-event list applies the selected series filter");
 assert.match(app, /function beginEditScoring\(groupKey\)/, "filtered scored-event entries retain the normal edit workflow");
-console.log("Race size and scoring-edit filter tests passed: SMX 20/22, F1 20/22/24, MotoGP 22/24 Grand Prix and Sprint, bonus preservation, and series/division/event filters.");
+console.log("Race size and scoring-edit filter tests passed: SMX 20/22/24, F1 20/22/24, MotoGP 22/24 Grand Prix and Sprint, bonus preservation, and series/division/event filters.");

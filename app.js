@@ -9,7 +9,8 @@ const MXGP_QUALIFYING_RACE_POINTS=Array.from({length:40},(_,i)=>i<10?10-i:0);
 const F1_SPRINT_POSITION_POINTS=Array.from({length:22},(_,i)=>i<8?8-i:0);
 const MOTOGP_SPRINT_POSITION_POINTS=[12,9,7,6,5,4,3,2,1,...Array(13).fill(0)];
 const GRAND_PRIX_BONUSES=[["fastestQualifier","Fastest qualifier",3],["fastestLap","Fastest lap",1]];
-function smxSupercrossPointsForRaceSize(raceSize){return Number(raceSize)===22?SMX_POSITION_POINTS.slice():SX_MX_POSITION_POINTS.slice()}
+function smxSupercrossPointsForRaceSize(raceSize){const size=Number(raceSize);if(size===22)return SMX_POSITION_POINTS.slice();if(size===24)return [...SMX_POSITION_POINTS,0,0];return SX_MX_POSITION_POINTS.slice()}
+function smxRaceSizePointsDescription(raceSize){const size=Number(raceSize);if(size===20)return "the existing 20-rider points table";if(size===22)return "25, 22, 20, 18, 17, then decrease by one through 22nd (0)";return "the 22-rider points table, with 23rd and 24th receiving 0 points"}
 function f1PointsForRaceSize(raceSize,phase="Grand Prix"){
  const size=[20,22,24].includes(Number(raceSize))?Number(raceSize):22;
  // 20-driver F1 Grand Prix uses the existing 20-rider Supercross table.
@@ -1209,7 +1210,7 @@ function normalizeScoringPhase(){
  else scoringPhase=series==="F1"?"Grand Prix":"";
 }
 function selectedScoringRaceSize(series){
- const allowed=series==="F1"?[20,22,24]:series==="MotoGP"?[22,24]:[20,22],selected=Number($("scoreRaceSize")?.value);
+ const allowed=series==="F1"?[20,22,24]:series==="MotoGP"?[22,24]:[20,22,24],selected=Number($("scoreRaceSize")?.value);
  return allowed.includes(selected)?selected:(["F1","MotoGP"].includes(series)?22:20);
 }
 function scoreFormatConfig(){
@@ -1260,7 +1261,7 @@ function updateScoreModeControls(){
  if(supercrossFormatWrap)supercrossFormatWrap.hidden=!isSupercross;
  if(!isSupercross&&supercrossFormat)supercrossFormat.value="Standard";
  if(raceSizeSelect){
-  const prior=clean(raceSizeSelect.value),choices=isF1?[20,22,24]:isMotoGP?[22,24]:[20,22],defaultSize=(isF1||isMotoGP)?22:20;
+  const prior=clean(raceSizeSelect.value),choices=isF1?[20,22,24]:isMotoGP?[22,24]:[20,22,24],defaultSize=(isF1||isMotoGP)?22:20;
   raceSizeSelect.replaceChildren(...choices.map(size=>new Option(`${size} ${isF1?"drivers":"riders"}`,String(size))));
   raceSizeSelect.value=choices.includes(Number(prior))?prior:String(defaultSize);
  }
@@ -1271,9 +1272,9 @@ function updateScoreModeControls(){
  const config=scoreFormatConfig();
  if(note){
   if(smx&&config.eventType==="Motocross")note.textContent=`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points but can still receive available bonuses.`;
-  else if(smx&&config.eventType==="Supercross"&&config.supercrossScoringFormat==="Triple Crown")note.textContent=`Triple Crown Supercross scoring: ${config.rowCount} rider slots. ${config.rowCount===22?"22-rider points: 25, 22, 20, 18, 17, then decrease by one through 22nd (0).":"The existing 20-rider points table is unchanged."} Bonuses remain: fastest qualifier +2; Race 1, Race 2, and Race 3 winner +3 each; Race 1, Race 2, and Race 3 fastest lap +1 each.`;
-  else if(smx&&config.eventType==="Supercross")note.textContent=`Supercross scoring: ${config.rowCount} rider slots; ${config.rowCount===22?"25, 22, 20, 18, 17, then decrease by one through 22nd (0)":"the existing 20-rider points table"}. Bonuses remain: fastest qualifier +2, heat winner +3, fastest lap +1.`;
-  else if(smx&&config.eventType==="SMX")note.textContent=`SMX main event: ${config.rowCount} rider slots; ${config.rowCount===22?"25, 22, 20, 18, 17, then decrease by one through 22nd (0)":"the existing 20-rider scoring table"}. ${config.multiplier>1?`Round ${clean($("scoreRound")?.value)||selectedScoreScheduleEvent()?.round} finish and bonus points are multiplied by ${config.multiplier}.`:"Round 2 points are doubled and Round 3 points are tripled."} Bonuses remain: fastest qualifier +2, Moto 1 / Moto 2 fastest lap +1 each, and Moto 1 / Moto 2 winner +3 each.`;
+  else if(smx&&config.eventType==="Supercross"&&config.supercrossScoringFormat==="Triple Crown")note.textContent=`Triple Crown Supercross scoring: ${config.rowCount} rider slots using ${smxRaceSizePointsDescription(config.rowCount)}. Bonuses remain: fastest qualifier +2; Race 1, Race 2, and Race 3 winner +3 each; Race 1, Race 2, and Race 3 fastest lap +1 each.`;
+  else if(smx&&config.eventType==="Supercross")note.textContent=`Supercross scoring: ${config.rowCount} rider slots; ${smxRaceSizePointsDescription(config.rowCount)}. Bonuses remain: fastest qualifier +2, heat winner +3, fastest lap +1.`;
+  else if(smx&&config.eventType==="SMX")note.textContent=`SMX main event: ${config.rowCount} rider slots; ${smxRaceSizePointsDescription(config.rowCount)}. ${config.multiplier>1?`Round ${clean($("scoreRound")?.value)||selectedScoreScheduleEvent()?.round} finish and bonus points are multiplied by ${config.multiplier}.`:"Round 2 points are doubled and Round 3 points are tripled."} Bonuses remain: fastest qualifier +2, Moto 1 / Moto 2 fastest lap +1 each, and Moto 1 / Moto 2 winner +3 each.`;
   else if($("scoreSeries")?.value==="MXGP"&&scoringPhase==="Qualifying Race")note.textContent="MXGP Qualifying Race: 10 points for 1st, decreasing by 1 point per position through 10th; 0 points for 11th–40th. No bonus points are applied.";
   else if($("scoreSeries")?.value==="MXON")note.textContent=scoringPhase.includes("Qualifying Race")?"MXON qualifying race: 10 points for 1st, decreasing by 1 point per place through 10th; 0 points for 11th–40th. Bonuses remain: fastest lap +1, Nation 1st Qualifying +3, Nation 2nd Qualifying +2, Nation 3rd Qualifying +1. Only athletes affiliated with the selected MXON class are available.":"MXON moto: 40 rider slots using MXGP moto finish points. Bonuses: fastest lap +1, Nation 1st +10, Nation 2nd +5, Nation 3rd +3. Only athletes affiliated with either selected MXON class are available.";
   else if(["Triple Crown Series","MXGP"].includes($("scoreSeries")?.value))note.textContent=$("scoreSeries")?.value==="MXGP"?`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Fastest lap +1.`:`${scoringPhase} scoring: 40 rider slots. Positions 21–40 receive 0 finish points. Moto 1 bonuses: fastest qualifier +2 and fastest lap +1; Moto 2 bonus: fastest lap +1.`;
