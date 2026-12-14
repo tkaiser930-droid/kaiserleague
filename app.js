@@ -1990,6 +1990,7 @@ function replaceScoredResultGroup(currentScores,groupKey,records){
 }
 async function persistScoringResults(nextScores,replaceGroupKey,records){
  if(window.KFStorage?.mode==="server"){
+  if(replaceGroupKey&&Array.isArray(records)&&records.length===0&&typeof window.KFStorage.deleteScoreGroup==="function")return await window.KFStorage.deleteScoreGroup(replaceGroupKey,nextScores);
   if(Array.isArray(records)&&records.length&&typeof window.KFStorage.writeScoreGroup==="function")return await window.KFStorage.writeScoreGroup(replaceGroupKey,records,nextScores);
   if(typeof window.KFStorage.writeLarge==="function")return await window.KFStorage.writeLarge(K.S,nextScores);
   write(K.S,nextScores);
@@ -2019,10 +2020,43 @@ function renderScoredEventHistory(){
  const pages=Math.max(1,Math.ceil(groups.length/COMMISSIONER_SCORE_PAGE_SIZE));commissionerScoredEventPage=Math.min(commissionerScoredEventPage,pages-1);
  const start=commissionerScoredEventPage*COMMISSIONER_SCORE_PAGE_SIZE;
  const visible=groups.slice(start,start+COMMISSIONER_SCORE_PAGE_SIZE);
- el.innerHTML=visible.length?table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],visible.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td>${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}</td></tr>`})): '<p class="muted">No scored event groups match these filters.</p>';
+ el.innerHTML=visible.length?table(["Series","Division","Event Type / Segment","Event / Round","Riders scored","Last updated","Action"],visible.map(g=>{const archived=g.division==="Archived",segment=[g.eventType,g.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",g.scoringPhase].filter(Boolean).join(" · ")||"—";return `<tr><td>${esc(g.series||"—")}</td><td>${archived?`Archived (${esc(g.records[0]?.legacyDivision||"retired division")})`:esc(g.division||"—")}</td><td>${esc(segment)}</td><td>${scoreEventLabel({event:g.event,round:g.round})}</td><td>${g.records.length}</td><td>${g.recordedAt?formatVancouverDateTime(g.recordedAt):"—"}</td><td class="action-cell"><div class="scoring-action-buttons">${archived?`<span class="muted">Historical only</span>`:`<button type="button" class="inline" data-edit-scoring="${esc(g.key)}">Edit Scoring</button>`}<button type="button" class="btn danger scoring-delete-button" data-delete-scoring="${esc(g.key)}">Delete</button></div></td></tr>`})): '<p class="muted">No scored event groups match these filters.</p>';
  renderCommissionerPagination(el,"commissionerScoredEventPagination",groups.length,commissionerScoredEventPage,page=>{commissionerScoredEventPage=page;renderScoredEventHistory()});
  const summary=$("scoredEventFilterSummary");if(summary)summary.textContent=`Showing ${groups.length} of ${allGroups.length} scored event groups${seriesFilter?` · ${seriesFilter}`:""}${divisionFilter?` · ${divisionFilter}`:""}.`;
  el.querySelectorAll("[data-edit-scoring]").forEach(b=>b.onclick=()=>beginEditScoring(b.dataset.editScoring));
+ el.querySelectorAll("[data-delete-scoring]").forEach(b=>b.onclick=()=>deleteScoredResultGroup(b.dataset.deleteScoring,b));
+}
+async function deleteScoredResultGroup(groupKey,button){
+ const group=scoredGroups().find(item=>item.key===groupKey);
+ if(!group)return;
+ const matching=scores().filter(record=>scoreGroupKey(record)===groupKey);
+ if(!matching.length){renderScoredEventHistory();return}
+ const segment=[group.eventType,group.supercrossScoringFormat==="Triple Crown"?"Triple Crown":"",group.scoringPhase].filter(Boolean).join(" · ")||"Scoring results";
+ const label=`${group.series} / ${group.division} · ${group.event}${clean(group.round)?` · Round ${group.round}`:""} · ${segment}`;
+ const confirmed=confirm(`DELETE SCORING RECORDS?
+
+This permanently deletes all ${matching.length} rider scoring record${matching.length===1?"":"s"} for:
+${label}
+
+The points from these records will be removed from athlete totals and fantasy-team standings. Other events, sessions, athletes, athlete profiles, drafts and trades will remain unchanged.
+
+This action cannot be undone from the Scoring page. Continue?`);
+ if(!confirmed)return;
+ const currentScores=scores(),stillMatching=currentScores.filter(record=>scoreGroupKey(record)===groupKey);
+ if(stillMatching.length!==matching.length){const message=$("scoreMessage");if(message)message.textContent="The selected scoring group changed while the confirmation was open. Refresh the scored-event list before deleting.";renderScoredEventHistory();return}
+ const nextScores=replaceScoredResultGroup(currentScores,groupKey,[]);
+ if(button){button.disabled=true;button.textContent="Deleting…"}
+ const message=$("scoreMessage");
+ try{
+  const savedMode=await persistScoringResults(nextScores,groupKey,[]);
+  if(editingScoreGroupKey===groupKey)cancelScoreEdit();
+  scoredGroupsSource=null;commissionerScoreHistorySource=null;historicalBreakdownSource=null;historicalEventSource=null;historicalSummarySource=null;
+  renderCommissionerScoringPanel();refresh();
+  if(message)message.textContent=savedMode==="server"?`Deleted ${stillMatching.length} scoring record${stillMatching.length===1?"":"s"} for ${label}. GitHub confirmed the deletion.`:`Deleted ${stillMatching.length} scoring record${stillMatching.length===1?"":"s"} from this browser copy. Reconnect GitHub storage before refreshing or closing the page.`;
+ }catch(error){
+  if(button){button.disabled=false;button.textContent="Delete"}
+  if(message)message.textContent=`Could not confirm deletion: ${error?.message||"GitHub save failed."} The original scoring records remain visible. Reconnect and try again.`;
+ }
 }
 function beginEditScoring(groupKey){const group=scoredGroups().find(g=>g.key===groupKey);if(!group)return;editingScoreGroupKey=groupKey;const first=group.records[0];$("scoreSeries").value=group.series||"SMX";updateScoreClass();const division=group.division||first.riderClass||"";if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;$("scoreEvent").value=group.event;$("scoreRound").value=clean(group.round);renderScoreScheduleOptions();const matchingEvent=read(K.CAL,[]).find(e=>eventRoom(e.series)===(group.series||"")&&String(e.round??"")===String(group.round??"")&&norm(e.name)===norm(group.event));$("scoreScheduleEvent").value=matchingEvent?String(matchingEvent.id):"";if(group.series==="SMX"){$("scoreSmxEventType").value=["Supercross","Motocross","SMX"].includes(group.eventType)?group.eventType:smxEventFormatFromSchedule(matchingEvent);if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value=group.supercrossScoringFormat||first.supercrossScoringFormat||"Standard";}if($("scoreRaceSize"))$("scoreRaceSize").value=String(Number(first.raceSize||0)||(["F1","MotoGP"].includes(group.series)?22:20));scoringPhase=group.scoringPhase||"Moto 1";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase===scoringPhase);b.setAttribute('aria-selected',b.dataset.scorePhase===scoringPhase?'true':'false')});updateScoreClass();if([...$("scoreClass").options].some(o=>o.value===division))$("scoreClass").value=division;updateScoreModeControls();renderScoreEntryTable();for(const record of group.records){const place=Number(record.place),row=document.querySelector(`#scoreEntryTable tr[data-score-row="${place}"]`);if(!row)continue;const select=row.querySelector(".score-rider-select"),rid=String(record.riderId||"");if(select&&[...select.options].some(o=>o.value===rid))select.value=rid;const savedBonuses=Array.isArray(record.bonuses)?record.bonuses:[];row.querySelectorAll("[data-bonus]").forEach(check=>{const bonus=scoreFormatConfig().bonuses.find(([k])=>k===check.dataset.bonus);check.checked=!!bonus&&savedBonuses.includes(bonus[1])});updateScoreRow(row)}syncScoreRiderOptions();$("scoreSubmitButton").textContent="Save Scoring Changes";$("cancelScoreEdit").hidden=false;$("scoreMessage").textContent=`Editing ${group.event}${clean(group.round)?` · Round ${group.round}`:""} (${group.series} / ${division}${group.scoringPhase?` / ${group.scoringPhase}`:""}). Saving replaces these previously recorded results.`;$("scoreForm").scrollIntoView({behavior:"smooth",block:"start"})}
 function cancelScoreEdit(){editingScoreGroupKey=null;scoringPhase="";$("scoreForm").reset();$("scoreSeries").value="SMX";$("scoreSmxEventType").value="SMX";if($("scoreSmxSupercrossFormat"))$("scoreSmxSupercrossFormat").value="Standard";if($("scoreRaceSize"))$("scoreRaceSize").value="20";document.querySelectorAll('[data-score-phase]').forEach(b=>{b.classList.toggle('active',b.dataset.scorePhase==="Moto 1");b.setAttribute('aria-selected',b.dataset.scorePhase==="Moto 1"?'true':'false')});updateScoreClass();$("scoreSubmitButton").textContent="Record Race Results";$("cancelScoreEdit").hidden=true;$("scoreMessage").textContent="Scoring edit cancelled."}
@@ -3070,7 +3104,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-batch-history-profile-cache-20261211b")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-scoring-group-delete-20261213a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

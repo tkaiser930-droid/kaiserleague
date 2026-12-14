@@ -140,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-batch-history-profile-cache-20261211b\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-scoring-group-delete-20261213a\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -201,7 +201,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-batch-history-profile-cache-20261211b") {
+    if (status.build !== "kf-scoring-group-delete-20261213a") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -515,6 +515,56 @@
     }).catch(error => {
       lastError = error;
       if (targetYear === Number(seasonYear)) setStatus("GitHub save unavailable: " + error.message + ". Your scoring changes remain in this page's working copy; retry without refreshing.", "warn");
+      throw error;
+    });
+    pending = task.catch(error => { lastError = error; });
+    return task;
+  }
+
+  function storageDeleteScoreGroup(groupKey, nextScores) {
+    const normalizedGroupKey = String(groupKey || "");
+    if (!normalizedGroupKey || !Array.isArray(nextScores)) return Promise.reject(new Error("Select a scored event group before deleting its results."));
+    if (!LARGE_MEMORY_KEYS.has("kaiserFantasyScores")) return Promise.reject(new Error("Scoring history is not available for optimized deletion."));
+    const targetYear = Number(seasonYear), key = "kaiserFantasyScores", token = seasonToken(targetYear, key);
+    const updatedAt = Math.max(Date.now(), localTimeForYear(key, targetYear) + 1);
+    if (mode !== "server") {
+      loadedKeys.add(token);
+      memoryValues.set(token, nextScores);
+      memoryUpdatedAt.set(token, updatedAt);
+      memoryUnsynced.delete(token);
+      return Promise.resolve("browser");
+    }
+    dirtyKeys.add(token);
+    if (targetYear === Number(seasonYear)) setStatus("Deleting the selected scoring event from GitHub…", "saving");
+    // Unlike a normal edit, a deletion is committed remotely before the browser
+    // removes the group from its working copy. A failed request therefore leaves
+    // the event visible and retryable rather than hiding an uncommitted deletion.
+    const task = pending.then(async () => {
+      const result = await apiPutScoreGroup(normalizedGroupKey, [], updatedAt, targetYear);
+      if (result.applied === false) throw new Error("A newer scoring update exists on GitHub. Refresh the scoring history before deleting this event again.");
+      loadedKeys.add(token);
+      memoryValues.set(token, nextScores);
+      memoryUpdatedAt.set(token, updatedAt);
+      memoryUnsynced.delete(token);
+      localStorage.removeItem(seasonLocalKey(targetYear, key));
+      localStorage.removeItem(seasonLocalKey(targetYear, key, "saved_at"));
+      localStorage.removeItem(seasonLocalKey(targetYear, key, "unsynced"));
+      if (targetYear === Number(seasonYear)) {
+        localStorage.removeItem(key);
+        localStorage.removeItem(TS_PREFIX + key);
+        localStorage.removeItem(UNSYNCED_PREFIX + key);
+        localStorage.removeItem(MIRROR_OWNER_PREFIX + key);
+      }
+      dirtyKeys.delete(token);
+      if (dirtyKeys.size === 0) {
+        lastError = null;
+        if (targetYear === Number(seasonYear)) setStatus("Connected", "good");
+      }
+      return "server";
+    }).catch(error => {
+      dirtyKeys.delete(token);
+      lastError = error;
+      if (targetYear === Number(seasonYear)) setStatus("Scoring deletion was not saved: " + error.message + ". The original results remain visible; retry the delete after reconnecting.", "warn");
       throw error;
     });
     pending = task.catch(error => { lastError = error; });
@@ -950,6 +1000,7 @@
     writeMany: storageWriteMany,
     writeEntities: storageWriteEntities,
     writeScoreGroup: storageWriteScoreGroup,
+    deleteScoreGroup: storageDeleteScoreGroup,
     writeScoreRecords: storageWriteScoreRecords,
     read: storageRead,
     writeLarge: storageWriteLarge,
@@ -1068,7 +1119,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-batch-history-profile-cache-20261211b";
+    script.src = "app.js?v=kf-scoring-group-delete-20261213a";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }

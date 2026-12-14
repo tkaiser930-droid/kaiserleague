@@ -57,19 +57,19 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-batch-history-profile-cache-20261211b/,
+      assert.match(html, /bootstrap\.js\?v=kf-scoring-group-delete-20261213a/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-batch-history-profile-cache-20261211b/,
+  assert.match(bootstrap, /app\.js\?v=kf-scoring-group-delete-20261213a/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
   assert.match(bootstrap, /fetchJson\(yearUrl\("\/api\/state\/"/, "GitHub writes should use the bounded retry wrapper");
-  assert.match(bootstrap, /status.build !== "kf-batch-history-profile-cache-20261211b"/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /status.build !== "kf-scoring-group-delete-20261213a"/, "an older cached server deployment must not be accepted as connected");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
-  const expectedBuild = "kf-batch-history-profile-cache-20261211b";
+  const expectedBuild = "kf-scoring-group-delete-20261213a";
   assert.match(server, new RegExp(`const BUILD_ID = "${expectedBuild}"`), "the Node server must report the current storage-status build");
   assert.match(bootstrap, new RegExp(`status\\.build !== "${expectedBuild}"`), "the startup storage check must accept exactly the current Node server build");
   assert.match(app, new RegExp(`info\\.build!=="${expectedBuild}"`), "the Data & Backup storage check must accept exactly the same Node server build");
@@ -84,7 +84,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // direct GitHub probe reports an outage.
   const unavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-batch-history-profile-cache-20261211b", error: "Could not reach api.github.com" }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: false, build: "kf-scoring-group-delete-20261213a", error: "Could not reach api.github.com" }) };
     }
     throw new Error(`Unexpected request after failed live GitHub probe: ${url}`);
   });
@@ -97,7 +97,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   // the selected season state through the same Node service.
   const stateApiUnavailable = await runBootstrap(async url => {
     if (String(url).startsWith("/api/github/status")) {
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-batch-history-profile-cache-20261211b", activeYear: 2027, statusYear: 2027 }) };
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 }) };
     }
     if (String(url).startsWith("/api/state")) throw new TypeError("Failed to fetch season state");
     throw new Error(`Unexpected request after state API failure: ${url}`);
@@ -114,7 +114,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     const parsed = new URL(String(url), "https://league.example");
     const method = String(options.method || "GET").toUpperCase();
     const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
-    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-batch-history-profile-cache-20261211b", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && method === "GET") {
       assert.equal(parsed.searchParams.get("excludeScores"), "1", "initial page startup explicitly defers the large scoring ledger");
       return json({ state: { kaiserFantasyAthletes: [], kaiserFantasyTeams: [], kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] }, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 10, scoreCount: 1, teams: { "team-1": { total: 12, bySeries: { SMX: 12 } } }, athletesByName: { testathlete: { points: 12, count: 1 } }, athletesById: {} } });
@@ -144,7 +144,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     const parsed = new URL(String(url), "https://league.example");
     const method = String(options.method || "GET").toUpperCase();
     const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
-    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-batch-history-profile-cache-20261211b", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status") return json({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && method === "GET") return json({
       state: {}, keyUpdatedAt: {}, savedAt: liveScoreStamp, activeYear: 2027, seasonYear: 2027,
       deferredKeys: ["kaiserFantasyScores"],
@@ -166,6 +166,53 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   assert.equal(liveLedgerFetches, 2, "a changed score summary triggers exactly one current-ledger refresh");
   assert.equal(liveScoreSync.window.KFStorage.read("kaiserFantasyScores").length, 2, "loaded score detail views receive newly recorded results");
 
+  // Deleting one scored event must use the small result-group API and must not
+  // remove the event from the browser working copy until GitHub confirms it.
+  const deleteFixtures = [
+    { id: "delete-a", resultGroupId: "delete-group", series: "SMX", division: "450", event: "Anaheim", round: 1, points: 25 },
+    { id: "delete-b", resultGroupId: "delete-group", series: "SMX", division: "450", event: "Anaheim", round: 1, points: 22 },
+    { id: "keep-c", resultGroupId: "keep-group", series: "SMX", division: "250", event: "Anaheim", round: 1, points: 25 }
+  ];
+  let deleteRequest = null;
+  let rejectGroupDelete = false;
+  const groupDeleteStorage = await runBootstrap(async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    const json = (value, status = 200) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => "application/json" }, json: async () => value });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: { kaiserFantasyScores: 10 }, savedAt: 10, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 10, scoreCount: deleteFixtures.length, teams: {}, athletesByName: {}, athletesById: {} } });
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "GET") return json({ ok: true, key: "kaiserFantasyScores", value: deleteFixtures, exists: true, updatedAt: 10, savedAt: 10, seasonYear: 2027 });
+    if (parsed.pathname === "/api/scoring/result-group" && method === "PUT") {
+      deleteRequest = { body: JSON.parse(options.body), url: parsed.pathname + parsed.search };
+      if (rejectGroupDelete) return json({ error: "Simulated GitHub conflict" }, 409);
+      return json({ ok: true, applied: true, savedAt: 11, storage: "GitHub", seasonYear: 2027 });
+    }
+    throw new Error(`Unexpected result-group delete test request: ${method} ${parsed.pathname}`);
+  });
+  await groupDeleteStorage.window.KFStorage.loadKey("kaiserFantasyScores");
+  const remainingAfterDelete = deleteFixtures.filter(record => record.resultGroupId !== "delete-group");
+  assert.equal(await groupDeleteStorage.window.KFStorage.deleteScoreGroup("id:delete-group", remainingAfterDelete), "server", "a successful group delete resolves only after API confirmation");
+  assert.equal(deleteRequest.url, "/api/scoring/result-group?year=2027", "group deletion targets the selected season's result-group endpoint");
+  assert.equal(deleteRequest.body.replaceGroupKey, "id:delete-group");
+  assert.deepEqual(deleteRequest.body.records, [], "the API receives an empty record set for the selected result group only");
+  assert.deepEqual(Array.from(groupDeleteStorage.window.KFStorage.read("kaiserFantasyScores"), record => record.id), ["keep-c"], "the confirmed delete updates the local scoring ledger and preserves other groups");
+
+  let failedDeleteRequestCount = 0;
+  const failedDeleteStorage = await runBootstrap(async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    const json = (value, status = 200) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => "application/json" }, json: async () => value });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: { kaiserFantasyScores: 10 }, savedAt: 10, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 10, scoreCount: deleteFixtures.length, teams: {}, athletesByName: {}, athletesById: {} } });
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "GET") return json({ ok: true, key: "kaiserFantasyScores", value: deleteFixtures, exists: true, updatedAt: 10, savedAt: 10, seasonYear: 2027 });
+    if (parsed.pathname === "/api/scoring/result-group" && method === "PUT") { failedDeleteRequestCount++; return json({ error: "Simulated GitHub conflict" }, 409); }
+    throw new Error(`Unexpected failed-delete test request: ${method} ${parsed.pathname}`);
+  });
+  await failedDeleteStorage.window.KFStorage.loadKey("kaiserFantasyScores");
+  await assert.rejects(failedDeleteStorage.window.KFStorage.deleteScoreGroup("id:delete-group", remainingAfterDelete), /Simulated GitHub conflict/, "a rejected remote delete is surfaced to the commissioner");
+  assert.equal(failedDeleteRequestCount, 1, "non-retryable GitHub conflicts do not issue duplicate deletion requests");
+  assert.deepEqual(Array.from(failedDeleteStorage.window.KFStorage.read("kaiserFantasyScores"), record => record.id), ["delete-a", "delete-b", "keep-c"], "failed deletion leaves every original result visible and retryable");
+
   // Large scoring histories must not use fetch keepalive: browsers impose a
   // small aggregate body limit on keepalive requests (typically 64 KiB), which
   // makes larger score payloads fail in the browser before reaching Node.
@@ -179,7 +226,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
       json: async () => value
     });
     if (parsed.pathname === "/api/github/status" && method === "GET") {
-      return jsonResponse({ configured: true, verified: true, build: "kf-batch-history-profile-cache-20261211b", activeYear: 2027, statusYear: 2027 });
+      return jsonResponse({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
     }
     if (parsed.pathname === "/api/state" && method === "GET") {
       return jsonResponse({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027, deferredKeys: ["kaiserFantasyScores"], scoreSummary: { updatedAt: 0, scoreCount: 0, teams: {}, athletesByName: {}, athletesById: {} } });
@@ -223,7 +270,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     const parsed = new URL(String(url), "https://league.example");
     const method = String(options.method || "GET").toUpperCase();
     const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
-    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-batch-history-profile-cache-20261211b", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status" && method === "GET") return json({ configured: true, verified: true, build: "kf-scoring-group-delete-20261213a", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && method === "GET") return json({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
     if (parsed.pathname === "/api/state/kaiserFantasyScores" && method === "PUT") {
       if (rejectFirstQuotaSave) {
