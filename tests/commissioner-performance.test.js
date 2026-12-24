@@ -7,7 +7,7 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const bootstrap = fs.readFileSync(path.join(root, "bootstrap.js"), "utf8");
-const buildId = "kf-scoring-group-delete-20261213a";
+const buildId = "kf-athlete-archive-profile-link-20261224b";
 
 function section(source, start, end) {
   const a = source.indexOf(start);

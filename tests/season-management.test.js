@@ -15,9 +15,10 @@ const BOOTSTRAP_SOURCE = fs.readFileSync(path.join(ROOT, "bootstrap.js"), "utf8"
 const COMMISSIONER_HTML = fs.readFileSync(path.join(ROOT, "commissioner.html"), "utf8");
 const DRAFT_HTML = fs.readFileSync(path.join(ROOT, "draft.html"), "utf8");
 const REPO_PREFIX = "/repos/test-owner/test-league";
-assert.match(APP_SOURCE, /Most Recent Scored Results/, "athlete profiles show recent results across published seasons");
-assert.match(APP_SOURCE, /Career average \/ round/, "athlete profiles display a career average per round");
-assert.match(APP_SOURCE, /Career rounds scored/, "athlete profiles display rounds accumulated across seasons");
+const ATHLETE_MODAL_SOURCE = APP_SOURCE.slice(APP_SOURCE.indexOf("function openAthleteDetail("), APP_SOURCE.indexOf("function athleteResultDateValue("));
+assert.match(ATHLETE_MODAL_SOURCE, /athleteSeasonPoints\(a\)/, "the lightweight athlete popup displays current-season points");
+assert.match(ATHLETE_MODAL_SOURCE, /View full athlete profile on Kaiser Motorsports Results Archive/, "the athlete popup links to the full Results Archive profile");
+assert.doesNotMatch(ATHLETE_MODAL_SOURCE, /loadPublicAthleteHistory|Most Recent Scored Results|Career average|Career rounds scored|Career scored segments/, "the main-site athlete popup does not load cross-season career history");
 assert.doesNotMatch(APP_SOURCE, /Previously Scored Results|Archived Season Results|No archived results have been published/, "old split result placeholders are removed from athlete profiles");
 assert.doesNotMatch(APP_SOURCE, /Historical Workspace|Historical workspace/, "commissioner season selector and summary do not present a separate workspace lifecycle");
 assert.match(APP_SOURCE, /· Archived/, "every non-current year is labeled as an archived season in the commissioner selector");
@@ -258,7 +259,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-scoring-group-delete-20261213a";
+    const expectedStorageBuild = "kf-athlete-archive-profile-link-20261224b";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");

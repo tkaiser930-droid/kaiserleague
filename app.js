@@ -240,17 +240,26 @@ function athleteScoringSummary(a){
  return {records,total,rounds,average:rounds?total/rounds:0};
 }
 function ordinalPlace(value){const place=Number(value);if(!Number.isFinite(place)||place<1)return "—";const lastTwo=place%100,suffix=lastTwo>=11&&lastTwo<=13?"th":({1:"st",2:"nd",3:"rd"}[place%10]||"th");return `${place}${suffix}`}
+function resultsArchiveAthleteProfileUrl(athlete){
+ const configured=clean(window.KF_RESULTS_ARCHIVE_URL||"");
+ const base=configured||"https://kaiser-motorsports-results-archive.onrender.com/";
+ const url=new URL(base,window.location.href);
+ url.searchParams.set("year",activeSeasonYear());
+ if(id(athlete))url.searchParams.set("athleteId",id(athlete));
+ url.searchParams.set("athleteName",name(athlete));
+ url.searchParams.set("athleteClass",cls(athlete));
+ url.hash="athlete-history";
+ return url.toString();
+}
 function openAthleteDetail(athleteId){
  const a=athletes().find(item=>id(item)===String(athleteId));if(!a)return;
  let dialog=$("athleteDetailDialog");
  if(!dialog){dialog=document.createElement("dialog");dialog.id="athleteDetailDialog";dialog.className="athlete-detail-dialog";document.body.append(dialog);dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()})}
- const currentOwner=owner(a);
- dialog._athleteHistoryProfile=a;
- dialog.innerHTML=`<div class="athlete-detail-shell">${athleteBannerHTML(a)}<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats" id="athleteDetailCareerStats"><div><strong>—</strong><span>Current season points</span></div><div><strong>—</strong><span>Career average / round</span></div><div><strong>—</strong><span>Career rounds scored</span></div><div><strong>—</strong><span>Career scored segments</span></div></div><section class="athlete-detail-results" id="allAthleteResults"><div class="athlete-detail-results-heading"><h3>Most Recent Scored Results</h3><span>All public seasons</span></div><p class="muted">Loading the rider's scored results across seasons…</p></section><section class="athlete-race-detail" id="athleteRaceDetail" hidden></section></div>`;
+ const currentOwner=owner(a),currentPoints=Number(athleteSeasonPoints(a)||0),season=activeSeasonYear();
+ const archiveUrl=resultsArchiveAthleteProfileUrl(a);
+ dialog.innerHTML=`<div class="athlete-detail-shell">${athleteBannerHTML(a)}<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats athlete-detail-stats-current" id="athleteDetailSeasonPoints"><div><strong>${currentPoints.toLocaleString()}</strong><span>${esc(season)} Season Points</span></div></div><a class="athlete-results-archive-link" href="${esc(archiveUrl)}" target="_blank" rel="noopener noreferrer">View full athlete profile on Kaiser Motorsports Results Archive ↗</a></div>`;
  const close=dialog.querySelector("[data-close-athlete-detail]");if(close)close.onclick=()=>dialog.close();
- if(!dialog.dataset.raceDetailListener){dialog.addEventListener("click",event=>{const trigger=event.target.closest("[data-athlete-race-result]");if(!trigger)return;event.preventDefault();event.stopPropagation();loadPublicRaceResults(dialog._athleteHistoryProfile,dialog,trigger)});dialog.dataset.raceDetailListener="1"}
  if(typeof dialog.showModal==="function"){if(!dialog.open)dialog.showModal()}else dialog.setAttribute("open","");
- loadPublicAthleteHistory(a,dialog);
 }
 function athleteResultDateValue(record){return Date.parse(record?.eventDate||"")||0}
 function athleteHistorySeriesKey(record){const raw=clean(record?.series||record?.riderClass||record?.division||"");return norm(canonicalScoreSeries(eventRoom(raw)))}
@@ -3105,7 +3114,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-scoring-group-delete-20261213a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-athlete-archive-profile-link-20261224b")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
