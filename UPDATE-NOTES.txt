@@ -701,3 +701,11 @@ BATCH IMPORT CROSS-SEASON NAME CHECK PERFORMANCE
 - The new 24-rider table retains the full 22-rider point schedule and adds two zero-point positions for 23rd and 24th. Those positions remain available for applicable bonus selections.
 - The chosen field size and 24-row scoring table are restored when editing previously saved scoring groups and are saved on each new scoring segment.
 - F1 and MotoGP field-size choices and scoring tables are unchanged.
+
+ATHLETE POPUP PERFORMANCE UPDATE — 2026-12-24
+------------------------------------------------
+- The main-site athlete popup now displays only current-season points.
+- Opening the popup no longer requests the cross-season athlete-history endpoint or downloads archived scoring ledgers.
+- A direct link opens the matching athlete profile in the Kaiser Motorsports Results Archive using the active season, athlete ID, name and class.
+- The Results Archive now supports those profile deep links and opens the matching athlete profile automatically.
+

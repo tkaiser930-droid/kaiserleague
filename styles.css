@@ -252,6 +252,9 @@ body[data-page="home"] #topUndraftedAthletes {
 .athlete-detail-meta{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:14px 0;color:#c4c5d0;font-size:12px}
 .athlete-detail-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0 22px}
 .athlete-detail-stats>div{min-width:0;padding:13px 15px;border:1px solid #393b4b;border-radius:10px;background:#1a1d29}
+.athlete-detail-stats-current{grid-template-columns:minmax(190px,260px);margin-bottom:14px}
+.athlete-results-archive-link{display:inline-flex;align-items:center;gap:8px;max-width:100%;margin:0 0 8px;padding:10px 13px;border:1px solid #625537;border-radius:9px;color:var(--gold);font-size:12px;font-weight:900;text-decoration:none;transition:background .15s ease,border-color .15s ease}
+.athlete-results-archive-link:hover{background:#292536;border-color:var(--gold);text-decoration:underline}
 .athlete-detail-stats strong{display:block;color:var(--gold);font:900 25px 'Barlow Condensed',Impact,sans-serif;font-variant-numeric:tabular-nums}
 .athlete-detail-stats span{display:block;margin-top:2px;color:#b8bac7;font-size:11px;font-weight:700}
 .athlete-detail-results-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
