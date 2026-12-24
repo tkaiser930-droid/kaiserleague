@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-athlete-archive-profile-link-20261224b";
+const BUILD_ID = "kf-athlete-archive-profile-link-20261224c-runtime-config";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -2008,6 +2008,19 @@ async function handleApi(req, res, url) {
   return send(res, 404, { error: "API endpoint not found." });
 }
 
+function runtimeConfigScript() {
+  // This URL is intentionally public browser configuration, not a secret.
+  // Render exposes it server-side and each HTML response injects it before app.js runs.
+  const archiveUrl = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
+  const encoded = JSON.stringify(archiveUrl).replace(/</g, "\\u003c");
+  return `window.KF_RESULTS_ARCHIVE_URL = ${encoded};`;
+}
+function injectRuntimeConfig(html) {
+  const tag = `<script>${runtimeConfigScript()}</script>`;
+  const source = String(html);
+  return /<\/head\s*>/i.test(source) ? source.replace(/<\/head\s*>/i, `${tag}</head>`) : `${tag}${source}`;
+}
+
 async function serve(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
   if (url.pathname === "/healthz" && req.method === "GET") {
@@ -2033,8 +2046,11 @@ async function serve(req, res) {
   try {
     const stat = await fs.promises.stat(file);
     if (!stat.isFile()) return send(res, 404, "Not found", "text/plain; charset=utf-8");
-    const contents = await fs.promises.readFile(file);
-    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+    let contents = await fs.promises.readFile(file);
+    if (path.extname(file).toLowerCase() === ".html") {
+      contents = Buffer.from(injectRuntimeConfig(contents.toString("utf8")), "utf8");
+    }
+    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Length": contents.length });
     res.end(contents);
   } catch { return send(res, 404, "Not found", "text/plain; charset=utf-8"); }
 }
@@ -2066,5 +2082,5 @@ if (require.main === module) main().catch(error => { console.error("Server start
 module.exports = {
   loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
   applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
-  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main
+  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, runtimeConfigScript, injectRuntimeConfig, main
 };

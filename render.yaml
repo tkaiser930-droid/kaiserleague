@@ -27,6 +27,8 @@ services:
         value: league-data/season-index.json
       - key: KF_ACTIVE_SEASON
         value: "2027"
+      - key: KF_RESULTS_ARCHIVE_URL
+        sync: false
       - key: COMMISSIONER_PASSWORD
         sync: false
       - key: COMMISSIONER_SESSION_SECRET
