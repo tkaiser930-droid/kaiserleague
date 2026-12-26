@@ -709,3 +709,9 @@ ATHLETE POPUP PERFORMANCE UPDATE — 2026-12-24
 - A direct link opens the matching athlete profile in the Kaiser Motorsports Results Archive using the active season, athlete ID, name and class.
 - The Results Archive now supports those profile deep links and opens the matching athlete profile automatically.
 
+
+2026-12-25 — Combined SMX Champion / Points Leader Plate
+- When an athlete is both the reigning SMX champion and current points leader, the plate now uses gold numerals (#F2D16B) on the red points-leader background (#E60012).
+- The combined status takes precedence over the individual points-leader and reigning-SMX-champion plate styles.
+- Athlete-history rendering recognizes the saved status flags and corrects older red/white color snapshots for display without rewriting stored results.
+- Individual points-leader, reigning-SMX-champion, Triple Crown, World Champion and MXON plate styles remain unchanged.

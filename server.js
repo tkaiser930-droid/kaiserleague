@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-athlete-archive-profile-link-20261224c-runtime-config";
+const BUILD_ID = "kf-draft-attendance-projection-20261225a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -1093,8 +1093,56 @@ function draftProjectionRoomForSeries(value) {
   if (["f1", "f2", "f3", "f1academy"].includes(key)) return "F1";
   return "";
 }
+function draftProjectionEventType(value, detail = "") {
+  const type = normalizedName(value || "");
+  if (type === "eastwest") return "supercross";
+  if (!type && normalizedName(detail) === "eastwest") return "supercross";
+  return type;
+}
 function recordMatchesSmxProjectionType(record, selectedType) {
-  return normalizedName(record?.eventType || "") === normalizedName(selectedType);
+  return draftProjectionEventType(record?.eventType, record?.eventTypeDetail) === draftProjectionEventType(selectedType);
+}
+function draftProjectionEventKey(record, year, scheduled = null) {
+  const eventId = String(scheduled?.id || record?.scheduledEventId || "").trim();
+  if (eventId) return `${Number(year)}|event:${eventId}`;
+  const eventName = normalizedName(scheduled?.name || record?.event || "");
+  const round = String(scheduled?.round ?? record?.round ?? "").trim();
+  return `${Number(year)}|event:${eventName}|round:${round}`;
+}
+function draftProjectionRegion(value) {
+  const region = normalizedName(value || "");
+  if (["east", "eastern", "250east"].includes(region)) return "East";
+  if (["west", "western", "250west"].includes(region)) return "West";
+  if (["eastwest", "showdown", "eastwestshowdown", "250eastwest"].includes(region)) return "East/West";
+  return "";
+}
+function buildDraftProjectionRoundIndex(database, room, smxEventType, year, cutoffDate) {
+  const state = database?.state || {};
+  const schedule = Array.isArray(state.kaiserFantasySchedule) ? state.kaiserFantasySchedule : [];
+  const scores = Array.isArray(state.kaiserFantasyScores) ? state.kaiserFantasyScores : [];
+  const rounds = new Map();
+  for (const event of schedule) {
+    if (draftProjectionRoomForSeries(event?.series) !== room) continue;
+    if (room === "SMX" && draftProjectionEventType(event?.eventType, event?.eventTypeDetail) !== draftProjectionEventType(smxEventType)) continue;
+    const eventDate = String(event?.date || "").slice(0, 10);
+    if (eventDate && cutoffDate && eventDate > cutoffDate) continue;
+    const key = draftProjectionEventKey({}, year, event);
+    rounds.set(key, { key, region: draftProjectionRegion(event?.eventTypeDetail), source: "schedule" });
+  }
+  // Include scored rounds that are missing from an incomplete legacy schedule.
+  // A saved result is proof that the event was run, even if its date metadata is absent.
+  const eventById = new Map(schedule.map(event => [String(event?.id || ""), event]));
+  for (const record of scores) {
+    if (draftProjectionRoomForSeries(record?.series || record?.riderClass || record?.division) !== room) continue;
+    const scheduled = resolveAthleteHistoryScheduledEvent(record, schedule) || eventById.get(String(record?.scheduledEventId || "")) || null;
+    if (room === "SMX" && draftProjectionEventType(record?.eventType || scheduled?.eventType, record?.eventTypeDetail || scheduled?.eventTypeDetail) !== draftProjectionEventType(smxEventType)) continue;
+    const key = draftProjectionEventKey(record, year, scheduled);
+    const region = draftProjectionRegion(record?.eventTypeDetail || scheduled?.eventTypeDetail);
+    const existing = rounds.get(key);
+    if (!existing) rounds.set(key, { key, region, source: "score" });
+    else if (!existing.region && region) existing.region = region;
+  }
+  return rounds;
 }
 function summarizeHistoricalRider(database, riderId, riderName, riderClass, year) {
   const state = database.state || {};
@@ -1114,8 +1162,8 @@ function summarizeHistoricalRider(database, riderId, riderName, riderClass, year
       riderSecondarySeries: Array.isArray(record.riderSecondarySeries) ? record.riderSecondarySeries : (Array.isArray(athlete?.secondarySeries) ? athlete.secondarySeries : []),
       riderNumber: record.riderNumber || athlete?.number || "", riderRaceTeam: record.riderRaceTeam || record.raceTeam || athlete?.raceTeam || "",
       manufacturer: record.manufacturer || athlete?.manufacturer || "", nationality: record.nationality || athlete?.nationality || "", series: record.series || "", division: record.division || record.riderClass || "",
-      event: record.event || scheduled?.name || "", eventDate: athleteHistoryEventDate(record, scheduledEvents), round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", scoringPhase: athleteHistoryDisplayPhase(record),
-      scheduledEventId: record.scheduledEventId || "", place: record.place || 0, basePoints: Number(record.basePoints || 0), bonusPoints: Number(record.bonusPoints || 0), pointMultiplier: Number(record.pointMultiplier || 1), points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
+      event: record.event || scheduled?.name || "", eventDate: athleteHistoryEventDate(record, scheduledEvents), round: record.round ?? scheduled?.round ?? "", eventType: record.eventType || scheduled?.eventType || "", eventTypeDetail: record.eventTypeDetail || scheduled?.eventTypeDetail || "", scoringPhase: athleteHistoryDisplayPhase(record),
+      scheduledEventId: scheduled?.id || record.scheduledEventId || "", place: record.place || 0, basePoints: Number(record.basePoints || 0), bonusPoints: Number(record.bonusPoints || 0), pointMultiplier: Number(record.pointMultiplier || 1), points: Number(record.points || 0), bonuses: Array.isArray(record.bonuses) ? record.bonuses : [],
       raceSize: Number(record.raceSize || 0) || 0,
       riderTeamColorAtScoring: record.riderTeamColorAtScoring || "", riderTeamAccentAtScoring: record.riderTeamAccentAtScoring || "", riderManufacturerColorAtScoring: record.riderManufacturerColorAtScoring || "",
       riderNumberPlateBackgroundAtScoring: record.riderNumberPlateBackgroundAtScoring || "", riderNumberPlateInkAtScoring: record.riderNumberPlateInkAtScoring || "",
@@ -1584,6 +1632,10 @@ async function handleApi(req, res, url) {
       catch (error) { console.warn(`Could not read ${year} for public draft projections: ${error.message}`); }
     }
 
+    const projectionToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const roundIndexes = new Map(databases.map(({ year, database }) => [
+      year, buildDraftProjectionRoundIndex(database, room, smxEventType, year, projectionToday)
+    ]));
     const projections = [];
     for (const athlete of currentAthletes) {
       if (!athlete || athlete.seriesArchived) continue;
@@ -1598,19 +1650,63 @@ async function handleApi(req, res, url) {
       const riderId = athlete.id || athlete.riderId || "";
       const riderName = athlete.name || athlete.riderName || "Unnamed athlete";
       const rounds = new Set();
+      const yearlyParticipation = [];
       let totalPoints = 0;
+      const known250RegionsAcrossTimeline = new Set();
 
       for (const { year, database } of databases) {
         const summary = summarizeHistoricalRider(database, riderId, riderName, projectionClass, year);
+        const seasonRounds = new Set();
+        const seasonRegions = new Set();
+        let seasonPoints = 0;
         for (const record of summary.records) {
           const division = String(record.division || record.riderClass || "").trim();
           const recordRoom = draftProjectionRoomForSeries(record.series || record.riderClass || division);
           if (normalizedName(division) !== normalizedName(projectionClass) || recordRoom !== room) continue;
           if (room === "SMX" && !recordMatchesSmxProjectionType(record, smxEventType)) continue;
-          totalPoints += Number(record.points || 0);
-          rounds.add(scoreRoundKey({ ...record, seasonYear: year }));
+          const eventKey = draftProjectionEventKey(record, year);
+          seasonRounds.add(eventKey);
+          rounds.add(eventKey);
+          seasonPoints += Number(record.points || 0);
+          if (room === "SMX" && normalizedName(projectionClass) === "250" && normalizedName(smxEventType) === "supercross") {
+            const region = draftProjectionRegion(record.eventTypeDetail);
+            if (region === "East" || region === "West") {
+              seasonRegions.add(region);
+              known250RegionsAcrossTimeline.add(region);
+            }
+          }
         }
+        totalPoints += seasonPoints;
+        yearlyParticipation.push({ year, rounds: seasonRounds, regions: seasonRegions, points: seasonPoints });
       }
+
+      let totalRoundsRun = 0;
+      const is250Supercross = room === "SMX" && normalizedName(projectionClass) === "250" && normalizedName(smxEventType) === "supercross";
+      for (const season of yearlyParticipation) {
+        // A year with no starts for this athlete/class is not part of this
+        // athlete's projection window and must not dilute attendance.
+        if (!season.rounds.size) continue;
+        const runRounds = [...(roundIndexes.get(season.year)?.values() || [])];
+        let eligibleRunRounds = runRounds;
+        if (is250Supercross) {
+          // Regional riders only have the rounds available to their coast plus
+          // every East/West Showdown. If this season has no regional entry, reuse
+          // a single known coast from the selected history window; when still
+          // ambiguous, include both regional calendars rather than guessing.
+          let eligibleRegions = season.regions;
+          if (!eligibleRegions.size && known250RegionsAcrossTimeline.size === 1) eligibleRegions = known250RegionsAcrossTimeline;
+          eligibleRunRounds = runRounds.filter(round => !round.region || round.region === "East/West"
+            || !eligibleRegions.size || eligibleRegions.has(round.region));
+        }
+        // The round records remain a safety floor for older seasons whose
+        // schedule file may be incomplete or absent.
+        const seasonRoundsRun = Math.max(eligibleRunRounds.length, season.rounds.size);
+        totalRoundsRun += seasonRoundsRun;
+      }
+      const average = rounds.size ? totalPoints / rounds.size : 0;
+      const enteredRounds = rounds.size;
+      const participationRate = totalRoundsRun ? Math.min(1, enteredRounds / totalRoundsRun) : 0;
+      const projectedScore = average * participationRate;
 
       projections.push({
         id: String(riderId || normalizedName(riderName) + "-" + normalizedName(primaryClass)),
@@ -1631,14 +1727,18 @@ async function handleApi(req, res, url) {
         nationalityRegion: String(athlete.nationalityRegion || ""),
         manufacturer: String(athlete.manufacturer || ""),
         raceTeam: String(athlete.raceTeam || athlete.riderRaceTeam || ""),
-        average: rounds.size ? totalPoints / rounds.size : 0,
-        rounds: rounds.size,
+        average,
+        rounds: enteredRounds,
+        totalRoundsRun,
+        participationRate,
+        projectedScore,
         totalPoints,
         averageClass: projectionClass
       });
     }
 
-    projections.sort((a, b) => Number(b.average) - Number(a.average)
+    projections.sort((a, b) => Number(b.projectedScore) - Number(a.projectedScore)
+      || Number(b.average) - Number(a.average)
       || Number(b.rounds) - Number(a.rounds)
       || Number(b.totalPoints) - Number(a.totalPoints)
       || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -2008,19 +2108,6 @@ async function handleApi(req, res, url) {
   return send(res, 404, { error: "API endpoint not found." });
 }
 
-function runtimeConfigScript() {
-  // This URL is intentionally public browser configuration, not a secret.
-  // Render exposes it server-side and each HTML response injects it before app.js runs.
-  const archiveUrl = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
-  const encoded = JSON.stringify(archiveUrl).replace(/</g, "\\u003c");
-  return `window.KF_RESULTS_ARCHIVE_URL = ${encoded};`;
-}
-function injectRuntimeConfig(html) {
-  const tag = `<script>${runtimeConfigScript()}</script>`;
-  const source = String(html);
-  return /<\/head\s*>/i.test(source) ? source.replace(/<\/head\s*>/i, `${tag}</head>`) : `${tag}${source}`;
-}
-
 async function serve(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
   if (url.pathname === "/healthz" && req.method === "GET") {
@@ -2046,11 +2133,8 @@ async function serve(req, res) {
   try {
     const stat = await fs.promises.stat(file);
     if (!stat.isFile()) return send(res, 404, "Not found", "text/plain; charset=utf-8");
-    let contents = await fs.promises.readFile(file);
-    if (path.extname(file).toLowerCase() === ".html") {
-      contents = Buffer.from(injectRuntimeConfig(contents.toString("utf8")), "utf8");
-    }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Content-Length": contents.length });
+    const contents = await fs.promises.readFile(file);
+    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
     res.end(contents);
   } catch { return send(res, 404, "Not found", "text/plain; charset=utf-8"); }
 }
@@ -2082,5 +2166,5 @@ if (require.main === module) main().catch(error => { console.error("Server start
 module.exports = {
   loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
   applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
-  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, runtimeConfigScript, injectRuntimeConfig, main
+  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main
 };
