@@ -747,8 +747,14 @@ function numberPlateColors(manufacturer,athlete={},requestedSeries=""){
   colors=["#000000",teamColors?.number||teamColors?.accent||teamColors?.color||"#D1D5DB"];
  }
  else colors=[mcolor(manufacturer),"#FFFFFF"];
- if(athlete.pointsLeader||athlete.pointsLeaderAtScoring) colors=["#E60012","#FFFFFF"];
- else if(competition==="SMX"&&athlete.reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
+ const pointsLeader=snapshotStatusEnabled(athlete.pointsLeader??athlete.pointsLeaderAtScoring??athlete.riderPointsLeaderAtScoring);
+ const reigningSMXChampion=snapshotStatusEnabled(athlete.reigningSMXChampion??athlete.reigningSMXChampionAtScoring??athlete.riderSMXChampionAtScoring);
+ // Combined reigning-SMX-champion and current-points-leader plate: gold numerals
+ // on the red points-leader background. This combination takes precedence over
+ // either status on its own, including when rendering saved result snapshots.
+ if(competition==="SMX"&&pointsLeader&&reigningSMXChampion) colors=["#E60012","#F2D16B"];
+ else if(pointsLeader) colors=["#E60012","#FFFFFF"];
+ else if(competition==="SMX"&&reigningSMXChampion) colors=["#6B2FB9","#F2D16B"];
  else if(competition==="Triple Crown Series"&&athlete.reigningTripleCrownChampion) colors=["#6B2FB9","#F2D16B"];
  else if(["MXGP","F1","MotoGP"].includes(competition)&&athlete.reigningWorldChampion) colors=["#000000","#F2D16B"];
  return colors;
@@ -774,7 +780,10 @@ function numberHTML(value,manufacturer,athlete={}){
   (athlete.reigningTripleCrownChampion&&competition!=="Triple Crown Series")||
   (athlete.reigningWorldChampion&&!["MXGP","F1","MotoGP"].includes(competition));
  const hasSavedColors=/^#[0-9a-f]{6}$/i.test(savedBackground)&&/^#[0-9a-f]{6}$/i.test(savedInk);
- const colors=hasSavedColors&&!staleTitleScope?[savedBackground,savedInk]:numberPlateColors(manufacturer,athlete,competition);
+ const pointsLeader=snapshotStatusEnabled(athlete.pointsLeaderAtScoring??athlete.riderPointsLeaderAtScoring??athlete.pointsLeader);
+ const reigningSMXChampion=snapshotStatusEnabled(athlete.reigningSMXChampionAtScoring??athlete.riderSMXChampionAtScoring??athlete.reigningSMXChampion);
+ const combinedSMXChampionLeader=competition==="SMX"&&pointsLeader&&reigningSMXChampion;
+ const colors=combinedSMXChampionLeader?numberPlateColors(manufacturer,athlete,competition):(hasSavedColors&&!staleTitleScope?[savedBackground,savedInk]:numberPlateColors(manufacturer,athlete,competition));
  return `<span class="race-number" style="--number-color:${colors[0]};--number-ink:${colors[1]}" aria-label="Racing number ${esc(n)}">${esc(n)}</span>`
 }
 function athletePlateSnapshotFromRecord(athlete,record){
@@ -797,11 +806,12 @@ function athletePlateSnapshotFromRecord(athlete,record){
   nationality:normalizeNationality(record?.nationality||record?.riderNationality||athlete?.nationality||athlete?.riderNationality||KNOWN_NATIONALITY[norm(record?.riderName||record?.athleteName||athlete?.name)]||""),
   numberPlateBackgroundAtScoring:record?.riderNumberPlateBackgroundAtScoring||"",
   numberPlateInkAtScoring:record?.riderNumberPlateInkAtScoring||"",
-  pointsLeader:record?.riderPointsLeaderAtScoring===true,
-  pointsLeaderAtScoring:record?.riderPointsLeaderAtScoring===true,
-  reigningSMXChampion:record?.riderSMXChampionAtScoring===true,
-  reigningTripleCrownChampion:record?.riderTripleCrownChampionAtScoring===true,
-  reigningWorldChampion:record?.riderWorldChampionAtScoring===true,
+  pointsLeader:snapshotStatusEnabled(record?.riderPointsLeaderAtScoring),
+  pointsLeaderAtScoring:snapshotStatusEnabled(record?.riderPointsLeaderAtScoring),
+  reigningSMXChampion:snapshotStatusEnabled(record?.riderSMXChampionAtScoring),
+  reigningSMXChampionAtScoring:snapshotStatusEnabled(record?.riderSMXChampionAtScoring),
+  reigningTripleCrownChampion:snapshotStatusEnabled(record?.riderTripleCrownChampionAtScoring),
+  reigningWorldChampion:snapshotStatusEnabled(record?.riderWorldChampionAtScoring),
   reigningMXONChampion:mxonChampionSnapshotEnabled(record)
  };
 }
@@ -3033,11 +3043,11 @@ function renderProjectedDraftTable(room){
  const timeline=draftProjectionTimeline(),smxType=draftSmxProjectionType(),cacheKey=draftProjectionCacheKey(room,timeline,smxType),cached=draftProjectionCache.get(cacheKey);
  if(!cached){target.innerHTML='<p class="muted">Loading projected picks…</p>';if(status)status.textContent="Loading projected averages for the selected timeline…";return}
  const entries=Array.isArray(cached.athletes)?cached.athletes:[];
- const sorted=entries.slice().sort((a,b)=>Number(b.average||0)-Number(a.average||0)||Number(b.rounds||0)-Number(a.rounds||0)||Number(b.totalPoints||0)-Number(a.totalPoints||0)||String(a.name||"").localeCompare(String(b.name||""),undefined,{sensitivity:"base"}));
- target.innerHTML=table(["Projected Pick Number","Athlete","Average Points / Round"],sorted.map((athlete,index)=>{const displaySeries=athleteSeriesForDraftRoom(athlete,room),number=athleteNumberForDraftRoom(athlete,room);return `<tr><td class="points">${index+1}</td><td>${athleteDetailButtonHTML(athlete,true,true,displaySeries,number)}</td><td class="points">${Number(athlete.average||0).toFixed(2)}</td></tr>`}));
+ const sorted=entries.slice().sort((a,b)=>Number(b.projectedScore||0)-Number(a.projectedScore||0)||Number(b.average||0)-Number(a.average||0)||Number(b.rounds||0)-Number(a.rounds||0)||Number(b.totalPoints||0)-Number(a.totalPoints||0)||String(a.name||"").localeCompare(String(b.name||""),undefined,{sensitivity:"base"}));
+ target.innerHTML=table(["Projected Pick Number","Athlete","Average Points / Round","Rounds Entered / Run","Adjusted Projection"],sorted.map((athlete,index)=>{const displaySeries=athleteSeriesForDraftRoom(athlete,room),number=athleteNumberForDraftRoom(athlete,room),entered=Number(athlete.rounds||0),run=Number(athlete.totalRoundsRun||0);return `<tr><td class="points">${index+1}</td><td>${athleteDetailButtonHTML(athlete,true,true,displaySeries,number)}</td><td class="points">${Number(athlete.average||0).toFixed(2)}</td><td class="points">${entered} / ${run}</td><td class="points">${Number(athlete.projectedScore||0).toFixed(2)}</td></tr>`}));
  const years=Array.isArray(cached.includedYears)?cached.includedYears:[];
  const yearText=years.length?` Seasons included: ${years.join(", ")}.`:" No scored seasons were available in this window.";
- if(status)status.textContent=`${sorted.length.toLocaleString()} athletes ranked for ${room}${room==="SMX"?` (${smxType})`:""} using ${cached.timelineLabel||timeline}. An athlete is averaged only over rounds actually raced in the selected window; seasons without results are not treated as zero.${yearText}`;
+ if(status)status.textContent=`${sorted.length.toLocaleString()} athletes ranked for ${room}${room==="SMX"?` (${smxType})`:""} using ${cached.timelineLabel||timeline}. Rankings use average points per round multiplied by rounds entered divided by total rounds run. 250 Supercross uses each rider's East or West rounds plus all East/West rounds.${yearText}`;
 }
 async function loadDraftProjections(room,force=false){
  const target=$("draftProjectionTable");if(!target)return;
@@ -3114,7 +3124,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-athlete-archive-profile-link-20261224c-runtime-config")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-draft-attendance-projection-20261225a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

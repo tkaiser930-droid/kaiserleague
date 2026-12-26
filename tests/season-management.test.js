@@ -35,10 +35,12 @@ assert.match(SERVER_SOURCE, /timelineYears = timeline === "all"[\s\S]*projection
 assert.match(SERVER_SOURCE, /timeZone: "America\/Vancouver"/, "projection reference year follows the league's Vancouver timezone");
 assert.match(DRAFT_HTML, /<option value="2" selected>Last 2 Years<\/option>/, "two-year projection is the default timeline");
 assert.match(APP_SOURCE, /draftProjectionTimeline\(\)\{return \$(?:\("draftProjectionTimeline"\)|\("draftProjectionTimeline"\))\?\.value\|\|"2"\}/, "two-year projection is the client-side fallback");
-assert.match(APP_SOURCE, /seasons without results are not treated as zero/i, "projection view explains that seasons without participation do not lower averages");
+assert.match(DRAFT_HTML, /rounds entered divided by total rounds run/i, "projection view explains the attendance adjustment");
 assert.match(APP_SOURCE, /api\/public\/draft-projections\?room=/, "the projection table loads room-specific averages from the public API");
-assert.match(APP_SOURCE, /Number\(b\.average\|\|0\)-Number\(a\.average\|\|0\)/, "projected pick ranks athletes by descending average points per round");
-assert.match(APP_SOURCE, /\["Projected Pick Number","Athlete","Average Points \/ Round"\]/, "projected pick table shows the requested three columns");
+assert.match(APP_SOURCE, /Number\(b\.projectedScore\|\|0\)-Number\(a\.projectedScore\|\|0\)/, "projected pick ranks athletes by attendance-adjusted projection score");
+assert.match(APP_SOURCE, /\["Projected Pick Number","Athlete","Average Points \/ Round","Rounds Entered \/ Run","Adjusted Projection"\]/, "projected pick table shows average, participation and adjusted score");
+assert.match(SERVER_SOURCE, /projectedScore = average \* participationRate/, "server weights per-round average by rounds-entered divided by rounds-run");
+assert.match(SERVER_SOURCE, /eligibleRunRounds = runRounds\.filter\(round => !round\.region \|\| round\.region === "East\/West"/, "250SX Supercross denominators include East/West events for either coast");
 assert.match(COMMISSIONER_HTML, /id="copyRiderSeries"/, "commissioner can select the athlete series to transfer");
 assert.match(COMMISSIONER_HTML, /id="copyScheduleSeries"/, "commissioner can select the schedule series to transfer independently");
 assert.match(COMMISSIONER_HTML, /id="copySingleAthlete"/, "commissioner can select one specific athlete from the source season");
@@ -259,7 +261,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-athlete-archive-profile-link-20261224c-runtime-config";
+    const expectedStorageBuild = "kf-draft-attendance-projection-20261225a";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
@@ -571,19 +573,36 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderNumber, "12", "historical number is retained on old score records");
     assert.equal(result.body.records.find(record => record.seasonYear === 2025).riderRaceTeam, "2025 Factory Team", "historical race team is retained on old score records");
 
-    const largeScoreSaveBody = zlib.gzipSync(Buffer.from(JSON.stringify({ value: [
-      { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Anaheim 1", eventType: "Supercross", round: 1, eventDate: "2026-01-08", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-08T20:00:00.000Z" },
-      { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" }
-    ], updatedAt: Date.now() })), { level: 6, mtime: 0 });
+    const projectionSchedule = [
+      ...Array.from({ length: 7 }, (_, index) => ({ id: `sx-west-${index + 1}`, name: `West Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "West", round: index + 1, date: new Date(Date.UTC(2026, 0, 10 + index)).toISOString().slice(0, 10) })),
+      ...Array.from({ length: 8 }, (_, index) => ({ id: `sx-east-${index + 1}`, name: `East Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "East", round: index + 8, date: new Date(Date.UTC(2026, 0, 17 + index)).toISOString().slice(0, 10) })),
+      ...Array.from({ length: 2 }, (_, index) => ({ id: `sx-east-west-${index + 1}`, name: `East West Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "East/West", round: index + 16, date: new Date(Date.UTC(2026, 0, 25 + index)).toISOString().slice(0, 10) }))
+    ];
+    const projectionScores = [
+      { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "West Round 1", eventType: "Supercross", round: 1, scheduledEventId: "sx-west-1", eventDate: "2026-01-10", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-10T20:00:00.000Z" },
+      { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" },
+      ...Array.from({ length: 10 }, (_, index) => ({ id: `score-450-attendance-${index + 1}`, riderId: "rider-4", riderName: "450 Attendance Racer", riderClass: "450", series: "SMX", division: "450", event: projectionSchedule[index].name, eventType: "Supercross", round: projectionSchedule[index].round, scheduledEventId: projectionSchedule[index].id, seasonYear: 2026, place: 5, points: 20, teamName: "Unrostered / Free Agent", riderNumber: "4" })),
+      ...[0, 1, 2, 3, 4, 15].map((scheduleIndex, index) => ({ id: `score-250-west-${index + 1}`, riderId: "rider-5", riderName: "250 West Attendance Racer", riderClass: "250", series: "SMX", division: "250", event: projectionSchedule[scheduleIndex].name, eventType: "Supercross", round: projectionSchedule[scheduleIndex].round, scheduledEventId: projectionSchedule[scheduleIndex].id, seasonYear: 2026, place: 5, points: 20, teamName: "Unrostered / Free Agent", riderNumber: "5" })),
+      { id: "score-250-west-extra-session", riderId: "rider-5", riderName: "250 West Attendance Racer", riderClass: "250", series: "SMX", division: "250", event: projectionSchedule[0].name, eventType: "Supercross", round: projectionSchedule[0].round, scheduledEventId: projectionSchedule[0].id, seasonYear: 2026, scoringPhase: "Moto 2", place: 20, points: 0, teamName: "Unrostered / Free Agent", riderNumber: "5" },
+      ...[7, 8, 9, 10, 11, 12, 15].map((scheduleIndex, index) => ({ id: `score-250-east-${index + 1}`, riderId: "rider-6", riderName: "250 East Attendance Racer", riderClass: "250", series: "SMX", division: "250", event: projectionSchedule[scheduleIndex].name, eventType: "Supercross", round: projectionSchedule[scheduleIndex].round, scheduledEventId: projectionSchedule[scheduleIndex].id, seasonYear: 2026, place: 5, points: 20, teamName: "Unrostered / Free Agent", riderNumber: "6" }))
+    ];
+    const largeScoreSaveBody = zlib.gzipSync(Buffer.from(JSON.stringify({ value: projectionScores, updatedAt: Date.now() })), { level: 6, mtime: 0 });
     result = await api(baseUrl, "/api/state/kaiserFantasyScores?year=2026", {
       method: "PUT", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: largeScoreSaveBody
     }, cookie);
     assert.equal(result.response.status, 200, "the SMX projection test can add a separately classified Motocross round");
+    result = await api(baseUrl, "/api/state/kaiserFantasySchedule?year=2026", {
+      method: "PUT", body: JSON.stringify({ value: projectionSchedule, updatedAt: Date.now() })
+    }, cookie);
+    assert.equal(result.response.status, 200, "the projection test can store the full East/West/Showdown schedule");
 
     result = await api(baseUrl, "/api/state/kaiserFantasyAthletes?year=2027", {
       method: "PUT", body: JSON.stringify({ value: [...initialLegacy.state.kaiserFantasyAthletes,
         { id: "rider-2", name: "Projection Leader", number: "44", class: "450", primarySeries: "450", secondarySeries: [] },
-        { id: "rider-3", name: "Long Career Racer", number: "3", class: "450", primarySeries: "450", secondarySeries: [], raceTeam: "Legacy Racing", manufacturer: "Honda" }
+        { id: "rider-3", name: "Long Career Racer", number: "3", class: "450", primarySeries: "450", secondarySeries: [], raceTeam: "Legacy Racing", manufacturer: "Honda" },
+        { id: "rider-4", name: "450 Attendance Racer", number: "4", class: "450", primarySeries: "450", secondarySeries: [] },
+        { id: "rider-5", name: "250 West Attendance Racer", number: "5", class: "250", primarySeries: "250", secondarySeries: [] },
+        { id: "rider-6", name: "250 East Attendance Racer", number: "6", class: "250", primarySeries: "250", secondarySeries: [] }
       ], updatedAt: Date.now() })
     }, cookie);
     assert.equal(result.response.status, 200);
@@ -595,7 +614,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.response.status, 200, result.body.error || "public draft projections should load without exposing archived workspaces");
     assert.equal(result.body.room, "SMX");
     assert.equal(result.body.projectionYear, 2026, "projection history never uses the active 2027 workspace when the current calendar year is 2026");
-    assert.equal(result.body.athletes[0].id, "rider-1", "the current calendar-year leader ranks above riders whose only scores are in the future active workspace");
+    assert.equal(result.body.athletes[0].id, "rider-6", "the East 250 rider ranks first because their points are weighted against 10 eligible regional rounds");
     const projectedRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
     assert.ok(projectedRider, "current SMX riders appear in the projection table");
     assert.equal(projectedRider.averageClass, "450", "draft projection uses the rider's primary class within the selected draft room");
@@ -603,6 +622,17 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(projectedRider.totalPoints, 18, "projection points exclude future active-season 2027 results");
     assert.equal(projectedRider.rounds, 1, "projection counts one round per event and includes only the 2026 scored round");
     assert.equal(projectedRider.average, 18, "projected average is based on the last completed/current calendar season 2026, not 2027");
+    assert.equal(projectedRider.totalRoundsRun, 17, "a full 450 Supercross calendar has 17 rounds available");
+    assert.ok(Math.abs(projectedRider.projectedScore - (18 * 1 / 17)) < 1e-9, "adjusted 450 score is average points multiplied by 1/17 rounds entered");
+    const attendance450Rider = result.body.athletes.find(athlete => athlete.id === "rider-4");
+    assert.deepEqual([attendance450Rider.average, attendance450Rider.rounds, attendance450Rider.totalRoundsRun], [20, 10, 17], "a 450 rider who entered 10 of 17 rounds receives the correct attendance denominator");
+    assert.ok(Math.abs(attendance450Rider.projectedScore - (20 * 10 / 17)) < 1e-9, "450 projected score uses average points multiplied by 10/17");
+    const west250AttendanceRider = result.body.athletes.find(athlete => athlete.id === "rider-5");
+    assert.deepEqual([west250AttendanceRider.average, west250AttendanceRider.rounds, west250AttendanceRider.totalRoundsRun], [20, 6, 9], "250 West riders are measured against West plus East/West rounds only; multiple sessions count once");
+    assert.ok(Math.abs(west250AttendanceRider.projectedScore - (20 * 6 / 9)) < 1e-9, "250 West projected score uses the West-specific 6/9 participation ratio");
+    const east250AttendanceRider = result.body.athletes.find(athlete => athlete.id === "rider-6");
+    assert.deepEqual([east250AttendanceRider.average, east250AttendanceRider.rounds, east250AttendanceRider.totalRoundsRun], [20, 7, 10], "250 East riders are measured against East plus East/West rounds only");
+    assert.ok(Math.abs(east250AttendanceRider.projectedScore - (20 * 7 / 10)) < 1e-9, "250 East projected score uses the East-specific 7/10 participation ratio");
     assert.ok(result.body.includedYears.includes(2021), "the all-time projection includes every available archived year");
 
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=1");
@@ -687,7 +717,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     const projectionAfterArchive = result.body.athletes.find(athlete => athlete.id === "rider-1");
     assert.equal(projectionAfterArchive.average, 18, "projection reference year remains the actual 2026 calendar year after the 2027 season is archived");
     assert.equal(projectionAfterArchive.rounds, 1, "projected round counts exclude the future 2027 season after archive");
-    assert.equal(result.body.athletes[0].id, "rider-1", "projection ranking remains sorted using only 2026-and-earlier scoring after the active season is archived");
+    assert.equal(result.body.athletes[0].id, "rider-6", "projection ranking remains attendance-adjusted using only 2026-and-earlier scoring after the active season is archived");
     assert.equal(Object.prototype.hasOwnProperty.call(historic.records[0], "teamKey"), false, "public history omits internal team keys");
     assert.equal(Object.prototype.hasOwnProperty.call(historic.athlete, "passwordHash"), false);
 

@@ -9,7 +9,7 @@ const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
 const html = fs.readFileSync(path.join(root, "draft.html"), "utf8");
 
 // The SMX projection type matcher must isolate the three supported event types.
-const matcherStart = server.indexOf("function recordMatchesSmxProjectionType(");
+const matcherStart = server.indexOf("function draftProjectionEventType(");
 const matcherEnd = server.indexOf("\nfunction summarizeHistoricalRider", matcherStart);
 assert(matcherStart >= 0 && matcherEnd > matcherStart, "server exposes an SMX event-type projection matcher");
 const serverContext = {
