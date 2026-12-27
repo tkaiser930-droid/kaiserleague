@@ -27,7 +27,13 @@ for (const prefix of ["addAth", "editAth"]) {
 assert.match(commissioner, /id="removeAddAthProfileImage"/, "Add Athlete can remove a pending profile image");
 assert.match(commissioner, /id="removeEditAthProfileImage"/, "Edit Rider can remove an existing profile image");
 assert.match(app, /function readAthleteProfileImageFile\(file\)/, "client resizes and validates selected image files");
-assert.match(app, /ATHLETE_PROFILE_IMAGE_MAX_DIMENSION=512/, "selected images are fitted within 512px");
+assert.match(app, /ATHLETE_PROFILE_IMAGE_MAX_SOURCE_BYTES=30\*1024\*1024/, "4K source images up to 30 MB are accepted");
+assert.match(app, /ATHLETE_PROFILE_IMAGE_MAX_DIMENSION=2560/, "selected images are optimized up to 2560px for 4K profile backgrounds");
+assert.match(app, /ATHLETE_PROFILE_IMAGE_MAX_BYTES=1024\*1024/, "the stored profile image is bounded to 1 MB");
+assert.match(app, /ATHLETE_PROFILE_IMAGE_QUALITY_STEPS=\[0\.9,0\.82,0\.74,0\.66,0\.58,0\.5\]/, "compression tries progressively lower WebP/JPEG qualities");
+assert.match(app, /ATHLETE_PROFILE_IMAGE_SCALE_STEPS=\[1,0\.85,0\.72,0\.6,0\.5\]/, "compression falls back to smaller sizes when a detailed 4K image is still too large");
+assert.match(app, /context\.imageSmoothingQuality="high"/, "downscaling uses high-quality image smoothing");
+assert.match(commissioner, /up to 30 MB[^<]*optimized up to 2560px/, "commissioner forms explain the 30 MB source and 4K-ready optimization");
 assert.match(app, /await waitForAthleteProfileImageLoad\("editAthProfileImageData"\)/, "saving a rider waits for image processing to finish");
 assert.match(app, /profileImage=clean\(\$\("editAthProfileImageData"\)\?\.value\)/, "the edited athlete reads the prepared profile image");
 assert.match(app, /if\(profileImage\)updated\.profileImage=profileImage;else delete updated\.profileImage;/, "the athlete record persists or clears the profile image and has no empty image field");
@@ -43,6 +49,7 @@ assert.match(css, /\.athlete-detail-shell\.has-profile-image::before\{[^}]*linea
 assert.equal(server.athleteProfileImageError(undefined, "Athlete"), "", "missing image stays valid");
 assert.equal(server.athleteProfileImageError("", "Athlete"), "", "empty image stays valid");
 assert.equal(server.athleteProfileImageError(PNG_DATA_URL, "Athlete"), "", "a valid PNG data URL is accepted");
+assert.equal(server.athleteProfileImageError("data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(600 * 1024, 1)]).toString("base64"), "Athlete"), "", "a 4K-profile image up to the new 1 MB budget is accepted");
 for (const bad of [
   "javascript:alert(1)",
   "https://example.com/rider.png",
@@ -50,7 +57,7 @@ for (const bad of [
   "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
   "data:image/png;base64,not-base64!!",
   "data:image/png;base64," + Buffer.from("plain text pretending to be png").toString("base64"),
-  "data:image/png;base64," + Buffer.alloc(310 * 1024, 1).toString("base64")
+  "data:image/png;base64," + Buffer.alloc(1025 * 1024, 1).toString("base64")
 ]) {
   assert.notEqual(server.athleteProfileImageError(bad, "Athlete"), "", `invalid image must be rejected: ${bad.slice(0, 42)}`);
 }
@@ -78,6 +85,56 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
     () => server.saveSeasonKeyBatch(2027, { state: { kaiserFantasyAthletes: [], kaiserFantasyTeams: [] }, keyUpdatedAt: {}, savedAt: 0 },
       { kaiserFantasyAthletes: [{ id: "rider-1", profileImage: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }] }, Date.now()),
     error => error.status === 400, "invalid profile image collection saves are rejected before queuing a GitHub write");
+
+  // Execute the real client preparation pipeline for a 3840x2160 upload and
+  // confirm it is fit within the 2560px 4K-background target with high-quality
+  // smoothing, and that client validation enforces the same 1 MB byte budget.
+  const pipelineStart = app.indexOf("const ATHLETE_PROFILE_IMAGE_TYPES=");
+  const pipelineEnd = app.indexOf("function renderAthleteProfileImagePreview(", pipelineStart);
+  assert.ok(pipelineStart >= 0 && pipelineEnd > pipelineStart, "client profile image pipeline is present");
+  const draws = [];
+  const smoothing = [];
+  const WEBP_DATA_URL = "data:image/webp;base64,UklGRg==";
+  class FakeFileReader {
+    readAsDataURL() { this.result = "data:image/jpeg;base64,AAAA"; queueMicrotask(() => this.onload?.()); }
+  }
+  class FakeImage {
+    naturalWidth = 3840;
+    naturalHeight = 2160;
+    set src(value) { this._src = value; queueMicrotask(() => this.onload?.()); }
+  }
+  const fakeCanvas = {
+    width: 0, height: 0,
+    getContext() {
+      return {
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "",
+        globalCompositeOperation: "source-over",
+        fillStyle: "",
+        drawImage(image, x, y, width, height) {
+          draws.push({ width, height });
+          smoothing.push(this.imageSmoothingQuality);
+        },
+        fillRect() {}
+      };
+    },
+    toDataURL(type) { return type === "image/webp" ? WEBP_DATA_URL : "data:image/jpeg;base64,/9j/4AAQ"; }
+  };
+  const pipelineContext = {
+    document: { createElement: tag => tag === "canvas" ? fakeCanvas : {} },
+    FileReader: FakeFileReader,
+    Image: FakeImage,
+    Promise, Map, Math, Number, String, Error, RegExp, console
+  };
+  vm.createContext(pipelineContext);
+  vm.runInContext(`${app.slice(pipelineStart, pipelineEnd)}\nglobalThis.readImage = readAthleteProfileImageFile;\nglobalThis.validImage = validAthleteProfileImageDataUrl;`, pipelineContext);
+  const prepared4k = await pipelineContext.readImage({ type: "image/jpeg", size: 6 * 1024 * 1024 });
+  assert.equal(prepared4k, WEBP_DATA_URL, "a 3840x2160 JPEG upload is resized and encoded successfully");
+  assert.deepEqual(JSON.parse(JSON.stringify(draws[0])), { width: 2560, height: 1440 }, "3840x2160 source is fitted to 2560x1440 for the profile background");
+  assert.equal(smoothing[0], "high", "4K downscaling uses high-quality smoothing");
+  const clientLargePng = "data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(600 * 1024, 1)]).toString("base64");
+  assert.equal(pipelineContext.validImage(clientLargePng), true, "client accepts images within the 1 MB budget");
+  assert.equal(pipelineContext.validImage("data:image/png;base64," + "A".repeat(1399976)), false, "client rejects images over the 1 MB decoded budget");
 
   // Execute the real client helpers and popup renderer. When no image is set,
   // the popup markup must remain exactly the original structure; when one is
@@ -142,7 +199,7 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
   const jsonResponse = body => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   const fetch = async (url, options = {}) => {
     const parsed = new URL(String(url), "https://league.example");
-    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227b", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227c", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && !options.method) {
       return jsonResponse({
         state: { kaiserFantasyAthletes: remoteAthletes, kaiserFantasyTeams: remoteTeams, kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] },
@@ -175,7 +232,7 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
   assert.equal(window.KFStorage.pendingWrites, 0, "the image save is confirmed through the normal storage bridge");
   assert.equal(values.has("kaiserFantasyAthletes"), false, "saving an image does not attempt a localStorage mirror");
 
-  console.log("Rider profile image tests passed: commissioner picker/preview/remove wiring, client validation and 512px preparation, server data-URL signature/size enforcement on entity/batch/full saves, exact no-image popup fallback, profile image rendering, and GitHub-backed persistence without localStorage quota pressure.");
+  console.log("Rider profile image tests passed: commissioner picker/preview/remove wiring, client validation and 4K-ready 2560px/1 MB preparation, server data-URL signature/size enforcement on entity/batch/full saves, exact no-image popup fallback, profile image rendering, and GitHub-backed persistence without localStorage quota pressure.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

@@ -25,15 +25,16 @@ let selectedSeasonYear=Number(window.KFStorage?.seasonYear||2027),commissionerSe
 const activeSeasonYear=()=>String(window.KFStorage?.activeYear||2027);
 const read=(k,d)=>{try{const value=window.KFStorage?.read?.(k);if(value!==null&&value!==undefined)return value;return JSON.parse(localStorage.getItem(k))??d}catch{return d}},write=(k,v)=>{if(window.KFStorage&&typeof window.KFStorage.write==="function"){if(k===K.S&&typeof window.KFStorage.writeLarge==="function"){const task=window.KFStorage.writeLarge(k,v);task?.catch?.(()=>{});return task}return window.KFStorage.write(k,v)}else localStorage.setItem(k,JSON.stringify(v))},writeMany=values=>{if(window.KFStorage&&typeof window.KFStorage.writeMany==="function")return window.KFStorage.writeMany(values);for(const [key,value] of Object.entries(values||{}))write(key,value);return Promise.resolve("browser")},writeEntities=(patches,values)=>window.KFStorage&&typeof window.KFStorage.writeEntities==="function"?window.KFStorage.writeEntities(patches,values):writeMany(values);
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();
-const ATHLETE_PROFILE_IMAGE_TYPES=["image/jpeg","image/png","image/webp","image/gif"],ATHLETE_PROFILE_IMAGE_MAX_SOURCE_BYTES=12*1024*1024,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION=512,ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH=400000,ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN=/^data:image\/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
+const ATHLETE_PROFILE_IMAGE_TYPES=["image/jpeg","image/png","image/webp","image/gif"],ATHLETE_PROFILE_IMAGE_MAX_SOURCE_BYTES=30*1024*1024,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION=2560,ATHLETE_PROFILE_IMAGE_MAX_BYTES=1024*1024,ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH=1400000,ATHLETE_PROFILE_IMAGE_QUALITY_STEPS=[0.9,0.82,0.74,0.66,0.58,0.5],ATHLETE_PROFILE_IMAGE_SCALE_STEPS=[1,0.85,0.72,0.6,0.5],ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN=/^data:image\/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 const athleteProfileImageLoads=new Map();
-function validAthleteProfileImageDataUrl(value){const image=typeof value==="string"?value.trim():"";if(!image||image.length>ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH)return false;const match=image.match(ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN);return !!match&&match[1].length%4===0}
+function athleteProfileImageBase64Bytes(base64){const value=typeof base64==="string"?base64:"";if(!value||value.length%4!==0)return 0;const padding=value.endsWith("==")?2:value.endsWith("=")?1:0;return value.length/4*3-padding}
+function validAthleteProfileImageDataUrl(value){const image=typeof value==="string"?value.trim():"";if(!image||image.length>ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH)return false;const match=image.match(ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN);if(!match)return false;const bytes=athleteProfileImageBase64Bytes(match[1]);return bytes>0&&bytes<=ATHLETE_PROFILE_IMAGE_MAX_BYTES}
 function athleteProfileImage(a){const value=typeof a?.profileImage==="string"?a.profileImage.trim():"";return validAthleteProfileImageDataUrl(value)?value:""}
 function readAthleteProfileImageFile(file){
  return new Promise((resolve,reject)=>{
   if(!file)return resolve("");
   if(!ATHLETE_PROFILE_IMAGE_TYPES.includes(String(file.type||"").toLowerCase()))return reject(new Error("Choose a JPG, PNG, WebP, or GIF image."));
-  if(Number(file.size||0)>ATHLETE_PROFILE_IMAGE_MAX_SOURCE_BYTES)return reject(new Error("Choose an image smaller than 12 MB."));
+  if(Number(file.size||0)>ATHLETE_PROFILE_IMAGE_MAX_SOURCE_BYTES)return reject(new Error("Choose an image smaller than 30 MB."));
   const reader=new FileReader();
   reader.onerror=()=>reject(new Error("The selected image could not be read."));
   reader.onload=()=>{
@@ -45,15 +46,26 @@ function readAthleteProfileImageFile(file){
     try{
      const width=Number(image.naturalWidth||image.width),height=Number(image.naturalHeight||image.height);
      if(!width||!height)throw new Error("The selected image has no visible dimensions.");
-     const scale=Math.min(1,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION/width,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION/height),targetWidth=Math.max(1,Math.round(width*scale)),targetHeight=Math.max(1,Math.round(height*scale));
-     const canvas=document.createElement("canvas");canvas.width=targetWidth;canvas.height=targetHeight;
-     const context=canvas.getContext("2d");if(!context)throw new Error("This browser could not prepare the selected image.");
-     context.drawImage(image,0,0,targetWidth,targetHeight);
-     let dataUrl=canvas.toDataURL("image/webp",0.86),mime="image/webp";
-     if(!dataUrl.startsWith("data:image/webp")){context.globalCompositeOperation="destination-over";context.fillStyle="#11131a";context.fillRect(0,0,targetWidth,targetHeight);dataUrl=canvas.toDataURL("image/jpeg",0.88);mime="image/jpeg"}
-     for(const quality of [0.76,0.68,0.6,0.52,0.44]){if(validAthleteProfileImageDataUrl(dataUrl))break;dataUrl=canvas.toDataURL(mime,quality)}
-     if(!validAthleteProfileImageDataUrl(dataUrl))throw new Error("The selected image is still too large after resizing. Choose a smaller image.");
-     resolve(dataUrl);
+     const scale=Math.min(1,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION/width,ATHLETE_PROFILE_IMAGE_MAX_DIMENSION/height),baseWidth=Math.max(1,Math.round(width*scale)),baseHeight=Math.max(1,Math.round(height*scale));
+     const canvas=document.createElement("canvas");if(!canvas||typeof canvas.getContext!=="function")throw new Error("This browser could not prepare the selected image.");
+     for(const sizeScale of ATHLETE_PROFILE_IMAGE_SCALE_STEPS){
+      const targetWidth=Math.max(1,Math.round(baseWidth*sizeScale)),targetHeight=Math.max(1,Math.round(baseHeight*sizeScale));
+      canvas.width=targetWidth;canvas.height=targetHeight;
+      const context=canvas.getContext("2d");if(!context)throw new Error("This browser could not prepare the selected image.");
+      context.imageSmoothingEnabled=true;if("imageSmoothingQuality" in context)context.imageSmoothingQuality="high";
+      context.drawImage(image,0,0,targetWidth,targetHeight);
+      const webpProbe=canvas.toDataURL("image/webp",0.9);
+      let mime="image/webp",dataUrl="";
+      if(webpProbe.startsWith("data:image/webp"))dataUrl=webpProbe;
+      else{mime="image/jpeg";context.globalCompositeOperation="destination-over";context.fillStyle="#11131a";context.fillRect(0,0,targetWidth,targetHeight);context.globalCompositeOperation="source-over"}
+      if(validAthleteProfileImageDataUrl(dataUrl)){resolve(dataUrl);return}
+      for(const quality of ATHLETE_PROFILE_IMAGE_QUALITY_STEPS){
+       if(mime==="image/webp"&&quality>=0.9)continue;
+       const candidate=canvas.toDataURL(mime,quality);
+       if(validAthleteProfileImageDataUrl(candidate)){resolve(candidate);return}
+      }
+     }
+     throw new Error("The selected image is still too large after resizing. Choose a smaller image or a less detailed 4K image.");
     }catch(error){reject(error)}
    };
    image.src=source;
@@ -63,7 +75,7 @@ function readAthleteProfileImageFile(file){
 }
 function renderAthleteProfileImagePreview(hiddenId,previewId,removeId,messageId,message){
  const value=clean($(hiddenId)?.value),preview=$(previewId),remove=$(removeId),valid=validAthleteProfileImageDataUrl(value);
- if(preview){preview.hidden=!valid;preview.innerHTML=valid?`<img src="${esc(value)}" alt="Selected rider profile image preview"><span class="muted">Profile image ready. It will be fitted within ${ATHLETE_PROFILE_IMAGE_MAX_DIMENSION}px and saved with this athlete in the league save.</span>`:""}
+ if(preview){preview.hidden=!valid;preview.innerHTML=valid?`<img src="${esc(value)}" alt="Selected rider profile image preview"><span class="muted">Profile image ready. It will be optimized up to ${ATHLETE_PROFILE_IMAGE_MAX_DIMENSION}px for the 4K profile background and saved with this athlete in the league save.</span>`:""}
  if(remove)remove.hidden=!valid;
  if(message!==undefined&&$(messageId))$(messageId).textContent=message;
 }
@@ -3215,7 +3227,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-rider-profile-image-20261227b")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-rider-profile-image-20261227c")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
