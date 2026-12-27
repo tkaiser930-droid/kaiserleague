@@ -140,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-results-archive-render-config-20261226b\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-rider-profile-image-20261227a\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -201,7 +201,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-results-archive-render-config-20261226b") {
+    if (status.build !== "kf-rider-profile-image-20261227a") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -313,11 +313,22 @@
       localStorage.removeItem(MIRROR_OWNER_PREFIX + key);
     }
   }
+  function shouldKeepInMemoryOnly(key, value) {
+    if (LARGE_MEMORY_KEYS.has(key)) return true;
+    // Rider profile images live inside athlete records. Keep any athlete
+    // collection that includes one out of the small localStorage mirror so a
+    // few photos cannot exhaust the browser quota; GitHub remains canonical.
+    const hasImage = item => item && typeof item.profileImage === "string" && item.profileImage.trim();
+    if (key === "kaiserFantasyAthletes") return Array.isArray(value) && value.some(hasImage);
+    if (key === "kaiserFantasyTeams") return Array.isArray(value)
+      && value.some(team => Array.isArray(team?.roster) && team.roster.some(hasImage));
+    return false;
+  }
   function loadLocal(key, value, updatedAt, pendingSync = false, targetYear = seasonYear) {
     const year = Number(targetYear);
     const token = seasonToken(year, key);
     loadedKeys.add(token);
-    if (LARGE_MEMORY_KEYS.has(key)) {
+    if (shouldKeepInMemoryOnly(key, value)) {
       memoryValues.set(token, value);
       memoryUpdatedAt.set(token, Number(updatedAt || 0));
       if (pendingSync) memoryUnsynced.add(token);
@@ -1110,7 +1121,7 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-results-archive-render-config-20261226b";
+      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227a";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -1131,7 +1142,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-results-archive-render-config-20261226b-smx24";
+    script.src = "app.js?v=kf-rider-profile-image-20261227a-smx24";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }
