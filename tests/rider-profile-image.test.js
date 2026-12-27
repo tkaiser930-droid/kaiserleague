@@ -40,9 +40,12 @@ assert.match(app, /if\(profileImage\)updated\.profileImage=profileImage;else del
 assert.match(app, /if\(profileImage\)a\.profileImage=profileImage;/, "a newly added athlete stores the profile image on the athlete record");
 assert.match(app, /writeEntities\(\[\{key:K\.A,id:oldId,value:updated\},\.\.\.changedTeams\]/, "edited athlete and roster copies continue to persist through the league-save entity API");
 assert.match(css, /\.profile-image-field\{/, "profile image picker is styled");
-assert.match(css, /\.athlete-detail-profile-image\{position:absolute;inset:0;z-index:-2;/, "athlete profile image fills the profile background behind the content");
-assert.match(css, /\.athlete-detail-shell\.has-profile-image\{position:relative;isolation:isolate;overflow:hidden\}/, "profile shell becomes a background layer only when an image is present");
-assert.match(css, /\.athlete-detail-shell\.has-profile-image::before\{[^}]*linear-gradient\(180deg,rgba\(10,12,18,\.28\),[^}]*\}/, "the background photo receives a dark readability overlay only when present");
+assert.match(css, /\.athlete-profile-body\{display:grid;grid-template-columns:minmax\(0,1fr\);position:relative;isolation:isolate;margin:-20px -22px -22px;background:#11131a\}/, "profile body forms a full-bleed background stage only when an image is present");
+assert.match(css, /\.athlete-detail-profile-image\{grid-area:1\/1;position:relative;z-index:0;display:block;width:100%;height:auto;align-self:center;/, "the profile image scales at its natural aspect ratio so the complete image is always visible without cropping");
+assert.ok(!css.includes(".athlete-detail-profile-image{position:absolute;inset:0;z-index:-2;"), "the profile image no longer uses a cropping full-bleed background layer");
+assert.match(css, /\.athlete-profile-body::before\{[^}]*background:linear-gradient\(180deg,rgba\(10,12,18,\.28\),[^}]*\}/, "the background photo receives a dark readability overlay only when present");
+assert.match(css, /\.athlete-profile-content\{grid-area:1\/1;position:relative;z-index:2;min-width:0;padding:20px 22px 22px\}/, "profile content overlays the background image while preserving its original spacing");
+assert.match(css, /@media\(max-width:680px\)\{\.athlete-profile-body\{margin:-20px -14px -14px\}\.athlete-profile-content\{padding:20px 14px 14px\}\}/, "the background stage and content spacing adapt to mobile shell padding");
 
 // Server-side validation: only bounded JPG/PNG/WebP/GIF data URLs with matching
 // binary signatures are accepted in athlete records and roster copies.
@@ -168,13 +171,15 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
   context.__openAthleteDetail("rider-1");
   const noImageMarkup = dialog.innerHTML;
   assert.ok(noImageMarkup.startsWith('<div class="athlete-detail-shell"><div>BANNER</div><header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p>'), "no-image profile uses the exact original shell and header markup");
-  assert.ok(!noImageMarkup.includes("athlete-detail-profile-image"), "no-image profile renders no image element or extra wrapper");
+  assert.ok(noImageMarkup.endsWith('View full athlete profile on Kaiser Motorsports Results Archive ↗</a></div>'), "no-image profile uses the exact original closing markup");
+  assert.ok(!noImageMarkup.includes("athlete-detail-profile-image") && !noImageMarkup.includes("athlete-profile-body") && !noImageMarkup.includes("athlete-profile-content"), "no-image profile renders no image element or extra wrapper");
   assert.equal(dialog.open, true, "profile popup opens as before");
 
   context.__athletes = [{ id: "rider-1", name: "Jett Lawrence", primarySeries: "450", profileImage: PNG_DATA_URL }];
   context.__openAthleteDetail("rider-1");
   const imageMarkup = dialog.innerHTML;
-  assert.ok(imageMarkup.startsWith(`<div class="athlete-detail-shell has-profile-image"><img class="athlete-detail-profile-image" src="${PNG_DATA_URL}" alt="Jett Lawrence profile photo"><div>BANNER</div><header class="athlete-detail-header"><div>`), "set profile image becomes the full background behind the manufacturer banner and profile content");
+  assert.ok(imageMarkup.startsWith(`<div class="athlete-detail-shell"><div>BANNER</div><div class="athlete-profile-body"><img class="athlete-detail-profile-image" src="${PNG_DATA_URL}" alt="Jett Lawrence profile photo"><div class="athlete-profile-content"><header class="athlete-detail-header"><div>`), "set profile image becomes the background stage directly below the manufacturer banner behind all profile content");
+  assert.ok(imageMarkup.endsWith('View full athlete profile on Kaiser Motorsports Results Archive ↗</a></div></div></div>'), "image profile closes the content and background stage wraps cleanly");
   assert.ok(!imageMarkup.includes('athlete-detail-header has-profile-image'), "the profile photo no longer occupies a small thumbnail slot in the header");
   assert.ok(imageMarkup.includes('alt="Jett Lawrence profile photo"'), "profile image has accessible alternative text");
   assert.ok(imageMarkup.includes("athlete-detail-stats-current") && imageMarkup.includes("View full athlete profile on Kaiser Motorsports Results Archive"), "existing profile content remains intact with an image");
@@ -199,7 +204,7 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
   const jsonResponse = body => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   const fetch = async (url, options = {}) => {
     const parsed = new URL(String(url), "https://league.example");
-    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227c", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227d", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && !options.method) {
       return jsonResponse({
         state: { kaiserFantasyAthletes: remoteAthletes, kaiserFantasyTeams: remoteTeams, kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] },
