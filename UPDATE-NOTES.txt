@@ -741,7 +741,7 @@ Rider profile images (2026-12-27)
 - The image is stored as the athlete's `profileImage` field on the athlete record (and matching roster copies) inside the existing GitHub-backed season save and compact entity patches. No separate image store is used.
 - Server-side validation accepts only base64 JPG/PNG/WebP/GIF data URLs up to 1 MB decoded (1.4 MB data URL) whose binary signature matches the declared type; entity, batch, key, and full-season saves reject invalid payloads. The Results Archive uses the same 1 MB read limit.
 - Athlete collections containing profile images stay in memory instead of being mirrored into localStorage, avoiding browser quota failures while GitHub remains canonical.
-- The athlete profile popup uses the saved image as a full background behind all profile content below the manufacturer banner, with a dark readability overlay. When no image is set (or the stored value is invalid), the popup renders exactly the original markup and layout.
+- The athlete profile popup uses the saved image as a full-width background stage directly below the manufacturer banner, with a dark readability overlay. The photo is displayed complete at its natural aspect ratio—no cropping—and the stage height grows dynamically from the image dimensions (16:9, portrait, or any other shape). Profile content overlays the image with the same spacing as before. When no image is set (or the stored value is invalid), the popup renders exactly the original markup and layout.
 - Existing athlete copies, roster copies, season archives, and season copies continue to carry athlete records through the standard league-save flows.
 - Added rider profile image tests for UI wiring, validation, popup fallback, storage behavior, and server enforcement. Full `npm run check` passes.
-- Build ID: kf-rider-profile-image-20261227c.
+- Build ID: kf-rider-profile-image-20261227d.
