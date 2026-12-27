@@ -544,3 +544,15 @@ body[data-page="home"] #topUndraftedAthletes {
 
 /* Overall SMX projected-pick component breakdown */
 .draft-projection-component{display:flex;flex-direction:column;gap:2px;min-width:105px}.draft-projection-component strong{font-variant-numeric:tabular-nums}.draft-projection-component small{color:var(--muted,#aeb6c2);font-size:.72rem;white-space:nowrap}.draft-overall-projection{font-weight:800}
+
+/* Commissioner rider profile image picker and athlete profile photo. */
+.profile-image-field{grid-column:1/-1;border:1px solid #3b3d4b;border-radius:12px;padding:14px 16px;margin:4px 0 12px;min-width:0;background:#171923}
+.profile-image-field legend{padding:0 8px;font-weight:800;color:#e8e3f2}
+.profile-image-field .muted{margin:2px 0 10px;font-size:12px}
+.profile-image-field input[type=file]{padding:8px;background:#0e1017}
+.profile-image-preview{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:10px 0}
+.profile-image-preview img{display:block;width:96px;height:96px;object-fit:cover;border:1px solid #625b78;border-radius:12px;background:#0e1017}
+.profile-image-preview .muted{flex:1;min-width:180px;margin:0}
+.athlete-detail-profile-image{display:block;width:96px;height:96px;flex:0 0 auto;object-fit:cover;border:2px solid #625b78;border-radius:12px;background:#1a1d29}
+.athlete-detail-header.has-profile-image>div{flex:1 1 auto;min-width:0}
+@media(max-width:680px){.athlete-detail-profile-image{width:68px;height:68px;border-radius:10px}}

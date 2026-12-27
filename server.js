@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-results-archive-render-config-20261226b";
+const BUILD_ID = "kf-rider-profile-image-20261227a";
 const RESULTS_ARCHIVE_URL = (() => {
   const configured = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
   if (!configured) return "";
@@ -93,6 +93,52 @@ function validYear(value) {
 function savedSnapshotFlag(value) {
   if (value === true || value === 1) return true;
   return typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase());
+}
+const ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH = 400000;
+const ATHLETE_PROFILE_IMAGE_MAX_BYTES = 300 * 1024;
+const ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN = /^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
+function profileImageValidationError(message) {
+  const error = new Error(message);
+  error.status = 400;
+  return error;
+}
+function athleteProfileImageBytesMatchType(type, bytes) {
+  if (!bytes.length) return false;
+  if (type === "jpeg") return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (type === "png") return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  if (type === "gif") return bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString("ascii"));
+  if (type === "webp") return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+  return false;
+}
+function athleteProfileImageError(value, label = "Athlete") {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value !== "string") return `${label} profile image must be a base64 image data URL.`;
+  const image = value.trim();
+  if (image.length > ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH) return `${label} profile image is too large (maximum ${Math.floor(ATHLETE_PROFILE_IMAGE_MAX_BYTES / 1024)} KB).`;
+  const match = image.match(ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN);
+  if (!match || match[2].length % 4 !== 0) return `${label} profile image must be a JPG, PNG, WebP, or GIF data URL.`;
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.length || bytes.length > ATHLETE_PROFILE_IMAGE_MAX_BYTES) return `${label} profile image is too large (maximum ${Math.floor(ATHLETE_PROFILE_IMAGE_MAX_BYTES / 1024)} KB).`;
+  if (!athleteProfileImageBytesMatchType(match[1], bytes)) return `${label} profile image does not match its declared image format.`;
+  return "";
+}
+function validateAthleteProfileImageRecord(record, label = "Athlete") {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return;
+  const identity = String(record.name || record.riderName || record.id || record.riderId || "").trim();
+  const error = athleteProfileImageError(record.profileImage, identity ? `${label} ${identity}` : label);
+  if (error) throw profileImageValidationError(error);
+}
+function assertValidProfileImagesInState(state, keys = ["kaiserFantasyAthletes", "kaiserFantasyTeams"]) {
+  if (!state || typeof state !== "object") return;
+  if (keys.includes("kaiserFantasyAthletes") && Array.isArray(state.kaiserFantasyAthletes)) {
+    for (const athlete of state.kaiserFantasyAthletes) validateAthleteProfileImageRecord(athlete, "Athlete");
+  }
+  if (keys.includes("kaiserFantasyTeams") && Array.isArray(state.kaiserFantasyTeams)) {
+    for (const team of state.kaiserFantasyTeams) {
+      if (!team || typeof team !== "object" || !Array.isArray(team.roster)) continue;
+      for (const athlete of team.roster) validateAthleteProfileImageRecord(athlete, "Roster athlete");
+    }
+  }
 }
 function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json.gz`; }
 function seasonOverlayPath(year, kind = "state") { return `${SEASON_DIRECTORY}/${Number(year)}-${kind}-overrides.json.gz`; }
@@ -391,6 +437,7 @@ function updateScoreOverlay(currentRecords, incomingRecords, overlay) {
 async function saveSeasonKeyBatch(year, database, values, stamp, message = "Kaiser Family Fantasy SMX: update season data") {
   const target = Number(year), entries = Object.entries(values || {}).filter(([key]) => KEYS.has(key));
   if (!entries.length) throw new Error("No valid season data keys were supplied.");
+  assertValidProfileImagesInState(values, entries.map(([key]) => key));
   const applied = [], conflicts = [];
   const accepted = [];
   for (const [key, value] of entries) {
@@ -463,6 +510,10 @@ async function saveSeasonEntityPatches(year, database, patches, stamp, message =
     if (operation === "upsert") {
       if (!patch.value || typeof patch.value !== "object" || Array.isArray(patch.value) || seasonEntityId(key, patch.value) !== id) {
         throw new Error(`The ${key === "kaiserFantasyAthletes" ? "athlete" : "team"} update does not match its record ID.`);
+      }
+      if (key === "kaiserFantasyAthletes") validateAthleteProfileImageRecord(patch.value, "Athlete");
+      else if (Array.isArray(patch.value.roster)) {
+        for (const rosterAthlete of patch.value.roster) validateAthleteProfileImageRecord(rosterAthlete, "Roster athlete");
       }
     }
     const currentStamp = Number(database.keyUpdatedAt?.[key] || 0);
@@ -771,6 +822,7 @@ async function saveSeasonDatabase(year, database, message = "Kaiser Family Fanta
   if (!validYear(target)) throw new Error("Invalid season year.");
   const snapshotStamp = Math.max(Date.now(), Number(database.savedAt || 0) + 1, maxKeyTimestamp(database.keyUpdatedAt) + 1);
   const normalized = normalizeDatabase({ ...database, savedAt: snapshotStamp }, target);
+  assertValidProfileImagesInState(normalized.state);
   // A full-season snapshot contains every current key, including any previously
   // applied overlays. Advancing its base timestamp retires those overlays safely.
   const wasIndexed = !!seasonIndex.seasons[String(target)];
@@ -2134,6 +2186,7 @@ async function handleApi(req, res, url) {
     if (!body.state || typeof body.state !== "object" || Array.isArray(body.state)) return send(res, 400, { error: "The submitted league state must be a JSON object." });
     const database = await loadSeasonDatabase(year);
     const incoming = onlyKnownState(body.state);
+    assertValidProfileImagesInState(incoming);
     const stamp = Number(body.updatedAt) || Date.now();
     database.state = { ...emptyState(), ...incoming };
     for (const key of KEYS) database.keyUpdatedAt[key] = stamp;
@@ -2249,5 +2302,6 @@ if (require.main === module) main().catch(error => { console.error("Server start
 module.exports = {
   loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
   applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
-  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main
+  normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main,
+  athleteProfileImageError, validateAthleteProfileImageRecord, assertValidProfileImagesInState
 };

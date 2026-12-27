@@ -734,3 +734,14 @@ Render-configured Results Archive athlete links (2026-12-26)
 - bootstrap.js loads this runtime configuration before loading app.js, so the Draft "View Rider Stats" action and all other athlete detail links use the same Render-configured archive host.
 - render.yaml and .env.example document KF_RESULTS_ARCHIVE_URL.
 - /healthz reports resultsArchiveConfigured so the deployed service's configuration can be verified without exposing any secrets.
+
+Rider profile images (2026-12-27)
+- Added an optional rider profile image picker to Commissioner Add Athlete and Edit Rider, with preview and remove controls.
+- Selected JPG, PNG, WebP, or GIF files up to 12 MB are prepared in the browser: fitted within 512px, converted to WebP (or JPEG when needed), and checked against a size limit before save.
+- The image is stored as the athlete's `profileImage` field on the athlete record (and matching roster copies) inside the existing GitHub-backed season save and compact entity patches. No separate image store is used.
+- Server-side validation accepts only bounded base64 JPG/PNG/WebP/GIF data URLs whose binary signature matches the declared type; entity, batch, key, and full-season saves reject invalid payloads.
+- Athlete collections containing profile images stay in memory instead of being mirrored into localStorage, avoiding browser quota failures while GitHub remains canonical.
+- The athlete profile popup renders the saved image in its header only when present. When no image is set (or the stored value is invalid), the popup renders exactly the original markup and layout.
+- Existing athlete copies, roster copies, season archives, and season copies continue to carry athlete records through the standard league-save flows.
+- Added rider profile image tests for UI wiring, validation, popup fallback, storage behavior, and server enforcement. Full `npm run check` passes.
+- Build ID: kf-rider-profile-image-20261227a.
