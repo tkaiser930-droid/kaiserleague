@@ -8,7 +8,7 @@ Overall SMX weighted draft projection (2026-12-26)
 - The Overall SMX table shows each component's adjusted projection, average points, and entered / available rounds alongside the weighted total so draft rankings are transparent. Individual Supercross, Motocross, and SMX projection modes remain available and unchanged.
 - Added API integration and calculation tests for 2:2:1 weighting, independent attendance adjustments, 250SX regional denominators, and event deduplication. Full `npm run check` passes; the optional MotoGP PDF integration test remains skipped locally because `pdfjs-dist` is not installed.
 
-Build ID: kf-overall-smx-weighted-draft-projection-20261226a
+Build ID: kf-results-archive-render-config-20261226b
 
 Single-athlete season transfer (2026-12-11)
 
@@ -727,3 +727,10 @@ ATHLETE POPUP PERFORMANCE UPDATE — 2026-12-24
 - The combined status takes precedence over the individual points-leader and reigning-SMX-champion plate styles.
 - Athlete-history rendering recognizes the saved status flags and corrects older red/white color snapshots for display without rewriting stored results.
 - Individual points-leader, reigning-SMX-champion, Triple Crown, World Champion and MXON plate styles remain unchanged.
+
+
+Render-configured Results Archive athlete links (2026-12-26)
+- The main Node server now validates KF_RESULTS_ARCHIVE_URL and serves it through /runtime-config.js.
+- bootstrap.js loads this runtime configuration before loading app.js, so the Draft "View Rider Stats" action and all other athlete detail links use the same Render-configured archive host.
+- render.yaml and .env.example document KF_RESULTS_ARCHIVE_URL.
+- /healthz reports resultsArchiveConfigured so the deployed service's configuration can be verified without exposing any secrets.

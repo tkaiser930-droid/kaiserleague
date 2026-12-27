@@ -156,3 +156,13 @@ COMMISSIONER PERFORMANCE OPTIMIZATION (December 9, 2026)
 - Background refreshes render only the active Commissioner section instead of rebuilding hidden tables. Historical table pagination no longer reloads season metadata.
 - Season switches and the post-archive new-season state request compact state without downloading the new season's score ledger. Archive confirmation explicitly loads the prior season ledger first so its rider-result and round counts remain accurate.
 - No scoring records, historical results, bonuses, athlete data or season files are deleted or rewritten by these display/loading optimizations.
+
+RESULTS ARCHIVE ATHLETE LINKS
+-----------------------------
+All "View Rider Stats" / athlete profile links across the main website, including the Draft screen, use one shared URL helper. The Node server exposes the configured Render value to the browser through /runtime-config.js before app.js loads.
+
+Set this environment variable on the main website's Render service:
+
+  KF_RESULTS_ARCHIVE_URL=https://your-existing-results-archive.onrender.com/
+
+No Results Archive deployment or archive code change is needed when changing this URL. After changing the Render variable, redeploy/restart the main website. Confirm /healthz includes resultsArchiveConfigured: true.
