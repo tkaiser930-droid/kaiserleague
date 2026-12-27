@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Draft | Kaiser Family Fantasy SMX</title>
-  <link rel="stylesheet" href="styles.css?v=kf-draft-attendance-projection-20261225a">
+  <link rel="stylesheet" href="styles.css?v=kf-overall-smx-weighted-draft-projection-20261226a">
 </head>
 <body data-page="draft">
   <header class="top">
@@ -71,7 +71,7 @@
     <section class="draft-tab-panel" id="draftTabPanel-projected" role="tabpanel" aria-labelledby="draftTabButton-projected" hidden>
       <section class="panel">
         <h2>Projected Draft Pick</h2>
-        <p class="muted" id="draftProjectionSummary">Choose a scoring timeline. The adjusted projection is average points per round multiplied by rounds entered divided by total rounds run (for example, 10 of 17 rounds weights the average by 10/17). Each event counts once regardless of how many scored sessions it contains. For 250 Supercross, West riders are measured against West plus East/West rounds, and East riders against East plus East/West rounds.</p>
+        <p class="muted" id="draftProjectionSummary">Choose a scoring timeline. Each projection adjusts average points per round by rounds entered divided by rounds run. Overall SMX combines the adjusted Supercross projection ×2, SMX projection ×2, and Motocross projection ×1, normalized by the total weight. Each event counts once regardless of scored sessions. For 250 Supercross, West riders are measured against West plus East/West rounds, and East riders against East plus East/West rounds.</p>
         <div class="draft-projection-controls">
           <label for="draftProjectionTimeline">Scoring timeline
             <select id="draftProjectionTimeline" aria-label="Projected draft scoring timeline">
@@ -86,6 +86,7 @@
               <option value="Supercross" selected>Supercross</option>
               <option value="Motocross">Motocross</option>
               <option value="SMX">SMX</option>
+              <option value="Overall SMX">Overall SMX (Supercross ×2 + SMX ×2 + Motocross ×1)</option>
             </select>
           </label>
         </div>
@@ -95,6 +96,6 @@
     </section>
   </main>
   <footer>Kaiser Family Fantasy SMX <span>Vancouver, BC · Pacific Time · data storage status shown above</span></footer>
-  <script src="bootstrap.js?v=kf-draft-attendance-projection-20261225a-smx24"></script>
+  <script src="bootstrap.js?v=kf-overall-smx-weighted-draft-projection-20261226a-smx24"></script>
 </body>
 </html>

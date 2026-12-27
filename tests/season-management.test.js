@@ -35,12 +35,14 @@ assert.match(SERVER_SOURCE, /timelineYears = timeline === "all"[\s\S]*projection
 assert.match(SERVER_SOURCE, /timeZone: "America\/Vancouver"/, "projection reference year follows the league's Vancouver timezone");
 assert.match(DRAFT_HTML, /<option value="2" selected>Last 2 Years<\/option>/, "two-year projection is the default timeline");
 assert.match(APP_SOURCE, /draftProjectionTimeline\(\)\{return \$(?:\("draftProjectionTimeline"\)|\("draftProjectionTimeline"\))\?\.value\|\|"2"\}/, "two-year projection is the client-side fallback");
-assert.match(DRAFT_HTML, /rounds entered divided by total rounds run/i, "projection view explains the attendance adjustment");
+assert.match(DRAFT_HTML, /rounds entered divided by rounds run/i, "projection view explains the attendance adjustment");
+assert.match(DRAFT_HTML, /Overall SMX \(Supercross ×2 \+ SMX ×2 \+ Motocross ×1\)/, "projected draft offers the weighted Overall SMX option");
 assert.match(APP_SOURCE, /api\/public\/draft-projections\?room=/, "the projection table loads room-specific averages from the public API");
 assert.match(APP_SOURCE, /Number\(b\.projectedScore\|\|0\)-Number\(a\.projectedScore\|\|0\)/, "projected pick ranks athletes by attendance-adjusted projection score");
 assert.match(APP_SOURCE, /\["Projected Pick Number","Athlete","Average Points \/ Round","Rounds Entered \/ Run","Adjusted Projection"\]/, "projected pick table shows average, participation and adjusted score");
-assert.match(SERVER_SOURCE, /projectedScore = average \* participationRate/, "server weights per-round average by rounds-entered divided by rounds-run");
-assert.match(SERVER_SOURCE, /eligibleRunRounds = runRounds\.filter\(round => !round\.region \|\| round\.region === "East\/West"/, "250SX Supercross denominators include East/West events for either coast");
+assert.match(SERVER_SOURCE, /projectedScore: average \* participationRate/, "server weights per-round average by rounds-entered divided by rounds-run");
+assert.match(SERVER_SOURCE, /calculateOverallSmxWeightedProjection/, "server exposes a weighted Overall SMX projection calculation");
+assert.match(SERVER_SOURCE, /eligibleRunRounds = runRounds\.filter\(round => !round\.region[\s\S]*round\.region === "East\/West"/, "250SX Supercross denominators include East/West events for either coast");
 assert.match(COMMISSIONER_HTML, /id="copyRiderSeries"/, "commissioner can select the athlete series to transfer");
 assert.match(COMMISSIONER_HTML, /id="copyScheduleSeries"/, "commissioner can select the schedule series to transfer independently");
 assert.match(COMMISSIONER_HTML, /id="copySingleAthlete"/, "commissioner can select one specific athlete from the source season");
@@ -261,7 +263,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-draft-attendance-projection-20261225a";
+    const expectedStorageBuild = "kf-overall-smx-weighted-draft-projection-20261226a";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");
@@ -576,11 +578,14 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     const projectionSchedule = [
       ...Array.from({ length: 7 }, (_, index) => ({ id: `sx-west-${index + 1}`, name: `West Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "West", round: index + 1, date: new Date(Date.UTC(2026, 0, 10 + index)).toISOString().slice(0, 10) })),
       ...Array.from({ length: 8 }, (_, index) => ({ id: `sx-east-${index + 1}`, name: `East Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "East", round: index + 8, date: new Date(Date.UTC(2026, 0, 17 + index)).toISOString().slice(0, 10) })),
-      ...Array.from({ length: 2 }, (_, index) => ({ id: `sx-east-west-${index + 1}`, name: `East West Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "East/West", round: index + 16, date: new Date(Date.UTC(2026, 0, 25 + index)).toISOString().slice(0, 10) }))
+      ...Array.from({ length: 2 }, (_, index) => ({ id: `sx-east-west-${index + 1}`, name: `East West Round ${index + 1}`, series: "SMX", eventType: "Supercross", eventTypeDetail: "East/West", round: index + 16, date: new Date(Date.UTC(2026, 0, 25 + index)).toISOString().slice(0, 10) })),
+      { id: "smx-playoff-1", name: "SMX Playoff 1", series: "SMX", eventType: "SMX", eventTypeDetail: "Playoffs", round: 1, date: "2026-09-12" },
+      { id: "mx-hangtown-1", name: "Hangtown", series: "SMX", eventType: "Motocross", eventTypeDetail: "Motocross", round: 1, date: "2026-05-16" }
     ];
     const projectionScores = [
       { id: "score-2026-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "West Round 1", eventType: "Supercross", round: 1, scheduledEventId: "sx-west-1", eventDate: "2026-01-10", seasonYear: 2026, place: 1, points: 18, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-01-10T20:00:00.000Z" },
-      { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" },
+      { id: "score-2026-motocross-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "Hangtown", eventType: "Motocross", round: 2, scheduledEventId: "mx-hangtown-1", eventDate: "2026-05-16", seasonYear: 2026, place: 1, points: 25, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-05-16T20:00:00.000Z" },
+      { id: "score-2026-smx-playoff-1", riderId: "rider-1", riderName: "Historic Racer", riderClass: "450", series: "SMX", division: "450", event: "SMX Playoff 1", eventType: "SMX", eventTypeDetail: "Playoffs", round: 1, scheduledEventId: "smx-playoff-1", eventDate: "2026-09-12", seasonYear: 2026, place: 1, points: 30, teamName: "Team One", riderNumber: "99", riderRaceTeam: "2026 Independent Team", recordedAt: "2026-09-12T20:00:00.000Z" },
       ...Array.from({ length: 10 }, (_, index) => ({ id: `score-450-attendance-${index + 1}`, riderId: "rider-4", riderName: "450 Attendance Racer", riderClass: "450", series: "SMX", division: "450", event: projectionSchedule[index].name, eventType: "Supercross", round: projectionSchedule[index].round, scheduledEventId: projectionSchedule[index].id, seasonYear: 2026, place: 5, points: 20, teamName: "Unrostered / Free Agent", riderNumber: "4" })),
       ...[0, 1, 2, 3, 4, 15].map((scheduleIndex, index) => ({ id: `score-250-west-${index + 1}`, riderId: "rider-5", riderName: "250 West Attendance Racer", riderClass: "250", series: "SMX", division: "250", event: projectionSchedule[scheduleIndex].name, eventType: "Supercross", round: projectionSchedule[scheduleIndex].round, scheduledEventId: projectionSchedule[scheduleIndex].id, seasonYear: 2026, place: 5, points: 20, teamName: "Unrostered / Free Agent", riderNumber: "5" })),
       { id: "score-250-west-extra-session", riderId: "rider-5", riderName: "250 West Attendance Racer", riderClass: "250", series: "SMX", division: "250", event: projectionSchedule[0].name, eventType: "Supercross", round: projectionSchedule[0].round, scheduledEventId: projectionSchedule[0].id, seasonYear: 2026, scoringPhase: "Moto 2", place: 20, points: 0, teamName: "Unrostered / Free Agent", riderNumber: "5" },
@@ -665,8 +670,43 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     const motocrossRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
     assert.deepEqual([motocrossRider.totalPoints, motocrossRider.rounds, motocrossRider.average], [25, 1, 25], "Motocross projection sums both motos but counts the event as one round, without including Supercross points");
 
+    result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=1&smxEventType=Overall%20SMX");
+    assert.equal(result.response.status, 200, result.body.error || "Overall SMX projections should load");
+    assert.deepEqual(result.body.projectionWeights, { Supercross: 2, SMX: 2, Motocross: 1 }, "the Overall SMX weights are returned explicitly");
+    const overallRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
+    assert.ok(overallRider, "riders with results in SMX draft classes appear in Overall SMX projections");
+    assert.deepEqual(
+      [overallRider.projectionBreakdown.Supercross.average, overallRider.projectionBreakdown.Supercross.rounds, overallRider.projectionBreakdown.Supercross.totalRoundsRun],
+      [18, 1, 17],
+      "Overall SMX retains the normal 450 Supercross rounds-entered / rounds-run adjustment"
+    );
+    assert.deepEqual(
+      [overallRider.projectionBreakdown.SMX.average, overallRider.projectionBreakdown.SMX.rounds, overallRider.projectionBreakdown.SMX.totalRoundsRun],
+      [30, 1, 1],
+      "Overall SMX calculates its SMX component independently"
+    );
+    assert.deepEqual(
+      [overallRider.projectionBreakdown.Motocross.average, overallRider.projectionBreakdown.Motocross.rounds, overallRider.projectionBreakdown.Motocross.totalRoundsRun],
+      [25, 1, 1],
+      "Overall SMX calculates its Motocross component independently"
+    );
+    const expectedOverall = ((18 * 1 / 17) * 2 + (30 * 1 / 1) * 2 + (25 * 1 / 1)) / 5;
+    assert.ok(Math.abs(overallRider.projectedScore - expectedOverall) < 1e-9, "Overall SMX weights attendance-adjusted Supercross and SMX projections twice, and Motocross once");
+    const overallWest250 = result.body.athletes.find(athlete => athlete.id === "rider-5");
+    assert.deepEqual(
+      [overallWest250.projectionBreakdown.Supercross.rounds, overallWest250.projectionBreakdown.Supercross.totalRoundsRun],
+      [6, 9],
+      "Overall SMX preserves the existing 250 West + East/West denominator"
+    );
+    const overallEast250 = result.body.athletes.find(athlete => athlete.id === "rider-6");
+    assert.deepEqual(
+      [overallEast250.projectionBreakdown.Supercross.rounds, overallEast250.projectionBreakdown.Supercross.totalRoundsRun],
+      [7, 10],
+      "Overall SMX preserves the existing 250 East + East/West denominator"
+    );
+
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&smxEventType=NotARealSeries");
-    assert.equal(result.response.status, 400, "SMX projection rejects event-type values outside Supercross, Motocross, and SMX");
+    assert.equal(result.response.status, 400, "SMX projection rejects event-type values outside the supported projection types");
 
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=10");
     assert.equal(result.response.status, 400, "unsupported projection timelines are rejected");
@@ -708,9 +748,9 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(historic.averages[0].average, 35);
     assert.equal(historic.records[0].riderNumber, "21");
     assert.equal(historic.records[0].riderRaceTeam, "2027 Factory Team");
-    assert.equal(result.body.career.totalPoints, 103, "career history includes the separately scored Motocross round after the archive transition");
-    assert.equal(result.body.career.rounds, 4);
-    assert.equal(result.body.career.average, 25.75);
+    assert.equal(result.body.career.totalPoints, 133, "career history includes the separately scored SMX playoff round after the archive transition");
+    assert.equal(result.body.career.rounds, 5);
+    assert.equal(result.body.career.average, 26.6);
     assert.equal(result.body.career.currentSeasonPoints, 0, "archived points do not carry into the new active season total");
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX");
     assert.equal(result.response.status, 200);

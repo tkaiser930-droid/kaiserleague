@@ -3044,10 +3044,18 @@ function renderProjectedDraftTable(room){
  if(!cached){target.innerHTML='<p class="muted">Loading projected picks…</p>';if(status)status.textContent="Loading projected averages for the selected timeline…";return}
  const entries=Array.isArray(cached.athletes)?cached.athletes:[];
  const sorted=entries.slice().sort((a,b)=>Number(b.projectedScore||0)-Number(a.projectedScore||0)||Number(b.average||0)-Number(a.average||0)||Number(b.rounds||0)-Number(a.rounds||0)||Number(b.totalPoints||0)-Number(a.totalPoints||0)||String(a.name||"").localeCompare(String(b.name||""),undefined,{sensitivity:"base"}));
- target.innerHTML=table(["Projected Pick Number","Athlete","Average Points / Round","Rounds Entered / Run","Adjusted Projection"],sorted.map((athlete,index)=>{const displaySeries=athleteSeriesForDraftRoom(athlete,room),number=athleteNumberForDraftRoom(athlete,room),entered=Number(athlete.rounds||0),run=Number(athlete.totalRoundsRun||0);return `<tr><td class="points">${index+1}</td><td>${athleteDetailButtonHTML(athlete,true,true,displaySeries,number)}</td><td class="points">${Number(athlete.average||0).toFixed(2)}</td><td class="points">${entered} / ${run}</td><td class="points">${Number(athlete.projectedScore||0).toFixed(2)}</td></tr>`}));
+ const formatComponent=(component)=>{const value=component||{};return `<div class="draft-projection-component"><strong>${Number(value.projectedScore||0).toFixed(2)}</strong><small>Avg ${Number(value.average||0).toFixed(2)} · ${Number(value.rounds||0)}/${Number(value.totalRoundsRun||0)} rounds</small></div>`};
+ if(room==="SMX"&&smxType==="Overall SMX"){
+  target.innerHTML=table(["Projected Pick Number","Athlete","Supercross ×2","SMX ×2","Motocross ×1","Overall SMX Projection"],sorted.map((athlete,index)=>{const displaySeries=athleteSeriesForDraftRoom(athlete,room),number=athleteNumberForDraftRoom(athlete,room),breakdown=athlete.projectionBreakdown||{};return `<tr><td class="points">${index+1}</td><td>${athleteDetailButtonHTML(athlete,true,true,displaySeries,number)}</td><td>${formatComponent(breakdown.Supercross)}</td><td>${formatComponent(breakdown.SMX)}</td><td>${formatComponent(breakdown.Motocross)}</td><td class="points draft-overall-projection">${Number(athlete.projectedScore||0).toFixed(2)}</td></tr>`}));
+ }else{
+  target.innerHTML=table(["Projected Pick Number","Athlete","Average Points / Round","Rounds Entered / Run","Adjusted Projection"],sorted.map((athlete,index)=>{const displaySeries=athleteSeriesForDraftRoom(athlete,room),number=athleteNumberForDraftRoom(athlete,room),entered=Number(athlete.rounds||0),run=Number(athlete.totalRoundsRun||0);return `<tr><td class="points">${index+1}</td><td>${athleteDetailButtonHTML(athlete,true,true,displaySeries,number)}</td><td class="points">${Number(athlete.average||0).toFixed(2)}</td><td class="points">${entered} / ${run}</td><td class="points">${Number(athlete.projectedScore||0).toFixed(2)}</td></tr>`}));
+ }
  const years=Array.isArray(cached.includedYears)?cached.includedYears:[];
  const yearText=years.length?` Seasons included: ${years.join(", ")}.`:" No scored seasons were available in this window.";
- if(status)status.textContent=`${sorted.length.toLocaleString()} athletes ranked for ${room}${room==="SMX"?` (${smxType})`:""} using ${cached.timelineLabel||timeline}. Rankings use average points per round multiplied by rounds entered divided by total rounds run. 250 Supercross uses each rider's East or West rounds plus all East/West rounds.${yearText}`;
+ const projectionDescription=room==="SMX"&&smxType==="Overall SMX"
+  ? "Overall SMX = (attendance-adjusted Supercross ×2 + attendance-adjusted SMX ×2 + attendance-adjusted Motocross ×1) ÷ 5. Each series uses its own rounds-entered / rounds-run adjustment. 250 Supercross uses each rider's East or West rounds plus all East/West rounds."
+  : "Rankings use average points per round multiplied by rounds entered divided by total rounds run. 250 Supercross uses each rider's East or West rounds plus all East/West rounds.";
+ if(status)status.textContent=`${sorted.length.toLocaleString()} athletes ranked for ${room}${room==="SMX"?` (${smxType})`:""} using ${cached.timelineLabel||timeline}. ${projectionDescription}${yearText}`;
 }
 async function loadDraftProjections(room,force=false){
  const target=$("draftProjectionTable");if(!target)return;
@@ -3124,7 +3132,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-draft-attendance-projection-20261225a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-overall-smx-weighted-draft-projection-20261226a")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;

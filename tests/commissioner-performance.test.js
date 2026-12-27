@@ -7,7 +7,7 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
 const bootstrap = fs.readFileSync(path.join(root, "bootstrap.js"), "utf8");
-const buildId = "kf-draft-attendance-projection-20261225a";
+const buildId = "kf-overall-smx-weighted-draft-projection-20261226a";
 
 function section(source, start, end) {
   const a = source.indexOf(start);
