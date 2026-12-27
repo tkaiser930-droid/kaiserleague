@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-rider-profile-image-20261227a";
+const BUILD_ID = "kf-rider-profile-image-20261227b";
 const RESULTS_ARCHIVE_URL = (() => {
   const configured = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
   if (!configured) return "";
