@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-rider-profile-image-20261227b";
+const BUILD_ID = "kf-rider-profile-image-20261227c";
 const RESULTS_ARCHIVE_URL = (() => {
   const configured = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
   if (!configured) return "";
@@ -94,8 +94,8 @@ function savedSnapshotFlag(value) {
   if (value === true || value === 1) return true;
   return typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase());
 }
-const ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH = 400000;
-const ATHLETE_PROFILE_IMAGE_MAX_BYTES = 300 * 1024;
+const ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH = 1400000;
+const ATHLETE_PROFILE_IMAGE_MAX_BYTES = 1024 * 1024;
 const ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN = /^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
 function profileImageValidationError(message) {
   const error = new Error(message);
