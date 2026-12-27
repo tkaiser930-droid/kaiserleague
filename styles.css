@@ -541,3 +541,6 @@ body[data-page="home"] #topUndraftedAthletes {
 .historical-race-team-remove input{flex:0 0 auto;margin:0}
 
 .scoring-action-buttons{display:flex;align-items:center;gap:6px;white-space:nowrap}.scoring-action-buttons .scoring-delete-button{padding:7px 10px;margin:2px;font-size:11px}.scoring-action-buttons button:disabled{opacity:.55;cursor:wait}
+
+/* Overall SMX projected-pick component breakdown */
+.draft-projection-component{display:flex;flex-direction:column;gap:2px;min-width:105px}.draft-projection-component strong{font-variant-numeric:tabular-nums}.draft-projection-component small{color:var(--muted,#aeb6c2);font-size:.72rem;white-space:nowrap}.draft-overall-projection{font-weight:800}

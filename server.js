@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-draft-attendance-projection-20261225a";
+const BUILD_ID = "kf-overall-smx-weighted-draft-projection-20261226a";
 const SEASON_DIRECTORY = safeRelativePath(process.env.GITHUB_SEASON_DIRECTORY || "league-data/seasons");
 const SEASON_INDEX_PATH = safeRelativePath(process.env.GITHUB_SEASON_INDEX_PATH || "league-data/season-index.json");
 if (!SEASON_DIRECTORY || !SEASON_INDEX_PATH) throw new Error("GitHub season paths must be safe repository-relative paths.");
@@ -1144,6 +1144,65 @@ function buildDraftProjectionRoundIndex(database, room, smxEventType, year, cuto
   }
   return rounds;
 }
+
+function calculateDraftProjectionComponent(yearlyParticipation, roundIndexesByYear, is250Supercross = false) {
+  const enteredEventKeys = new Set();
+  const known250RegionsAcrossTimeline = new Set();
+  for (const season of yearlyParticipation) {
+    for (const key of season.rounds || []) enteredEventKeys.add(key);
+    for (const region of season.regions || []) known250RegionsAcrossTimeline.add(region);
+  }
+
+  let totalPoints = 0;
+  let totalRoundsRun = 0;
+  for (const season of yearlyParticipation) {
+    totalPoints += Number(season.points || 0);
+    const enteredThisSeason = season.rounds?.size || 0;
+    // A year with no starts for this athlete/class is not part of this
+    // athlete's projection window and must not dilute attendance.
+    if (!enteredThisSeason) continue;
+
+    const runRounds = [...(roundIndexesByYear.get(Number(season.year))?.values() || [])];
+    let eligibleRunRounds = runRounds;
+    if (is250Supercross) {
+      // 250SX eligibility is regional: West riders count West + East/West,
+      // East riders count East + East/West. Keep this identical for the
+      // individual Supercross projection and the Overall SMX projection.
+      let eligibleRegions = season.regions || new Set();
+      if (!eligibleRegions.size && known250RegionsAcrossTimeline.size === 1) {
+        eligibleRegions = known250RegionsAcrossTimeline;
+      }
+      eligibleRunRounds = runRounds.filter(round => !round.region
+        || round.region === "East/West"
+        || !eligibleRegions.size
+        || eligibleRegions.has(round.region));
+    }
+    // Scored records are a safety floor when a legacy schedule is incomplete.
+    totalRoundsRun += Math.max(eligibleRunRounds.length, enteredThisSeason);
+  }
+
+  const rounds = enteredEventKeys.size;
+  const average = rounds ? totalPoints / rounds : 0;
+  const participationRate = totalRoundsRun ? Math.min(1, rounds / totalRoundsRun) : 0;
+  return {
+    average,
+    rounds,
+    totalRoundsRun,
+    participationRate,
+    projectedScore: average * participationRate,
+    totalPoints
+  };
+}
+
+function calculateOverallSmxWeightedProjection(projectionBreakdown) {
+  const supercross = Number(projectionBreakdown?.Supercross?.projectedScore || 0);
+  const smx = Number(projectionBreakdown?.SMX?.projectedScore || 0);
+  const motocross = Number(projectionBreakdown?.Motocross?.projectedScore || 0);
+  // Normalize by the total weight so the overall projection remains on the
+  // same points-per-round scale as the component projections.
+  return (supercross * 2 + smx * 2 + motocross) / 5;
+}
+
 function summarizeHistoricalRider(database, riderId, riderName, riderClass, year) {
   const state = database.state || {};
   const athletes = Array.isArray(state.kaiserFantasyAthletes) ? state.kaiserFantasyAthletes : [];
@@ -1611,9 +1670,9 @@ async function handleApi(req, res, url) {
       return send(res, 400, { error: "Choose a valid projection timeline: 1, 2, 5, or all." });
     }
     const smxEventType = String(url.searchParams.get("smxEventType") || "Supercross").trim();
-    const validSmxEventTypes = ["Supercross", "Motocross", "SMX"];
+    const validSmxEventTypes = ["Supercross", "Motocross", "SMX", "Overall SMX"];
     if (room === "SMX" && !validSmxEventTypes.includes(smxEventType)) {
-      return send(res, 400, { error: "Choose Supercross, Motocross, or SMX for the SMX projected average." });
+      return send(res, 400, { error: "Choose Supercross, Motocross, SMX, or Overall SMX for the SMX projected picks." });
     }
 
     const activeDatabase = await loadSeasonDatabase(activeYear);
@@ -1633,8 +1692,13 @@ async function handleApi(req, res, url) {
     }
 
     const projectionToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-    const roundIndexes = new Map(databases.map(({ year, database }) => [
-      year, buildDraftProjectionRoundIndex(database, room, smxEventType, year, projectionToday)
+    const isOverallSmx = room === "SMX" && smxEventType === "Overall SMX";
+    const projectionTypes = isOverallSmx ? ["Supercross", "SMX", "Motocross"] : [smxEventType];
+    const roundIndexesByType = new Map(projectionTypes.map(type => [
+      type,
+      new Map(databases.map(({ year, database }) => [
+        year, buildDraftProjectionRoundIndex(database, room, type, year, projectionToday)
+      ]))
     ]));
     const projections = [];
     for (const athlete of currentAthletes) {
@@ -1649,64 +1713,61 @@ async function handleApi(req, res, url) {
       const projectionClass = roomClasses.includes(primaryClass) ? primaryClass : roomClasses.find(value => athleteClasses.includes(value));
       const riderId = athlete.id || athlete.riderId || "";
       const riderName = athlete.name || athlete.riderName || "Unnamed athlete";
-      const rounds = new Set();
-      const yearlyParticipation = [];
-      let totalPoints = 0;
-      const known250RegionsAcrossTimeline = new Set();
+      const projectionBreakdown = {};
 
-      for (const { year, database } of databases) {
-        const summary = summarizeHistoricalRider(database, riderId, riderName, projectionClass, year);
-        const seasonRounds = new Set();
-        const seasonRegions = new Set();
-        let seasonPoints = 0;
-        for (const record of summary.records) {
-          const division = String(record.division || record.riderClass || "").trim();
-          const recordRoom = draftProjectionRoomForSeries(record.series || record.riderClass || division);
-          if (normalizedName(division) !== normalizedName(projectionClass) || recordRoom !== room) continue;
-          if (room === "SMX" && !recordMatchesSmxProjectionType(record, smxEventType)) continue;
-          const eventKey = draftProjectionEventKey(record, year);
-          seasonRounds.add(eventKey);
-          rounds.add(eventKey);
-          seasonPoints += Number(record.points || 0);
-          if (room === "SMX" && normalizedName(projectionClass) === "250" && normalizedName(smxEventType) === "supercross") {
-            const region = draftProjectionRegion(record.eventTypeDetail);
-            if (region === "East" || region === "West") {
-              seasonRegions.add(region);
-              known250RegionsAcrossTimeline.add(region);
+      for (const projectionType of projectionTypes) {
+        const yearlyParticipation = [];
+        for (const { year, database } of databases) {
+          const summary = summarizeHistoricalRider(database, riderId, riderName, projectionClass, year);
+          const seasonRounds = new Set();
+          const seasonRegions = new Set();
+          let seasonPoints = 0;
+          for (const record of summary.records) {
+            const division = String(record.division || record.riderClass || "").trim();
+            const recordRoom = draftProjectionRoomForSeries(record.series || record.riderClass || division);
+            if (normalizedName(division) !== normalizedName(projectionClass) || recordRoom !== room) continue;
+            if (room === "SMX" && !recordMatchesSmxProjectionType(record, projectionType)) continue;
+            const eventKey = draftProjectionEventKey(record, year);
+            seasonRounds.add(eventKey);
+            seasonPoints += Number(record.points || 0);
+            if (room === "SMX" && normalizedName(projectionClass) === "250" && normalizedName(projectionType) === "supercross") {
+              const region = draftProjectionRegion(record.eventTypeDetail);
+              if (region === "East" || region === "West") seasonRegions.add(region);
             }
           }
+          yearlyParticipation.push({ year, rounds: seasonRounds, regions: seasonRegions, points: seasonPoints });
         }
-        totalPoints += seasonPoints;
-        yearlyParticipation.push({ year, rounds: seasonRounds, regions: seasonRegions, points: seasonPoints });
+
+        const is250Supercross = room === "SMX"
+          && normalizedName(projectionClass) === "250"
+          && normalizedName(projectionType) === "supercross";
+        projectionBreakdown[projectionType] = calculateDraftProjectionComponent(
+          yearlyParticipation,
+          roundIndexesByType.get(projectionType),
+          is250Supercross
+        );
       }
 
-      let totalRoundsRun = 0;
-      const is250Supercross = room === "SMX" && normalizedName(projectionClass) === "250" && normalizedName(smxEventType) === "supercross";
-      for (const season of yearlyParticipation) {
-        // A year with no starts for this athlete/class is not part of this
-        // athlete's projection window and must not dilute attendance.
-        if (!season.rounds.size) continue;
-        const runRounds = [...(roundIndexes.get(season.year)?.values() || [])];
-        let eligibleRunRounds = runRounds;
-        if (is250Supercross) {
-          // Regional riders only have the rounds available to their coast plus
-          // every East/West Showdown. If this season has no regional entry, reuse
-          // a single known coast from the selected history window; when still
-          // ambiguous, include both regional calendars rather than guessing.
-          let eligibleRegions = season.regions;
-          if (!eligibleRegions.size && known250RegionsAcrossTimeline.size === 1) eligibleRegions = known250RegionsAcrossTimeline;
-          eligibleRunRounds = runRounds.filter(round => !round.region || round.region === "East/West"
-            || !eligibleRegions.size || eligibleRegions.has(round.region));
-        }
-        // The round records remain a safety floor for older seasons whose
-        // schedule file may be incomplete or absent.
-        const seasonRoundsRun = Math.max(eligibleRunRounds.length, season.rounds.size);
-        totalRoundsRun += seasonRoundsRun;
-      }
-      const average = rounds.size ? totalPoints / rounds.size : 0;
-      const enteredRounds = rounds.size;
-      const participationRate = totalRoundsRun ? Math.min(1, enteredRounds / totalRoundsRun) : 0;
-      const projectedScore = average * participationRate;
+      const primaryProjection = projectionBreakdown[smxEventType] || projectionBreakdown.Supercross;
+      const average = isOverallSmx
+        ? (Number(projectionBreakdown.Supercross.average || 0) * 2
+          + Number(projectionBreakdown.SMX.average || 0) * 2
+          + Number(projectionBreakdown.Motocross.average || 0)) / 5
+        : primaryProjection.average;
+      const enteredRounds = isOverallSmx
+        ? projectionTypes.reduce((sum, type) => sum + Number(projectionBreakdown[type].rounds || 0), 0)
+        : primaryProjection.rounds;
+      const totalRoundsRun = isOverallSmx
+        ? projectionTypes.reduce((sum, type) => sum + Number(projectionBreakdown[type].totalRoundsRun || 0), 0)
+        : primaryProjection.totalRoundsRun;
+      const totalPoints = isOverallSmx
+        ? (Number(projectionBreakdown.Supercross.totalPoints || 0) * 2
+          + Number(projectionBreakdown.SMX.totalPoints || 0) * 2
+          + Number(projectionBreakdown.Motocross.totalPoints || 0)) / 5
+        : primaryProjection.totalPoints;
+      const projectedScore = isOverallSmx
+        ? calculateOverallSmxWeightedProjection(projectionBreakdown)
+        : primaryProjection.projectedScore;
 
       projections.push({
         id: String(riderId || normalizedName(riderName) + "-" + normalizedName(primaryClass)),
@@ -1730,10 +1791,11 @@ async function handleApi(req, res, url) {
         average,
         rounds: enteredRounds,
         totalRoundsRun,
-        participationRate,
+        participationRate: totalRoundsRun ? Math.min(1, enteredRounds / totalRoundsRun) : 0,
         projectedScore,
         totalPoints,
-        averageClass: projectionClass
+        averageClass: projectionClass,
+        ...(isOverallSmx ? { projectionBreakdown } : {})
       });
     }
 
@@ -1746,6 +1808,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, {
       ok: true, room, activeYear, projectionYear, timeline,
       smxEventType: room === "SMX" ? smxEventType : null,
+      projectionWeights: isOverallSmx ? { Supercross: 2, SMX: 2, Motocross: 1 } : null,
       timelineLabel: timeline === "all" ? "All Time" : `Last ${timeline} ${timeline === "1" ? "Year" : "Years"}`,
       includedYears,
       athletes: projections
