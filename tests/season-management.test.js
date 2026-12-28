@@ -263,7 +263,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
 
   try {
     await waitForHealth(baseUrl, child);
-    const expectedStorageBuild = "kf-rider-profile-image-20261227d";
+    const expectedStorageBuild = "kf-rider-profile-image-20261227e";
     const healthResponse = await fetch(`${baseUrl}/healthz`, { cache: "no-store" });
     const healthBody = await healthResponse.json();
     assert.equal(healthBody.build, expectedStorageBuild, "healthz must report the same build that the browser expects");

@@ -140,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-rider-profile-image-20261227d\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-rider-profile-image-20261227e\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -186,9 +186,10 @@
     const detail = lastError?.message || "Network request failed";
     throw new Error(`${fallbackMessage} after ${attempts} attempts: ${detail}`);
   }
-  async function apiState(year, { excludeScores = false } = {}) {
+  async function apiState(year, { excludeScores = false, includeProfileImages = false } = {}) {
     const url = new URL(year == null ? "/api/state" : yearUrl("/api/state", year), location.origin);
     if (excludeScores) url.searchParams.set("excludeScores", "1");
+    if (includeProfileImages) url.searchParams.set("includeProfileImages", "1");
     const body = await fetchJson(url.pathname + url.search, { credentials: "same-origin" }, "GitHub season storage is unavailable");
     if (!body || typeof body.state !== "object" || !body.keyUpdatedAt) throw new Error("Invalid GitHub season response.");
     return body;
@@ -201,7 +202,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-rider-profile-image-20261227d") {
+    if (status.build !== "kf-rider-profile-image-20261227e") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -318,7 +319,7 @@
     // Rider profile images live inside athlete records. Keep any athlete
     // collection that includes one out of the small localStorage mirror so a
     // few photos cannot exhaust the browser quota; GitHub remains canonical.
-    const hasImage = item => item && typeof item.profileImage === "string" && item.profileImage.trim();
+    const hasImage = item => item && ((typeof item.profileImage === "string" && item.profileImage.trim()) || item.profileImageAvailable === true);
     if (key === "kaiserFantasyAthletes") return Array.isArray(value) && value.some(hasImage);
     if (key === "kaiserFantasyTeams") return Array.isArray(value)
       && value.some(team => Array.isArray(team?.roster) && team.roster.some(hasImage));
@@ -838,7 +839,7 @@
     const browserState = {};
     for (const key of KEYS) { const value = parseLocal(key, seasonYear); if (value !== null) browserState[key] = value; }
     if (mode === "server") {
-      try { await flush(); return (await apiState(seasonYear)).state; }
+      try { await flush(); return (await apiState(seasonYear, { includeProfileImages: true })).state; }
       catch (error) { lastExportUsedBrowserCopy = true; if (Object.keys(browserState).length) return browserState; throw error; }
     }
     return browserState;
@@ -1121,7 +1122,7 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227d";
+      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227e";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -1142,7 +1143,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-rider-profile-image-20261227d-smx24";
+    script.src = "app.js?v=kf-rider-profile-image-20261227e-smx25";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }

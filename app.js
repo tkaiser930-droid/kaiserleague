@@ -19,7 +19,7 @@ function f1PointsForRaceSize(raceSize,phase="Grand Prix"){
  return Array.from({length:size},(_,index)=>Number(source[index]||0));
 }
 const SCORE_BONUSES={SMX:[["fastestQualifier","Fastest qualifier",2],["heatWinner","Heat winner",2],["moto1Winner","Moto 1 winner",5],["moto2Winner","Moto 2 winner",5],["fastestLap","Fastest lap",1]],TripleCrown:[["fastestQualifier","Fastest qualifier",2],["fastestLap","Fastest lap",1]],MXGP:[["fastestLap","Fastest lap",1]],MotoGP:GRAND_PRIX_BONUSES,F1:GRAND_PRIX_BONUSES};
-let draftOrderEditorRoom="",draftOrderEditorKeys=[],commissionerDataTabInitialized=false;
+let draftOrderEditorRoom="",draftOrderEditorKeys=[],commissionerDataTabInitialized=false,editAthleteProfileImageRequest=0;
 let draftProjectionCache=new Map(),draftProjectionPending=new Map(),activeDraftTab="draft";
 let selectedSeasonYear=Number(window.KFStorage?.seasonYear||2027),commissionerSeasonMeta={};
 const activeSeasonYear=()=>String(window.KFStorage?.activeYear||2027);
@@ -80,7 +80,7 @@ function renderAthleteProfileImagePreview(hiddenId,previewId,removeId,messageId,
  if(message!==undefined&&$(messageId))$(messageId).textContent=message;
 }
 function resetAthleteProfileImageField(hiddenId,inputId,previewId,removeId,messageId,message=""){
- const hidden=$(hiddenId),input=$(inputId);if(hidden)hidden.value="";if(input)input.value="";
+ const hidden=$(hiddenId),input=$(inputId);if(hidden){hidden.value="";if(hidden.dataset)delete hidden.dataset.profileImageRemoved}if(input)input.value="";
  athleteProfileImageLoads.delete(hiddenId);
  renderAthleteProfileImagePreview(hiddenId,previewId,removeId,messageId,message);
 }
@@ -89,6 +89,8 @@ function setupAthleteProfileImageField({inputId,hiddenId,previewId,removeId,mess
  if(!input||!hidden)return;
  input.addEventListener("change",()=>{
   const file=input.files?.[0];if(!file)return;
+  if(hiddenId==="editAthProfileImageData")editAthleteProfileImageRequest++;
+  if(hidden.dataset)delete hidden.dataset.profileImageRemoved;
   if($(messageId))$(messageId).textContent="Preparing profile image…";
   const task=readAthleteProfileImageFile(file).then(value=>{
    hidden.value=value;
@@ -104,12 +106,46 @@ function setupAthleteProfileImageField({inputId,hiddenId,previewId,removeId,mess
  });
  remove?.addEventListener("click",()=>{
   hidden.value="";if(input)input.value="";
+  if(hidden.dataset)hidden.dataset.profileImageRemoved="1";
   athleteProfileImageLoads.delete(hiddenId);
   renderAthleteProfileImagePreview(hiddenId,previewId,removeId,messageId,"Profile image removed. Save the rider to apply this change.");
  });
 }
 async function waitForAthleteProfileImageLoad(hiddenId){
  const pending=athleteProfileImageLoads.get(hiddenId);if(pending)await pending;
+}
+const athleteProfileImageCache=new Map(),athleteProfileImageRequests=new Map();
+function athleteProfileImageSeasonYear(){return Number(window.KFStorage?.seasonYear||(typeof selectedSeasonYear!=="undefined"&&selectedSeasonYear)||activeSeasonYear())}
+function athleteProfileImageCacheKey(a,year=athleteProfileImageSeasonYear()){return `${year}|${id(a)}|${norm(name(a))}|${norm(cls(a))}`}
+function cachedAthleteProfileImage(a,year=athleteProfileImageSeasonYear()){
+ if(a?.profileImageAvailable!==true)return "";
+ return athleteProfileImageCache.get(athleteProfileImageCacheKey(a,year))||"";
+}
+async function loadAthleteProfileImage(a,year=athleteProfileImageSeasonYear()){
+ const inline=athleteProfileImage(a);if(inline)return inline;
+ if(a?.profileImageAvailable!==true)return "";
+ if(typeof fetch!=="function"||typeof location==="undefined"||!location.origin||/^file:/i.test(String(location.protocol||"")))return "";
+ const cacheKey=athleteProfileImageCacheKey(a,year);
+ if(athleteProfileImageCache.has(cacheKey))return athleteProfileImageCache.get(cacheKey);
+ if(athleteProfileImageRequests.has(cacheKey))return athleteProfileImageRequests.get(cacheKey);
+ const task=(async()=>{
+  try{
+   const url=new URL("/api/state/profile-image",location.origin);
+   url.searchParams.set("year",String(year));
+   if(id(a))url.searchParams.set("id",id(a));
+   if(name(a))url.searchParams.set("name",name(a));
+   if(cls(a))url.searchParams.set("class",cls(a));
+   const response=await fetch(url.pathname+url.search,{cache:"no-store",credentials:"same-origin",headers:{Accept:"application/json"}});
+   if(!response.ok)return "";
+   const body=await response.json().catch(()=>({}));
+   const candidate=typeof body?.profileImage==="string"?body.profileImage.trim():"";
+   const image=validAthleteProfileImageDataUrl(candidate)?candidate:"";
+   athleteProfileImageCache.set(cacheKey,image);
+   return image;
+  }catch{return ""}
+ })();
+ athleteProfileImageRequests.set(cacheKey,task);
+ try{return await task}finally{if(athleteProfileImageRequests.get(cacheKey)===task)athleteProfileImageRequests.delete(cacheKey)}
 }
 function raceNumberValue(a){const raw=clean(a?.number??a?.riderNumber??"").replace(/^#+/,"").trim(),match=raw.match(/\d+/);return match?Number(match[0]):Number.POSITIVE_INFINITY}
 function compareRiderNumbers(a,b){const an=raceNumberValue(a),bn=raceNumberValue(b);if(an!==bn)return an<bn?-1:1;return clean(a?.number??a?.riderNumber??"").localeCompare(clean(b?.number??b?.riderNumber??""),undefined,{numeric:true,sensitivity:"base"})||cls(a).localeCompare(cls(b))||name(a).localeCompare(name(b))}
@@ -341,12 +377,23 @@ function openAthleteDetail(athleteId){
  const a=athletes().find(item=>id(item)===String(athleteId));if(!a)return;
  let dialog=$("athleteDetailDialog");
  if(!dialog){dialog=document.createElement("dialog");dialog.id="athleteDetailDialog";dialog.className="athlete-detail-dialog";document.body.append(dialog);dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()})}
- const currentOwner=owner(a),currentPoints=Number(athleteSeasonPoints(a)||0),season=activeSeasonYear();
- const archiveUrl=resultsArchiveAthleteProfileUrl(a),profileImage=athleteProfileImage(a),profileImageHTML=profileImage?`<img class="athlete-detail-profile-image" src="${esc(profileImage)}" alt="${esc(name(a))} profile photo">`:"";
- const profileContentHTML=`<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats athlete-detail-stats-current" id="athleteDetailSeasonPoints"><div><strong>${currentPoints.toLocaleString()}</strong><span>${esc(season)} Season Points</span></div></div><a class="athlete-results-archive-link" href="${esc(archiveUrl)}" target="_blank" rel="noopener noreferrer">View full athlete profile on Kaiser Motorsports Results Archive ↗</a>`;
- dialog.innerHTML=`<div class="athlete-detail-shell">${athleteBannerHTML(a)}${profileImage?`<div class="athlete-profile-body">${profileImageHTML}<div class="athlete-profile-content">${profileContentHTML}</div></div>`:profileContentHTML}</div>`;
- const close=dialog.querySelector("[data-close-athlete-detail]");if(close)close.onclick=()=>dialog.close();
+ const request=(Number(dialog._athleteDetailRequest)||0)+1;dialog._athleteDetailRequest=request;dialog._athleteDetailAthlete=String(athleteId);
+ const paint=profileImage=>{
+  const currentOwner=owner(a),currentPoints=Number(athleteSeasonPoints(a)||0),season=activeSeasonYear();
+  const archiveUrl=resultsArchiveAthleteProfileUrl(a),profileImageHTML=profileImage?`<img class="athlete-detail-profile-image" src="${esc(profileImage)}" alt="${esc(name(a))} profile photo">`:"";
+  const profileContentHTML=`<header class="athlete-detail-header"><div><p class="eyebrow">ATHLETE PROFILE</p><h2>${athleteNameHTML(a)}</h2><p class="athlete-detail-affiliations">${seriesDisplayHTML(a)}</p></div><button type="button" class="athlete-detail-close" data-close-athlete-detail aria-label="Close athlete profile">Close ✕</button></header><div class="athlete-detail-meta"><span>${esc(currentOwner?`Current fantasy team: ${tname(currentOwner)}`:"Currently a free agent")}</span></div><div class="athlete-detail-stats athlete-detail-stats-current" id="athleteDetailSeasonPoints"><div><strong>${currentPoints.toLocaleString()}</strong><span>${esc(season)} Season Points</span></div></div><a class="athlete-results-archive-link" href="${esc(archiveUrl)}" target="_blank" rel="noopener noreferrer">View full athlete profile on Kaiser Motorsports Results Archive ↗</a>`;
+  dialog.innerHTML=`<div class="athlete-detail-shell">${athleteBannerHTML(a)}${profileImage?`<div class="athlete-profile-body">${profileImageHTML}<div class="athlete-profile-content">${profileContentHTML}</div></div>`:profileContentHTML}</div>`;
+  const close=dialog.querySelector("[data-close-athlete-detail]");if(close)close.onclick=()=>dialog.close();
+ };
+ const inlineImage=athleteProfileImage(a),profileImage=inlineImage||cachedAthleteProfileImage(a);
+ paint(profileImage);
  if(typeof dialog.showModal==="function"){if(!dialog.open)dialog.showModal()}else dialog.setAttribute("open","");
+ if(profileImage||a?.profileImageAvailable!==true)return;
+ loadAthleteProfileImage(a).then(image=>{
+  if(request!==dialog._athleteDetailRequest||String(athleteId)!==dialog._athleteDetailAthlete)return;
+  if(dialog.open===false)return;
+  if(image)paint(image);
+ }).catch(()=>{});
 }
 function athleteResultDateValue(record){return Date.parse(record?.eventDate||"")||0}
 function athleteHistorySeriesKey(record){const raw=clean(record?.series||record?.riderClass||record?.division||"");return norm(canonicalScoreSeries(eventRoom(raw)))}
@@ -2270,13 +2317,28 @@ function populateEditAthleteForm(a,athleteId=id(a)){
  $("editTripleCrownChampion").checked=!!a.reigningTripleCrownChampion;
  $("editWorldChampion").checked=!!a.reigningWorldChampion;
  $("editMXONChampion").checked=!!a.reigningMXONChampion;
- if($("editAthProfileImageData"))$("editAthProfileImageData").value=athleteProfileImage(a);
- if($("editAthProfileImage"))$("editAthProfileImage").value="";
+ const profileImageField=$("editAthProfileImageData"),profileImageInput=$("editAthProfileImage"),profileImageRequest=++editAthleteProfileImageRequest;
+ if(profileImageField){profileImageField.value=athleteProfileImage(a);if(profileImageField.dataset)delete profileImageField.dataset.profileImageRemoved}
+ if(profileImageInput)profileImageInput.value="";
  athleteProfileImageLoads.delete("editAthProfileImageData");
- renderAthleteProfileImagePreview("editAthProfileImageData","editAthProfileImagePreview","removeEditAthProfileImage","editAthProfileImageMessage","");
+ renderAthleteProfileImagePreview("editAthProfileImageData","editAthProfileImagePreview","removeEditAthProfileImage","editAthProfileImageMessage",a?.profileImageAvailable===true&&!athleteProfileImage(a)?"Loading saved rider profile image…":"");
  $("editAthleteMessage").textContent="";
  $("editAthletePanel").hidden=false;
  $("editAthletePanel").scrollIntoView({behavior:"smooth",block:"start"});
+ if(a?.profileImageAvailable===true&&!athleteProfileImage(a)){
+  loadAthleteProfileImage(a).then(profileImage=>{
+   if(profileImageRequest!==editAthleteProfileImageRequest)return;
+   const hidden=$("editAthProfileImageData"),input=$("editAthProfileImage");
+   if(!hidden||!input)return;
+   if(hidden.value||hidden.dataset?.profileImageRemoved==="1"||input.files?.length)return;
+   if(!profileImage||!validAthleteProfileImageDataUrl(profileImage)){
+    if($("editAthProfileImageMessage"))$("editAthProfileImageMessage").textContent="The saved profile image could not be loaded. Saving this rider without another photo keeps the existing image.";
+    return;
+   }
+   hidden.value=profileImage;
+   renderAthleteProfileImagePreview("editAthProfileImageData","editAthProfileImagePreview","removeEditAthProfileImage","editAthProfileImageMessage","");
+  }).catch(()=>{});
+ }
 }
 function beginEditAthlete(athleteId){
  const a=athletes().find(x=>id(x)===String(athleteId));
@@ -2291,7 +2353,8 @@ async function saveEditedAthlete(e){
  if(!current){msg.textContent="Could not find that rider. Refresh the page and try again.";return}
  const primary=$("editAthClass").value,profileImage=clean($("editAthProfileImageData")?.value),updated={...current,name:clean($("editAthName").value),number:normalizeNumber($("editAthNumber").value,clean($("editAthName").value)),class:primary,primarySeries:primary,secondarySeries:secondarySeriesChecked("editAthSecondarySeries",primary),secondaryNumbers:secondaryNumbersFromInputs("editAthSecondaryNumberFields"),raceTeam:clean($("editRaceTeam").value),manufacturer:clean($("editManufacturer").value),nationality:normalizeNationality($("editAthNationality").value),nationalityRegion:normalizeRegion($("editAthNationality").value,$("editAthNationalityRegion").value),pointsLeader:$("editPointsLeader").checked,reigningSMXChampion:$("editSmxChampion").checked,reigningTripleCrownChampion:$("editTripleCrownChampion").checked,reigningWorldChampion:$("editWorldChampion").checked,reigningMXONChampion:$("editMXONChampion").checked};
  if(profileImage&&!validAthleteProfileImageDataUrl(profileImage)){msg.textContent="The selected profile image is not valid. Choose a JPG, PNG, WebP, or GIF image and try again.";return}
- if(profileImage)updated.profileImage=profileImage;else delete updated.profileImage;
+ const profileImageRemoved=$("editAthProfileImageData")?.dataset?.profileImageRemoved==="1";
+ if(profileImage){updated.profileImage=profileImage;delete updated.profileImageAvailable}else if(profileImageRemoved){delete updated.profileImage;updated.profileImageAvailable=false}else if(current.profileImageAvailable===true){delete updated.profileImage;updated.profileImageAvailable=true}else{delete updated.profileImage;delete updated.profileImageAvailable}
  if(!updated.name){msg.textContent="Athlete name is required.";return}
  // Keep the athlete's permanent ID, even if the name or class changes.
  updated.id=current.id??oldId;
@@ -3003,7 +3066,7 @@ function commInit(){
  setupAthleteProfileImageField({inputId:"addAthProfileImage",hiddenId:"addAthProfileImageData",previewId:"addAthProfileImagePreview",removeId:"removeAddAthProfileImage",messageId:"addAthProfileImageMessage"});
  setupAthleteProfileImageField({inputId:"editAthProfileImage",hiddenId:"editAthProfileImageData",previewId:"editAthProfileImagePreview",removeId:"removeEditAthProfileImage",messageId:"editAthProfileImageMessage"});
  $("editAthleteForm").onsubmit=saveEditedAthlete;
- const cancelEdit=()=>{$("editAthletePanel").hidden=true;$("editAthleteForm").reset();resetAthleteProfileImageField("editAthProfileImageData","editAthProfileImage","editAthProfileImagePreview","removeEditAthProfileImage","editAthProfileImageMessage","");$("editAthleteMessage").textContent=""};
+ const cancelEdit=()=>{editAthleteProfileImageRequest++;$("editAthletePanel").hidden=true;$("editAthleteForm").reset();resetAthleteProfileImageField("editAthProfileImageData","editAthProfileImage","editAthProfileImagePreview","removeEditAthProfileImage","editAthProfileImageMessage","");$("editAthleteMessage").textContent=""};
  $("cancelEditAthlete").onclick=cancelEdit;$("cancelEditAthleteBottom").onclick=cancelEdit;
  const requestedCommissionerTab=new URLSearchParams(location.search).get("tab");
  const enterCommissionerBody=async()=>{
@@ -3228,7 +3291,7 @@ function dataInit(){
    const response=await fetch(`/api/github/status?year=${encodeURIComponent(statusYear)}`,{cache:"no-store",credentials:"same-origin"});
    const info=await response.json().catch(()=>({}));
    if(!response.ok)throw new Error(info.error||`The Node.js API returned HTTP ${response.status} while checking GitHub connectivity. Open /healthz to verify the deployed server build.`);
-   if(info.build!=="kf-rider-profile-image-20261227d")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
+   if(info.build!=="kf-rider-profile-image-20261227e")throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub status consistency project ZIP and reopen the site.");
    if(!info.configured){
     const message=`Unavailable: GitHub-only saving is waiting for GITHUB_TOKEN. Repository is set to ${info.repository||"tkaiser930-droid/LeagueSave"}; add a fine-grained token with Contents: Read and write and Metadata: Read.`;
     if(!publishStatus(message,"warn"))return;
