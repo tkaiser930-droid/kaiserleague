@@ -339,7 +339,7 @@ function serverSource() { return fs.readFileSync(path.join(root, "server.js"), "
   const jsonResponse = body => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   const fetch = async (url, options = {}) => {
     const parsed = new URL(String(url), "https://league.example");
-    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227e", activeYear: 2027, statusYear: 2027 });
+    if (parsed.pathname === "/api/github/status") return jsonResponse({ configured: true, verified: true, build: "kf-rider-profile-image-20261227f", activeYear: 2027, statusYear: 2027 });
     if (parsed.pathname === "/api/state" && !options.method) {
       const full = parsed.searchParams.get("includeProfileImages") === "1";
       stateRequests.push(parsed.search);

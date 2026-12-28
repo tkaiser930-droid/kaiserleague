@@ -140,7 +140,7 @@
     if (protocol === "file:") {
       return `This page is opened directly from a file. Open the deployed Render service URL or run the Node.js server with npm start; the browser cannot reach its /api/state endpoint. (${error?.message || "network failure"})`;
     }
-    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-rider-profile-image-20261227e\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
+    return `The browser could not reach this site's Node.js API at ${endpoint} (page origin: ${pageOrigin}). This fails before GitHub is contacted. Open ${pageOrigin}/healthz: it must return JSON with \"ok\":true and build \"kf-rider-profile-image-20261227f\". If /healthz does not load, verify the Render web service is live and that you are using its service URL, not a static/GitHub Pages URL. Browser error: ${error?.message || "Network request failed"}.`;
   }
   async function fetchJson(url, options = {}, fallbackMessage = "GitHub season storage is unavailable", attempts = 4) {
     let lastError = null;
@@ -202,7 +202,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-rider-profile-image-20261227e") {
+    if (status.build !== "kf-rider-profile-image-20261227f") {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -1036,6 +1036,7 @@
     storageLabel = remote.storageLabel || "GitHub season files";
     if (remote.scoreSummary) scoreSummary = remote.scoreSummary;
     const work = [];
+    let recoveredWriteCount = 0;
     const deferred = new Set(Array.isArray(remote.deferredKeys) ? remote.deferredKeys : []);
     for (const key of KEYS) {
       if (deferred.has(key)) {
@@ -1052,13 +1053,16 @@
         const updatedAt = localTs || Date.now();
         loadLocal(key, localValue, updatedAt, true, seasonYear);
         work.push(apiPut(key, localValue, updatedAt, seasonYear));
+        recoveredWriteCount++;
       } else if (hasRemote) loadLocal(key, remote.state[key], remoteTs, false, seasonYear);
       else clearLocal(key, seasonYear);
     }
     await Promise.all(work);
-    // Recheck after any recovered offline writes. The first status response
-    // predates those commits and may still contain the previous save error.
-    const finalStatus = await verifyGithubStatus(seasonYear);
+    // Recheck only after recovered offline writes committed. Those commits
+    // postdate the initial live status response and may have changed its save
+    // error state. With no writes, that response is still the live GitHub state,
+    // so skip a redundant full-season status download during startup.
+    const finalStatus = recoveredWriteCount > 0 ? await verifyGithubStatus(seasonYear) : liveStatus;
     clearDirtyYear(seasonYear);
     if (finalStatus.autoSaveLastError) {
       lastError = new Error(finalStatus.autoSaveLastError);
@@ -1122,7 +1126,7 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227e";
+      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227f";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -1143,7 +1147,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-rider-profile-image-20261227e-smx25";
+    script.src = "app.js?v=kf-rider-profile-image-20261227f-smx26";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }
