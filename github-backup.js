@@ -78,6 +78,40 @@ function createGithubBackup(root) {
     resolvedBranchCacheKey = "";
   }
 
+  // Startup requests /api/github/status and /api/state back to back. Both need
+  // the same season JSON, so keep a very short fresh-read cache and coalesce
+  // simultaneous reads. Writes invalidate the path, and explicit force/refresh
+  // reads bypass the cache so live verification and manual reloads stay live.
+  const JSON_READ_CACHE_MS = Math.max(0, Number(process.env.GITHUB_JSON_READ_CACHE_MS || 5000));
+  const jsonReadCache = new Map();
+  const jsonReadPromises = new Map();
+  let jsonReadSequence = 0;
+  let jsonReadInvalidationVersion = 0;
+  function jsonReadRequestKey(dataPath, branch) {
+    const cfg = config();
+    return `${API_ROOT}|${cfg.repository}|${branch || cfg.branchOverride || ""}|${dataPath}`;
+  }
+  function invalidateJsonReadCache(dataPath) {
+    jsonReadInvalidationVersion++;
+    const normalized = dataPath ? (safeRelativePath(dataPath) || String(dataPath)) : "";
+    const suffix = normalized ? `|${normalized}` : "";
+    for (const key of [...jsonReadCache.keys()]) if (!suffix || key.endsWith(suffix)) jsonReadCache.delete(key);
+    for (const key of [...jsonReadPromises.keys()]) if (!suffix || key.endsWith(suffix)) jsonReadPromises.delete(key);
+  }
+  function cloneJsonResult(result) {
+    if (!result || typeof result !== "object") return result;
+    const clone = { ...result };
+    if (result.data && typeof result.data === "object") {
+      try {
+        clone.data = typeof structuredClone === "function" ? structuredClone(result.data) : JSON.parse(JSON.stringify(result.data));
+      } catch {
+        clone.data = JSON.parse(JSON.stringify(result.data));
+      }
+    }
+    if (result.commit && typeof result.commit === "object") clone.commit = { ...result.commit };
+    return clone;
+  }
+
   const API_MAX_ATTEMPTS = Math.max(1, Math.min(5, Number(process.env.GITHUB_API_MAX_ATTEMPTS || 4)));
   const API_TIMEOUT_MS = Math.max(5000, Math.min(60000, Number(process.env.GITHUB_API_TIMEOUT_MS || 20000)));
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -246,82 +280,110 @@ function createGithubBackup(root) {
     if (!branchInfo.branchExists) {
       return { configured: true, found: false, data: null, savedAt: 0, sha: null, commit: null, path: dataPath, branch: branchInfo.branch, branchExists: false };
     }
-    let file;
-    try {
-      file = await api(repoApi(`/contents/${encodedDataPath(dataPath)}?ref=${encodeURIComponent(branchInfo.branch)}`), requestOptions);
-    } catch (err) {
-      if (err.status === 404) return { configured: true, found: false, data: null, savedAt: 0, sha: null, commit: null, path: dataPath, branch: branchInfo.branch, branchExists: true };
-      throw err;
+    const { force: forceOption, refresh: refreshOption, ...apiRequestOptions } = requestOptions || {};
+    const force = forceOption === true || refreshOption === true;
+    const cacheKey = jsonReadRequestKey(dataPath, branchInfo.branch);
+    if (!force && JSON_READ_CACHE_MS > 0) {
+      const cached = jsonReadCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) return cloneJsonResult(cached.result);
+      if (cached) jsonReadCache.delete(cacheKey);
+      const pending = jsonReadPromises.get(cacheKey);
+      if (pending) return cloneJsonResult(await pending);
     }
-    if (!file || file.type !== "file") {
-      const receivedType = Array.isArray(file) ? "directory listing" : (file?.type || typeof file);
-      throw new Error(`GitHub did not return a file for ${dataPath} (received ${receivedType}). Check that the season path points to a JSON file.`);
-    }
-
-    // GitHub's Contents API only includes inline base64 content for smaller files.
-    // Larger JSON season files can be returned with encoding="none" and an empty
-    // content field. In that case, read the same immutable blob by its SHA; the Git
-    // Blobs API returns base64 content and avoids treating a valid large season as
-    // an unsupported format.
-    let storedBytes = null;
-    if (file.encoding === "base64" && typeof file.content === "string") {
-      storedBytes = Buffer.from(file.content.replace(/\s/g, ""), "base64");
-    } else if (file.encoding === "utf-8" && typeof file.content === "string") {
-      storedBytes = Buffer.from(file.content, "utf8");
-    } else if (file.sha) {
-      let blob;
+    const sequence = ++jsonReadSequence;
+    const invalidationVersion = jsonReadInvalidationVersion;
+    const task = (async () => {
+      let file;
       try {
-        blob = await api(repoApi(`/git/blobs/${encodeURIComponent(file.sha)}`), requestOptions);
-      } catch (error) {
-        const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
-        throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and its blob could not be read: ${error.message}`);
+        file = await api(repoApi(`/contents/${encodedDataPath(dataPath)}?ref=${encodeURIComponent(branchInfo.branch)}`), apiRequestOptions);
+      } catch (err) {
+        if (err.status === 404) return { configured: true, found: false, data: null, savedAt: 0, sha: null, commit: null, path: dataPath, branch: branchInfo.branch, branchExists: true };
+        throw err;
       }
-      if (blob?.encoding === "base64" && typeof blob.content === "string") {
-        storedBytes = Buffer.from(blob.content.replace(/\s/g, ""), "base64");
-      } else if (blob?.encoding === "utf-8" && typeof blob.content === "string") {
-        storedBytes = Buffer.from(blob.content, "utf8");
+      if (!file || file.type !== "file") {
+        const receivedType = Array.isArray(file) ? "directory listing" : (file?.type || typeof file);
+        throw new Error(`GitHub did not return a file for ${dataPath} (received ${receivedType}). Check that the season path points to a JSON file.`);
+      }
+
+      // GitHub's Contents API only includes inline base64 content for smaller files.
+      // Larger JSON season files can be returned with encoding="none" and an empty
+      // content field. In that case, read the same immutable blob by its SHA; the Git
+      // Blobs API returns base64 content and avoids treating a valid large season as
+      // an unsupported format.
+      let storedBytes = null;
+      if (file.encoding === "base64" && typeof file.content === "string") {
+        storedBytes = Buffer.from(file.content.replace(/\s/g, ""), "base64");
+      } else if (file.encoding === "utf-8" && typeof file.content === "string") {
+        storedBytes = Buffer.from(file.content, "utf8");
+      } else if (file.sha) {
+        let blob;
+        try {
+          blob = await api(repoApi(`/git/blobs/${encodeURIComponent(file.sha)}`), apiRequestOptions);
+        } catch (error) {
+          const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
+          throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and its blob could not be read: ${error.message}`);
+        }
+        if (blob?.encoding === "base64" && typeof blob.content === "string") {
+          storedBytes = Buffer.from(blob.content.replace(/\s/g, ""), "base64");
+        } else if (blob?.encoding === "utf-8" && typeof blob.content === "string") {
+          storedBytes = Buffer.from(blob.content, "utf8");
+        } else {
+          throw new Error(`GitHub returned an unsupported blob format for ${dataPath} (encoding: ${blob?.encoding || "missing"}). Expected base64 or UTF-8 JSON content.`);
+        }
       } else {
-        throw new Error(`GitHub returned an unsupported blob format for ${dataPath} (encoding: ${blob?.encoding || "missing"}). Expected base64 or UTF-8 JSON content.`);
+        const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
+        throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and the file response did not include a blob SHA for fallback retrieval.`);
       }
-    } else {
-      const sizeText = Number.isFinite(Number(file.size)) ? ` (${Number(file.size).toLocaleString()} bytes)` : "";
-      throw new Error(`GitHub returned ${file.encoding || "no"} inline content for ${dataPath}${sizeText}, and the file response did not include a blob SHA for fallback retrieval.`);
-    }
 
-    // Season saves are stored as gzip-compressed JSON. Detect gzip by its
-    // signature rather than its extension so legacy plain JSON files remain
-    // readable during the one-time migration.
-    let jsonText;
+      // Season saves are stored as gzip-compressed JSON. Detect gzip by its
+      // signature rather than its extension so legacy plain JSON files remain
+      // readable during the one-time migration.
+      let jsonText;
+      try {
+        const bytes = storedBytes && storedBytes.length >= 2 && storedBytes[0] === 0x1f && storedBytes[1] === 0x8b
+          ? zlib.gunzipSync(storedBytes)
+          : storedBytes;
+        jsonText = bytes.toString("utf8");
+      } catch (error) {
+        throw new Error(`GitHub season file ${dataPath} is gzip-compressed but could not be decompressed: ${error.message}`);
+      }
+
+      let data;
+      try { data = JSON.parse(jsonText); }
+      catch { throw new Error(`The GitHub JSON file at ${dataPath} is not valid JSON. The file was retrieved, but its contents could not be parsed.`); }
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error(`The GitHub JSON file at ${dataPath} does not contain a valid JSON object.`);
+      }
+      return {
+        configured: true,
+        found: true,
+        data,
+        savedAt: savedAtMs(data),
+        sha: file.sha || null,
+        commit: file.commit ? {
+          sha: file.commit.sha || "",
+          url: file.commit.html_url || "",
+          date: file.commit.committer?.date || file.commit.author?.date || ""
+        } : null,
+        path: dataPath,
+        branch: branchInfo.branch,
+        branchExists: true
+      };
+    })();
+    jsonReadPromises.set(cacheKey, task);
+    let result;
     try {
-      const bytes = storedBytes && storedBytes.length >= 2 && storedBytes[0] === 0x1f && storedBytes[1] === 0x8b
-        ? zlib.gunzipSync(storedBytes)
-        : storedBytes;
-      jsonText = bytes.toString("utf8");
-    } catch (error) {
-      throw new Error(`GitHub season file ${dataPath} is gzip-compressed but could not be decompressed: ${error.message}`);
+      result = await task;
+    } finally {
+      if (jsonReadPromises.get(cacheKey) === task) jsonReadPromises.delete(cacheKey);
     }
-
-    let data;
-    try { data = JSON.parse(jsonText); }
-    catch { throw new Error(`The GitHub JSON file at ${dataPath} is not valid JSON. The file was retrieved, but its contents could not be parsed.`); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new Error(`The GitHub JSON file at ${dataPath} does not contain a valid JSON object.`);
+    if (JSON_READ_CACHE_MS > 0 && invalidationVersion === jsonReadInvalidationVersion) {
+      const existing = jsonReadCache.get(cacheKey);
+      if (!existing || existing.sequence < sequence) {
+        jsonReadCache.set(cacheKey, { result, expiresAt: Date.now() + JSON_READ_CACHE_MS, sequence });
+      }
     }
-    return {
-      configured: true,
-      found: true,
-      data,
-      savedAt: savedAtMs(data),
-      sha: file.sha || null,
-      commit: file.commit ? {
-        sha: file.commit.sha || "",
-        url: file.commit.html_url || "",
-        date: file.commit.committer?.date || file.commit.author?.date || ""
-      } : null,
-      path: dataPath,
-      branch: branchInfo.branch,
-      branchExists: true
-    };
+    return cloneJsonResult(result);
   }
 
   async function getLatestLeagueData(dataPathOverride, requestOptions = {}) {
@@ -399,6 +461,7 @@ function createGithubBackup(root) {
         const result = await api(repoApi(`/contents/${encodedDataPath(dataPath)}`), {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
         });
+        invalidateJsonReadCache(dataPath);
         return {
           ok: true, changed: true, savedAt: savedAtMs(value), path: dataPath, branch: known.branch,
           sha: result.content?.sha || "", compressed,
@@ -413,12 +476,13 @@ function createGithubBackup(root) {
       }
     }
 
-    const current = await getJsonFile(dataPath);
+    const current = await getJsonFile(dataPath, { force: true });
     if (current.found && JSON.stringify(current.data, null, 2) === JSON.stringify(value, null, 2)) {
       return { ok: true, changed: false, savedAt: savedAtMs(value), path: dataPath, branch: current.branch, sha: current.sha || "", compressed: false, storedBytes: 0, commit: current.commit || { sha: "", url: "", date: "" } };
     }
     if (!current.branchExists) {
       const commit = await createFirstCommit(contentBytes, commitMessage, current.branch || cfg.branchOverride || "main", dataPath);
+      invalidateJsonReadCache(dataPath);
       invalidateResolvedBranchCache();
       return {
         ok: true, changed: true, initialCommit: true, savedAt: savedAtMs(value), path: dataPath, branch: current.branch || cfg.branchOverride || "main",
@@ -431,6 +495,7 @@ function createGithubBackup(root) {
     const result = await api(repoApi(`/contents/${encodedDataPath(dataPath)}`), {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     });
+    invalidateJsonReadCache(dataPath);
     return {
       ok: true, changed: true, savedAt: savedAtMs(value), path: dataPath, branch: current.branch,
       sha: result.content?.sha || "", compressed, storedBytes: contentBytes.length,
@@ -475,8 +540,11 @@ function createGithubBackup(root) {
       return result;
     }
     try {
-      let remote = await getLatestLeagueData(localInfo.dataPath);
-      if (!remote.found && localInfo.fallbackDataPath) remote = await getLatestLeagueData(localInfo.fallbackDataPath);
+      // A status check is a live GitHub probe. Always fetch the file from GitHub,
+      // while keeping the fresh result in the short-lived read cache so the
+      // immediately following /api/state request does not download it again.
+      let remote = await getLatestLeagueData(localInfo.dataPath, { force: true });
+      if (!remote.found && localInfo.fallbackDataPath) remote = await getLatestLeagueData(localInfo.fallbackDataPath, { force: true });
       result.dataPath = remote.path || localInfo.dataPath || "";
       result.branch = remote.branch || cfg.branchOverride || "main";
       result.branchExists = !!remote.branchExists;

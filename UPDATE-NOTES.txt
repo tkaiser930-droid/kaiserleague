@@ -747,4 +747,12 @@ Rider profile images (2026-12-27)
 - Commissioner Edit Rider loads the saved image lazily, tracks intentional removal separately, preserves the existing server image when saving an untouched stripped record, and omits profile image data when only unrelated rider fields changed. Full backups/exports explicitly request complete images; saves and copy/archive flows preserve stored images. Athlete collections carrying images stay out of localStorage in both marker-only and inline forms.
 - Existing athlete copies, roster copies, season archives, and season copies continue to carry athlete records through the standard league-save flows.
 - Added rider profile image tests for UI wiring, validation, lazy state stripping/on-demand endpoint behavior, lazy popup/edit requests, stale-request guards, preserved/removed image hydration, storage behavior, and server enforcement. Full `npm run check` passes.
-- Build ID: kf-rider-profile-image-20261227e.
+- Build ID: kf-rider-profile-image-20261227f.
+
+Startup and GitHub connection speed (2026-12-27)
+- Added a short five-second in-memory JSON read cache with in-flight request coalescing to github-backup.js. The window is configurable with GITHUB_JSON_READ_CACHE_MS (default 5000; 0 disables it).
+- /api/github/status remains a live GitHub probe: getStatus explicitly forces a fresh GitHub Contents read and refreshes the short cache, so the immediately following /api/state request can reuse the same downloaded season file instead of downloading and parsing it again.
+- Writes invalidate the affected cached path, cached callers receive isolated copies, and explicit force/refresh reads bypass the read cache. Manual season reloads clear season/overlay caches and force fresh base, legacy and overlay reads.
+- Browser startup no longer performs a redundant final live status check when no offline writes were recovered. It still performs the final check after recovered offline writes commit and still surfaces finalStatus.autoSaveLastError; the initial live status error remains authoritative when no writes occurred.
+- Split state and scoring overlay reads start alongside the base season file instead of waiting for the base file to finish downloading first. Overlay load promises are coalesced and removed safely.
+- Added tests for JSON read coalescing/freshness, live status probes, force bypass, write invalidation, single normal-startup status probing, recovered-write rechecks, and refreshed overlay loading. Full `npm run check` passes.

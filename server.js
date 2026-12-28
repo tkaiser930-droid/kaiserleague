@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-rider-profile-image-20261227e";
+const BUILD_ID = "kf-rider-profile-image-20261227f";
 const RESULTS_ARCHIVE_URL = (() => {
   const configured = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
   if (!configured) return "";
@@ -463,14 +463,14 @@ async function persistSeasonIndex(message = "Kaiser Family Fantasy SMX: update s
     throw error;
   }
 }
-async function getSeasonRemote(year) {
+async function getSeasonRemote(year, requestOptions = {}) {
   const compressedPath = seasonPath(year);
-  const compressed = await githubBackup.getLatestLeagueData(compressedPath);
+  const compressed = await githubBackup.getLatestLeagueData(compressedPath, requestOptions);
   if (compressed.found) return compressed;
   // One-time backward compatibility: existing LeagueSave repositories contain
   // plain `YYYY.json` files. Read them as-is; the next save writes `YYYY.json.gz`
   // and thereafter result saves update the compressed file only.
-  const legacy = await githubBackup.getLatestLeagueData(legacySeasonPath(year));
+  const legacy = await githubBackup.getLatestLeagueData(legacySeasonPath(year), requestOptions);
   return legacy.found ? legacy : compressed;
 }
 function rememberSeasonRemoteVersion(year, remote) {
@@ -491,8 +491,9 @@ function seasonOverlayKindForKey(key) {
 function seasonOverlayCacheKey(year, kind) { return `${Number(year)}::${kind}`; }
 async function loadSeasonOverlay(year, kind = "state", requestOptions = {}) {
   const target = Number(year), cacheKey = seasonOverlayCacheKey(target, kind);
-  if (seasonOverlayCache.has(cacheKey)) return seasonOverlayCache.get(cacheKey);
-  if (seasonOverlayLoadPromises.has(cacheKey)) return seasonOverlayLoadPromises.get(cacheKey);
+  const force = requestOptions.force === true || requestOptions.refresh === true;
+  if (!force && seasonOverlayCache.has(cacheKey)) return seasonOverlayCache.get(cacheKey);
+  if (!force && seasonOverlayLoadPromises.has(cacheKey)) return seasonOverlayLoadPromises.get(cacheKey);
   const task = (async () => {
     const path = seasonOverlayPath(target, kind);
     const remote = await githubBackup.getLatestLeagueData(path, requestOptions);
@@ -510,16 +511,17 @@ async function loadSeasonOverlay(year, kind = "state", requestOptions = {}) {
     if (!Array.isArray(overlay.scoreDeletes)) overlay.scoreDeletes = [];
     if (!overlay.entityUpserts || typeof overlay.entityUpserts !== "object" || Array.isArray(overlay.entityUpserts)) overlay.entityUpserts = {};
     if (!Array.isArray(overlay.entityDeletes)) overlay.entityDeletes = [];
-    seasonOverlayCache.set(cacheKey, overlay);
+    // Do not let a slower pre-refresh read overwrite the fresh force-read result.
+    if (seasonOverlayLoadPromises.get(cacheKey) === task) seasonOverlayCache.set(cacheKey, overlay);
     return overlay;
   })();
   seasonOverlayLoadPromises.set(cacheKey, task);
-  try { return await task; } finally { seasonOverlayLoadPromises.delete(cacheKey); }
+  try { return await task; } finally { if (seasonOverlayLoadPromises.get(cacheKey) === task) seasonOverlayLoadPromises.delete(cacheKey); }
 }
-async function applySeasonOverlays(year, database) {
+async function applySeasonOverlays(year, database, requestOptions = {}) {
   const target = Number(year), baseSavedAt = Number(seasonBaseSavedAt.get(target) ?? database.savedAt ?? 0);
   const [stateOverlay, scoreOverlay] = await Promise.all([
-    loadSeasonOverlay(target, "state"), loadSeasonOverlay(target, "scores")
+    loadSeasonOverlay(target, "state", requestOptions), loadSeasonOverlay(target, "scores", requestOptions)
   ]);
   for (const [kind, overlay] of [["state", stateOverlay], ["scores", scoreOverlay]]) {
     // Overlays apply only to the exact base snapshot they were created against.
@@ -865,34 +867,45 @@ async function loadSeasonDatabase(year) {
   if (seasonCache.has(target)) return seasonCache.get(target);
   if (seasonLoadPromises.has(target)) return seasonLoadPromises.get(target);
   const promise = (async () => {
-    let remote = await getSeasonRemote(target);
-    rememberSeasonRemoteVersion(target, remote);
-    if (!remote.found && target === activeYear) {
-      const legacyPath = githubBackup.getConfigSummary().dataPath || LEGACY_DATA_PATH;
-      if (legacyPath !== seasonPath(target)) {
-        const legacy = await githubBackup.getLatestLeagueData(legacyPath);
-        if (legacy.found) {
-          const migrated = normalizeDatabase(legacy.data, target, legacy.savedAt);
-          const migratedSave = await queueGithubOperation(() => githubBackup.saveLeagueData(migrated, `Kaiser Family Fantasy SMX: migrate active league data into ${target} season file`, seasonPath(target), seasonRemoteVersions.get(target)));
-          seasonRemoteVersions.set(target, { path: seasonPath(target), sha: migratedSave.sha || "", branch: migratedSave.branch || seasonRemoteVersions.get(target)?.branch || "", branchExists: true });
-          seasonIndex.seasons[String(target)] = { year: target, status: "current", archived: false, migratedFrom: legacyPath, updatedAt: new Date().toISOString() };
-          await persistSeasonIndex(`Kaiser Family Fantasy SMX: register ${target} season file`);
-          seasonBaseSavedAt.set(target, Number(migrated.savedAt || 0));
-          await applySeasonOverlays(target, migrated);
-          seasonCache.set(target, migrated);
-          return migrated;
+    // The base season and split overlay files live at independent GitHub paths.
+    // Start the overlay reads alongside the base read so startup does not add a
+    // second full GitHub round trip after the base file finishes downloading.
+    const overlayWarmup = Promise.allSettled([
+      loadSeasonOverlay(target, "state"),
+      loadSeasonOverlay(target, "scores")
+    ]);
+    try {
+      let remote = await getSeasonRemote(target);
+      rememberSeasonRemoteVersion(target, remote);
+      if (!remote.found && target === activeYear) {
+        const legacyPath = githubBackup.getConfigSummary().dataPath || LEGACY_DATA_PATH;
+        if (legacyPath !== seasonPath(target)) {
+          const legacy = await githubBackup.getLatestLeagueData(legacyPath);
+          if (legacy.found) {
+            const migrated = normalizeDatabase(legacy.data, target, legacy.savedAt);
+            const migratedSave = await queueGithubOperation(() => githubBackup.saveLeagueData(migrated, `Kaiser Family Fantasy SMX: migrate active league data into ${target} season file`, seasonPath(target), seasonRemoteVersions.get(target)));
+            seasonRemoteVersions.set(target, { path: seasonPath(target), sha: migratedSave.sha || "", branch: migratedSave.branch || seasonRemoteVersions.get(target)?.branch || "", branchExists: true });
+            seasonIndex.seasons[String(target)] = { year: target, status: "current", archived: false, migratedFrom: legacyPath, updatedAt: new Date().toISOString() };
+            await persistSeasonIndex(`Kaiser Family Fantasy SMX: register ${target} season file`);
+            seasonBaseSavedAt.set(target, Number(migrated.savedAt || 0));
+            await applySeasonOverlays(target, migrated);
+            seasonCache.set(target, migrated);
+            return migrated;
+          }
         }
       }
+      const database = remote.found ? normalizeDatabase(remote.data, target, remote.savedAt) : emptyDatabase(target);
+      if (!remote.found) seasonBaseSavedAt.set(target, Number(database.savedAt || 0));
+      await applySeasonOverlays(target, database);
+      if (remote.found && !seasonIndex.seasons[String(target)]) {
+        seasonIndex.seasons[String(target)] = { year: target, status: target < activeYear || database.archived ? "archived" : target === activeYear ? "current" : "workspace", archived: target < activeYear || !!database.archived, createdAt: new Date().toISOString() };
+        await persistSeasonIndex(`Kaiser Family Fantasy SMX: register existing ${target} season file`);
+      }
+      seasonCache.set(target, database);
+      return database;
+    } finally {
+      await overlayWarmup;
     }
-    const database = remote.found ? normalizeDatabase(remote.data, target, remote.savedAt) : emptyDatabase(target);
-    if (!remote.found) seasonBaseSavedAt.set(target, Number(database.savedAt || 0));
-    await applySeasonOverlays(target, database);
-    if (remote.found && !seasonIndex.seasons[String(target)]) {
-      seasonIndex.seasons[String(target)] = { year: target, status: target < activeYear || database.archived ? "archived" : target === activeYear ? "current" : "workspace", archived: target < activeYear || !!database.archived, createdAt: new Date().toISOString() };
-      await persistSeasonIndex(`Kaiser Family Fantasy SMX: register existing ${target} season file`);
-    }
-    seasonCache.set(target, database);
-    return database;
   })();
   seasonLoadPromises.set(target, promise);
   try { return await promise; } finally { seasonLoadPromises.delete(target); }
@@ -1060,12 +1073,32 @@ async function ensureGithubReady() {
 }
 async function reloadSeasonFromGithub(year) {
   const target = Number(year);
-  const remote = await getSeasonRemote(target);
+  await ensureIndexLoaded();
+  const requestOptions = { force: true };
+  seasonCache.delete(target);
+  seasonLoadPromises.delete(target);
+  seasonBaseSavedAt.delete(target);
+  seasonRemoteVersions.delete(target);
+  for (const kind of ["state", "scores"]) {
+    const cacheKey = seasonOverlayCacheKey(target, kind);
+    const overlayPath = seasonOverlayPath(target, kind);
+    seasonOverlayCache.delete(cacheKey);
+    seasonOverlayLoadPromises.delete(cacheKey);
+    seasonOverlayRemoteVersions.delete(overlayPath);
+  }
+  let remote = await getSeasonRemote(target, requestOptions);
+  if (!remote.found && target === activeYear) {
+    const legacyPath = githubBackup.getConfigSummary().dataPath || LEGACY_DATA_PATH;
+    if (legacyPath !== seasonPath(target)) {
+      const legacy = await githubBackup.getLatestLeagueData(legacyPath, requestOptions);
+      if (legacy.found) remote = { ...legacy, path: legacyPath };
+    }
+  }
   if (!remote.found) throw new Error(`No saved GitHub season file exists for ${target}.`);
   rememberSeasonRemoteVersion(target, remote);
   const database = normalizeDatabase(remote.data, target, remote.savedAt);
   seasonBaseSavedAt.set(target, Number(remote.savedAt || database.savedAt || 0));
-  await applySeasonOverlays(target, database);
+  await applySeasonOverlays(target, database, requestOptions);
   seasonCache.set(target, database);
   scoreSummaryCache.delete(target);
   githubLastSync = { source: "GitHub", at: new Date().toISOString(), message: `Loaded season ${target} from GitHub.` };
