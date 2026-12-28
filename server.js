@@ -18,7 +18,7 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MIN_SEASON_YEAR = 2010;
 const MAX_SEASON_YEAR = 2099;
 const DEFAULT_ACTIVE_YEAR = Number(process.env.KF_ACTIVE_SEASON || 2027);
-const BUILD_ID = "kf-rider-profile-image-20261227d";
+const BUILD_ID = "kf-rider-profile-image-20261227e";
 const RESULTS_ARCHIVE_URL = (() => {
   const configured = String(process.env.KF_RESULTS_ARCHIVE_URL || "").trim();
   if (!configured) return "";
@@ -139,6 +139,174 @@ function assertValidProfileImagesInState(state, keys = ["kaiserFantasyAthletes",
       for (const athlete of team.roster) validateAthleteProfileImageRecord(athlete, "Roster athlete");
     }
   }
+}
+// Full profile images stay in the GitHub-backed season file, but ordinary
+// page loads receive only a tiny availability marker. The browser requests a
+// single image from /api/state/profile-image when that rider is opened.
+function athleteProfileImageValue(record) {
+  const image = typeof record?.profileImage === "string" ? record.profileImage.trim() : "";
+  return image && !athleteProfileImageError(image) ? image : "";
+}
+function athleteProfileImageCandidate(record) {
+  const image = typeof record?.profileImage === "string" ? record.profileImage.trim() : "";
+  if (!image || image.length > ATHLETE_PROFILE_IMAGE_MAX_DATA_URL_LENGTH) return false;
+  const match = image.match(ATHLETE_PROFILE_IMAGE_DATA_URL_PATTERN);
+  if (!match || match[2].length % 4 !== 0) return false;
+  const padding = match[2].endsWith("==") ? 2 : match[2].endsWith("=") ? 1 : 0;
+  const bytes = match[2].length / 4 * 3 - padding;
+  return bytes > 0 && bytes <= ATHLETE_PROFILE_IMAGE_MAX_BYTES;
+}
+function publicAthleteProfileRecord(record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return record;
+  const copy = { ...record };
+  const available = athleteProfileImageCandidate(record);
+  delete copy.profileImage;
+  delete copy.profileImageAvailable;
+  if (available) copy.profileImageAvailable = true;
+  return copy;
+}
+function publicTeamProfileRecord(team) {
+  if (!team || typeof team !== "object" || Array.isArray(team)) return team;
+  const copy = { ...team };
+  delete copy.profileImage;
+  delete copy.profileImageAvailable;
+  if (Array.isArray(team.roster)) copy.roster = team.roster.map(publicAthleteProfileRecord);
+  return copy;
+}
+function publicStateValueForClient(key, value) {
+  if (key === "kaiserFantasyAthletes" && Array.isArray(value)) return value.map(publicAthleteProfileRecord);
+  if (key === "kaiserFantasyTeams" && Array.isArray(value)) return value.map(publicTeamProfileRecord);
+  return value;
+}
+function publicStateForClient(state, { includeProfileImages = false, excludeScores = false } = {}) {
+  const source = state && typeof state === "object" && !Array.isArray(state) ? state : {};
+  const out = includeProfileImages ? { ...source } : {
+    ...source,
+    ...(Array.isArray(source.kaiserFantasyAthletes) ? { kaiserFantasyAthletes: publicStateValueForClient("kaiserFantasyAthletes", source.kaiserFantasyAthletes) } : {}),
+    ...(Array.isArray(source.kaiserFantasyTeams) ? { kaiserFantasyTeams: publicStateValueForClient("kaiserFantasyTeams", source.kaiserFantasyTeams) } : {})
+  };
+  if (excludeScores) delete out.kaiserFantasyScores;
+  return out;
+}
+function athleteProfileImageKeys(record) {
+  const keys = [];
+  const rawId = String(record?.id ?? record?.riderId ?? "").trim();
+  if (rawId) keys.push(`id:${rawId}`);
+  const name = normalizedName(record?.name || record?.riderName);
+  if (name) keys.push(`name:${name}|${normalizedName(record?.primarySeries || record?.class || record?.riderClass)}`);
+  return keys;
+}
+function buildAthleteProfileImageLookup(records) {
+  const lookup = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const image = athleteProfileImageValue(record);
+    if (!image) continue;
+    for (const key of athleteProfileImageKeys(record)) if (!lookup.has(key)) lookup.set(key, image);
+  }
+  return lookup;
+}
+function lookupAthleteProfileImage(lookup, record) {
+  for (const key of athleteProfileImageKeys(record)) {
+    if (lookup && lookup.has(key)) return lookup.get(key);
+  }
+  return "";
+}
+function hydrateAthleteProfileImageRecord(record, sources = []) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return record;
+  const copy = { ...record };
+  const keepExisting = copy.profileImageAvailable === true;
+  delete copy.profileImageAvailable;
+  if (typeof copy.profileImage === "string") {
+    const image = copy.profileImage.trim();
+    if (image) copy.profileImage = image;
+    else delete copy.profileImage;
+    return copy;
+  }
+  if (copy.profileImage !== null && copy.profileImage !== undefined) return copy;
+  if (keepExisting) {
+    for (const source of sources) {
+      if (typeof source === "string" && source) { copy.profileImage = source; break; }
+      const image = source && typeof source === "object" ? athleteProfileImageValue(source) : "";
+      if (image) { copy.profileImage = image; break; }
+    }
+  }
+  return copy;
+}
+function hydrateStateProfileImages(database, incomingState) {
+  const incoming = incomingState && typeof incomingState === "object" && !Array.isArray(incomingState) ? incomingState : {};
+  const result = { ...incoming };
+  const oldState = database?.state && typeof database.state === "object" ? database.state : {};
+  const oldAthletes = Array.isArray(oldState.kaiserFantasyAthletes) ? oldState.kaiserFantasyAthletes : [];
+  const oldTeams = Array.isArray(oldState.kaiserFantasyTeams) ? oldState.kaiserFantasyTeams : [];
+  const oldLookup = buildAthleteProfileImageLookup([...oldAthletes, ...oldTeams.flatMap(team => Array.isArray(team?.roster) ? team.roster : [])]);
+  if (Array.isArray(incoming.kaiserFantasyAthletes)) {
+    result.kaiserFantasyAthletes = incoming.kaiserFantasyAthletes.map(record => hydrateAthleteProfileImageRecord(record, [lookupAthleteProfileImage(oldLookup, record)]));
+  }
+  if (Array.isArray(incoming.kaiserFantasyTeams)) {
+    const incomingMasterLookup = buildAthleteProfileImageLookup(Array.isArray(result.kaiserFantasyAthletes) ? result.kaiserFantasyAthletes : oldAthletes);
+    const oldTeamLookup = new Map(oldTeams.map(team => [seasonEntityId("kaiserFantasyTeams", team), team]));
+    result.kaiserFantasyTeams = incoming.kaiserFantasyTeams.map(team => {
+      if (!team || typeof team !== "object" || Array.isArray(team)) return team;
+      const copy = { ...team };
+      delete copy.profileImage;
+      delete copy.profileImageAvailable;
+      if (!Array.isArray(team.roster)) return copy;
+      const oldTeam = oldTeamLookup.get(seasonEntityId("kaiserFantasyTeams", team));
+      const oldRosterLookup = buildAthleteProfileImageLookup(Array.isArray(oldTeam?.roster) ? oldTeam.roster : []);
+      copy.roster = team.roster.map(rider => hydrateAthleteProfileImageRecord(rider, [
+        lookupAthleteProfileImage(oldRosterLookup, rider),
+        lookupAthleteProfileImage(incomingMasterLookup, rider),
+        lookupAthleteProfileImage(oldLookup, rider)
+      ]));
+      return copy;
+    });
+  }
+  return result;
+}
+function hydrateEntityPatchProfileImages(database, key, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const oldState = database?.state && typeof database.state === "object" ? database.state : {};
+  const oldAthletes = Array.isArray(oldState.kaiserFantasyAthletes) ? oldState.kaiserFantasyAthletes : [];
+  const oldTeams = Array.isArray(oldState.kaiserFantasyTeams) ? oldState.kaiserFantasyTeams : [];
+  if (key === "kaiserFantasyAthletes") {
+    const oldLookup = buildAthleteProfileImageLookup([...oldAthletes, ...oldTeams.flatMap(team => Array.isArray(team?.roster) ? team.roster : [])]);
+    return hydrateAthleteProfileImageRecord(value, [lookupAthleteProfileImage(oldLookup, value)]);
+  }
+  if (key === "kaiserFantasyTeams") {
+    const copy = { ...value };
+    delete copy.profileImage;
+    delete copy.profileImageAvailable;
+    if (!Array.isArray(value.roster)) return copy;
+    const oldLookup = buildAthleteProfileImageLookup([...oldAthletes, ...oldTeams.flatMap(team => Array.isArray(team?.roster) ? team.roster : [])]);
+    const oldTeam = oldTeams.find(team => seasonEntityId("kaiserFantasyTeams", team) === seasonEntityId("kaiserFantasyTeams", value));
+    const oldRosterLookup = buildAthleteProfileImageLookup(Array.isArray(oldTeam?.roster) ? oldTeam.roster : []);
+    const oldMasterLookup = buildAthleteProfileImageLookup(oldAthletes);
+    copy.roster = value.roster.map(rider => hydrateAthleteProfileImageRecord(rider, [
+      lookupAthleteProfileImage(oldRosterLookup, rider),
+      lookupAthleteProfileImage(oldMasterLookup, rider),
+      lookupAthleteProfileImage(oldLookup, rider)
+    ]));
+    return copy;
+  }
+  return value;
+}
+function findAthleteProfileImageRecord(state, request = {}) {
+  const wantedId = String(request.id ?? "").trim();
+  const wantedName = normalizedName(request.name || "");
+  const wantedClass = normalizedName(request.athleteClass || request.class || "");
+  const matches = list => {
+    if (wantedId) {
+      const byId = list.find(athlete => String(athlete?.id ?? athlete?.riderId ?? "").trim() === wantedId);
+      if (byId) return byId;
+    }
+    if (!wantedName) return null;
+    const named = list.filter(athlete => normalizedName(athlete?.name || athlete?.riderName) === wantedName);
+    if (!wantedClass) return named.length === 1 ? named[0] : (named[0] || null);
+    const classMatches = named.filter(athlete => [athlete?.primarySeries, athlete?.class, athlete?.riderClass].some(value => normalizedName(value) === wantedClass));
+    return classMatches.length ? classMatches[0] : null;
+  };
+  const roster = Array.isArray(state?.kaiserFantasyTeams) ? state.kaiserFantasyTeams.flatMap(team => Array.isArray(team?.roster) ? team.roster : []) : [];
+  return matches(Array.isArray(state?.kaiserFantasyAthletes) ? state.kaiserFantasyAthletes : []) || matches(roster);
 }
 function seasonPath(year) { return `${SEASON_DIRECTORY}/${Number(year)}.json.gz`; }
 function seasonOverlayPath(year, kind = "state") { return `${SEASON_DIRECTORY}/${Number(year)}-${kind}-overrides.json.gz`; }
@@ -435,9 +603,12 @@ function updateScoreOverlay(currentRecords, incomingRecords, overlay) {
 }
 
 async function saveSeasonKeyBatch(year, database, values, stamp, message = "Kaiser Family Fantasy SMX: update season data") {
-  const target = Number(year), entries = Object.entries(values || {}).filter(([key]) => KEYS.has(key));
-  if (!entries.length) throw new Error("No valid season data keys were supplied.");
-  assertValidProfileImagesInState(values, entries.map(([key]) => key));
+  const target = Number(year);
+  const incomingEntries = Object.entries(values || {}).filter(([key]) => KEYS.has(key));
+  if (!incomingEntries.length) throw new Error("No valid season data keys were supplied.");
+  assertValidProfileImagesInState(values, incomingEntries.map(([key]) => key));
+  const preparedValues = hydrateStateProfileImages(database, values);
+  const entries = Object.entries(preparedValues).filter(([key]) => KEYS.has(key));
   const applied = [], conflicts = [];
   const accepted = [];
   for (const [key, value] of entries) {
@@ -518,7 +689,10 @@ async function saveSeasonEntityPatches(year, database, patches, stamp, message =
     }
     const currentStamp = Number(database.keyUpdatedAt?.[key] || 0);
     if (Number(stamp) < currentStamp) conflicts.push(key);
-    else accepted.push({ key, id, deleted: operation === "delete", value: patch.value });
+    else accepted.push({
+      key, id, deleted: operation === "delete",
+      value: operation === "delete" ? patch.value : hydrateEntityPatchProfileImages(database, key, patch.value)
+    });
   }
   if (!accepted.length) return { appliedKeys: [], conflicts: [...new Set(conflicts)], savedAt: database.savedAt };
   const byKind = new Map();
@@ -2162,14 +2336,33 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ok: true, ...result, storage: "GitHub", seasonYear: year });
   }
 
+  if (url.pathname === "/api/state/profile-image" && req.method === "GET") {
+    await ensureGithubReady();
+    const year = selectedYear(url);
+    requireYearAccess(req, year);
+    const athleteId = String(url.searchParams.get("id") || "").trim();
+    const athleteName = String(url.searchParams.get("name") || "").trim();
+    if (!athleteId && !athleteName) return send(res, 400, { error: "An athlete ID or name is required." });
+    const database = await loadSeasonDatabase(year);
+    const record = findAthleteProfileImageRecord(database.state, {
+      id: athleteId, name: athleteName, athleteClass: url.searchParams.get("class") || ""
+    });
+    return send(res, 200, {
+      ok: true, seasonYear: year, found: !!record,
+      athleteId: String(record?.id ?? record?.riderId ?? athleteId),
+      profileImage: record ? athleteProfileImageValue(record) : "",
+      updatedAt: Number(database.keyUpdatedAt?.kaiserFantasyAthletes || database.savedAt || 0)
+    });
+  }
+
   if (url.pathname === "/api/state" && req.method === "GET") {
     await ensureGithubReady();
     const year = selectedYear(url);
     requireYearAccess(req, year);
     const database = await loadSeasonDatabase(year);
     const deferScores = url.searchParams.get("excludeScores") === "1";
-    const state = deferScores ? { ...database.state } : database.state;
-    if (deferScores) delete state.kaiserFantasyScores;
+    const includeProfileImages = ["1", "true"].includes(String(url.searchParams.get("includeProfileImages") || "").toLowerCase());
+    const state = publicStateForClient(database.state, { includeProfileImages, excludeScores: deferScores });
     return send(res, 200, {
       version: database.version, state, keyUpdatedAt: database.keyUpdatedAt, savedAt: database.savedAt,
       ...(deferScores ? { deferredKeys: ["kaiserFantasyScores"], scoreSummary: buildPublicScoreSummary(database) } : {}),
@@ -2187,8 +2380,9 @@ async function handleApi(req, res, url) {
     const database = await loadSeasonDatabase(year);
     const incoming = onlyKnownState(body.state);
     assertValidProfileImagesInState(incoming);
+    const prepared = hydrateStateProfileImages(database, incoming);
     const stamp = Number(body.updatedAt) || Date.now();
-    database.state = { ...emptyState(), ...incoming };
+    database.state = { ...emptyState(), ...prepared };
     for (const key of KEYS) database.keyUpdatedAt[key] = stamp;
     const saved = await saveSeasonDatabase(year, database, `Kaiser Family Fantasy SMX: restore ${year} season to GitHub`);
     await persistSeasonIndex(`Kaiser Family Fantasy SMX: register ${year} season`);
@@ -2216,7 +2410,7 @@ async function handleApi(req, res, url) {
     if (!KEYS.has(key)) return send(res, 400, { error: "Unknown data category." });
     const database = await loadSeasonDatabase(year);
     return send(res, 200, {
-      ok: true, key, value: database.state[key], exists: Object.prototype.hasOwnProperty.call(database.state, key),
+      ok: true, key, value: publicStateValueForClient(key, database.state[key]), exists: Object.prototype.hasOwnProperty.call(database.state, key),
       updatedAt: Number(database.keyUpdatedAt[key] || database.savedAt || 0), savedAt: database.savedAt, seasonYear: year
     });
   }
@@ -2303,5 +2497,7 @@ module.exports = {
   loadSeasonDatabase, reloadSeasonFromGithub, saveSeasonDatabase, saveSeasonKeyBatch, saveSeasonEntityPatches, saveSeasonScoreGroup, saveSeasonScoreRecords,
   applySeasonOverlays, seasonPath, seasonOverlayPath, seasonOverlayKindForKey,
   normalizeDatabase, emptyDatabase, getSeasonRemote, loadSeasonAthleteProfiles, main,
-  athleteProfileImageError, validateAthleteProfileImageRecord, assertValidProfileImagesInState
+  athleteProfileImageError, validateAthleteProfileImageRecord, assertValidProfileImagesInState,
+  athleteProfileImageValue, publicAthleteProfileRecord, publicStateValueForClient, publicStateForClient,
+  hydrateStateProfileImages, hydrateEntityPatchProfileImages, findAthleteProfileImageRecord
 };

@@ -80,6 +80,11 @@ BACKGROUND AND BRANDING
 - The enhanced motocross action image remains at assets/site-background.webp and is applied across every page.
 - Manufacturer logos and colors from the GASGAS-logo version remain. Later sponsor-only badge entries have been removed as part of this rollback.
 
+RIDER PROFILE IMAGES
+- Commissioners can attach an optional JPG, PNG, WebP, or GIF profile image (up to 30 MB) to an athlete in Add Athlete or Edit Rider. The browser optimizes it up to 2560px for 4K profile backgrounds and stores it as a bounded base64 `profileImage` data URL (up to 1 MB decoded) on the athlete record and matching roster copies inside the GitHub-backed season save. No separate image store is used.
+- Normal state and season responses never include stored profile image data URLs and page load never parses them. Each available image is represented only by a small `profileImageAvailable` marker; the exact data URL is fetched from `/api/state/profile-image` only when that rider's profile popup is opened (or their saved photo is needed in Edit Rider), and valid responses are cached per rider in memory. Riders without an image trigger no extra request, invalid/missing images fall back to the exact original appearance, and stale responses cannot replace another rider's popup.
+- Full backups/exports explicitly request complete images. When saving an unrelated edit to a stripped athlete record, the server rehydrates the existing stored image; explicit removal clears it. Athlete collections containing images remain memory-only in the browser so they do not exhaust the localStorage quota.
+
 SECURITY
 - Historical season state and season editing APIs require a commissioner session. Public athlete-history responses contain only selected athlete details and scored results; team passwords, ownership credentials, trades and draft data are not exposed.
 - Keep the LeagueSave repository private. GitHub repository permissions are separate from the website commissioner login.
