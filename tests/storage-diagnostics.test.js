@@ -51,17 +51,17 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     "a browser-to-server failure must identify the live GitHub status endpoint");
   assert.match(banner.textContent, /fails before GitHub is contacted/,
     "a browser-to-server failure must not be mislabeled as a GitHub API failure");
-  assert.equal(calls, 4, "temporary browser network failures should be retried four times");
+  assert.equal(calls, 8, "the two parallel startup requests should each use the four-attempt retry policy");
 
   const htmlFiles = fs.readdirSync(root).filter(file => file.endsWith(".html"));
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-rider-profile-image-20261227f-smx26/,
+      assert.match(html, /bootstrap\.js\?v=kf-rider-profile-speed-20270101a/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-rider-profile-image-20261227f-smx26/,
+  assert.match(bootstrap, /app\.js\?v=kf-rider-profile-speed-20270101a/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
@@ -73,7 +73,7 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   assert.match(server, new RegExp(`const BUILD_ID = "${expectedBuild}"`), "the Node server must report the current storage-status build");
   assert.match(bootstrap, new RegExp(`status\\.build !== "${expectedBuild}"`), "the startup storage check must accept exactly the current Node server build");
   assert.match(app, new RegExp(`info\\.build!=="${expectedBuild}"`), "the Data & Backup storage check must accept exactly the same Node server build");
-  assert.match(bootstrap, new RegExp(`app\\.js\\?v=${expectedBuild}`), "the dynamically loaded app must use the current cache-busting version");
+  assert.match(bootstrap, new RegExp(`app\\.js\\?v=kf-rider-profile-speed-20270101a`), "the dynamically loaded app must use the current cache-busting version");
   assert.match(app, /reportStatus\(text,state,statusTicket\)/, "a failed live status probe must update the header through the authoritative status helper");
   assert.match(app, /!info\.writeReady\|\|!storageVerified/, "manual actions must be disabled when the active GitHub file cannot be verified");
   assert.match(app, /info\.autoSaveLastError/, "the status UI must surface a previous GitHub write failure instead of saying Connected");

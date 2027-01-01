@@ -17,10 +17,12 @@ function testStaticStartupSpeedContracts() {
   assert.match(backup, /const JSON_READ_CACHE_MS = /, "GitHub JSON reads keep a short fresh-read cache");
   assert.match(backup, /const jsonReadPromises = new Map\(\)/, "simultaneous startup JSON reads are coalesced");
   assert.match(backup, /function invalidateJsonReadCache\(dataPath\)/, "cached JSON reads can be invalidated");
-  assert.match(backup, /let remote = await getLatestLeagueData\(localInfo\.dataPath, \{ force: true \}\);/, "live status probes still read GitHub directly and refresh the short-lived cache");
+  assert.match(backup, /const readStatusFile = dataPath => getJsonFile\(dataPath, \{ force: true, metadataOnly: true \}\)/, "live status probes read GitHub metadata directly without downloading large season blobs");
   assert.match(backup, /invalidateJsonReadCache\(dataPath\)/, "saves invalidate cached JSON reads");
-  assert.match(backup, /const \{ force: forceOption, refresh: refreshOption, \.\.\.apiRequestOptions \} = requestOptions \|\| \{\};/, "getJsonFile supports explicit force/refresh bypass options");
+  assert.match(backup, /const \{ force: forceOption, refresh: refreshOption, metadataOnly: metadataOnlyOption, \.\.\.apiRequestOptions \} = requestOptions \|\| \{\};/, "getJsonFile supports explicit force/refresh and metadata-only options");
 
+  assert.match(server, /server\.listen\(PORT, HOST, \(\) => \{[\s\S]*?ensureGithubReady\(\)\.then\(/, "the server binds its port before warming the large season files in the background");
+  assert.match(backup, /metadataOnly: true/, "status probes use metadata-only reads for oversized season files");
   assert.match(bootstrap, /const finalStatus = recoveredWriteCount > 0 \? await verifyGithubStatus\(seasonYear\) : liveStatus;/,
     "startup only re-verifies GitHub status after recovered offline writes");
   assert.match(bootstrap, /finalStatus\.autoSaveLastError/, "reconnect still preserves the final status write error");
@@ -29,6 +31,13 @@ function testStaticStartupSpeedContracts() {
   assert.match(server, /async function applySeasonOverlays\(year, database, requestOptions = \{\}\)/, "overlay reads accept cache/refresh request options");
   assert.match(server, /const overlayWarmup = Promise\.allSettled\(\[/, "startup reads split overlays alongside the base season file");
   assert.match(server, /const requestOptions = \{ force: true \};/, "manual reloads bypass cached JSON reads");
+  assert.match(bootstrap, /Promise\.allSettled\(\[\s*verifyGithubStatus\(\),\s*apiState\(requestedYear, \{ excludeScores: true \}\)\s*\]\)/,
+    "GitHub verification and the compact active-season read run concurrently during startup");
+  assert.match(server, /const staticAssetCache = new Map\(\)/, "static files are retained in memory after their first read");
+  assert.match(server, /brotliCompressSync/, "compressible static files have cached Brotli variants");
+  assert.match(server, /gzipSync\(contents, \{ level: 6 \}\)/, "compressible static files have cached gzip variants");
+  assert.match(server, /max-age=31536000, immutable/, "versioned JavaScript and CSS are cached by browsers for repeat visits");
+  assert.match(server, /if-none-match/, "static files support conditional requests without retransmitting unchanged content");
 }
 
 function fakeResponse(value, status = 200) {
@@ -268,9 +277,87 @@ async function testBootstrapSkipsRedundantStatusProbeWithoutRecoveredWrites() {
     "the post-recovery status error is preserved and displayed");
 }
 
+async function testLargeSeasonStatusSkipsBlobAndUsesRawDownload() {
+  const originalFetch = global.fetch;
+  const envNames = ["GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_BRANCH", "GITHUB_DATA_PATH", "GITHUB_BACKUP_PASSWORD", "GITHUB_API_MAX_ATTEMPTS", "GITHUB_JSON_READ_CACHE_MS"];
+  const originalEnv = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
+  process.env.GITHUB_TOKEN = "test-token";
+  process.env.GITHUB_REPOSITORY = "test-owner/test-league";
+  process.env.GITHUB_BRANCH = "";
+  process.env.GITHUB_DATA_PATH = "league-data/seasons/2027.json.gz";
+  process.env.GITHUB_BACKUP_PASSWORD = "test-password";
+  process.env.GITHUB_API_MAX_ATTEMPTS = "1";
+  process.env.GITHUB_JSON_READ_CACHE_MS = "5000";
+
+  const seasonPath = "league-data/seasons/2027.json.gz";
+  const seasonDocument = { version: 1, savedAt: 5000, state: { kaiserFantasyAthletes: [{ id: "rider-1", name: "Large Season Rider" }] } };
+  const gzipBytes = require("node:zlib").gzipSync(Buffer.from(JSON.stringify(seasonDocument)));
+  const commitDate = new Date(1_800_000_123_000).toISOString();
+  let blobCalls = 0;
+  let rawCalls = 0;
+  let metadataCalls = 0;
+  global.fetch = async (input, options = {}) => {
+    const url = new URL(String(input));
+    const method = String(options.method || "GET").toUpperCase();
+    if (url.pathname === "/repos/test-owner/test-league" && method === "GET") {
+      return fakeResponse({ default_branch: "main" });
+    }
+    if (url.pathname === "/repos/test-owner/test-league/git/ref/heads/main" && method === "GET") {
+      return fakeResponse({ ref: "refs/heads/main", object: { sha: "branch-sha" } });
+    }
+    if (url.pathname === `/repos/test-owner/test-league/contents/${seasonPath}` && method === "GET") {
+      const accept = String(options.headers?.Accept || "");
+      if (accept === "application/vnd.github.raw") {
+        rawCalls++;
+        return {
+          ok: true, status: 200, headers: { get: () => "application/octet-stream" },
+          arrayBuffer: async () => gzipBytes.buffer.slice(gzipBytes.byteOffset, gzipBytes.byteOffset + gzipBytes.byteLength),
+          text: async () => gzipBytes.toString("utf8")
+        };
+      }
+      metadataCalls++;
+      return fakeResponse({
+        type: "file", path: seasonPath, sha: "large-sha", size: 12_500_000, encoding: "none", content: "",
+        commit: { sha: "large-commit", html_url: "https://github.com/test-owner/test-league/commit/large", committer: { date: commitDate } }
+      });
+    }
+    if (url.pathname === "/repos/test-owner/test-league/git/blobs/large-sha" && method === "GET") {
+      blobCalls++;
+      return fakeResponse({ encoding: "base64", content: gzipBytes.toString("base64") });
+    }
+    throw new Error(`Unexpected large-file fake request: ${method} ${url.pathname}`);
+  };
+  try {
+    const github = createGithubBackup(root);
+    const status = await github.getStatus({ dataPath: seasonPath });
+    assert.equal(status.configured, true);
+    assert.equal(status.error, "");
+    assert.equal(metadataCalls, 1, "status still performs a live GitHub metadata probe");
+    assert.equal(blobCalls, 0, "status verification does not download a large season blob");
+    assert.equal(rawCalls, 0, "status verification does not download the large raw season either");
+    assert.equal(status.latestGitHubSave.metadataOnly, true);
+    assert.equal(status.latestGitHubSave.shortSha, "large-c");
+    assert.equal(status.latestGitHubSave.savedAt, Date.parse(commitDate), "metadata-only status reports the live commit timestamp");
+    assert.equal(status.latestGitHubSave.commit.sha, "large-commit");
+
+    const loaded = await github.getJsonFile(seasonPath);
+    assert.equal(loaded.found, true);
+    assert.equal(loaded.data.state.kaiserFantasyAthletes[0].name, "Large Season Rider");
+    assert.equal(rawCalls, 1, "large season reads use GitHub's raw media type");
+    assert.equal(blobCalls, 0, "raw media type avoids the base64-blob fallback when supported");
+  } finally {
+    global.fetch = originalFetch;
+    for (const name of envNames) {
+      if (originalEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = originalEnv[name];
+    }
+  }
+}
+
 (async () => {
   testStaticStartupSpeedContracts();
   await testGithubJsonReadCacheCoalescingAndInvalidation();
+  await testLargeSeasonStatusSkipsBlobAndUsesRawDownload();
   await testBootstrapSkipsRedundantStatusProbeWithoutRecoveredWrites();
   console.log("Startup speed tests passed: short-lived JSON read coalescing/cache, live status probes, force bypass, write invalidation, single startup status probe, recovered-write recheck, overlays alongside base reads, and refresh cache clearing.");
 })().catch(error => {

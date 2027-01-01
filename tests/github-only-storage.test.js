@@ -13,7 +13,7 @@ function testConnectedStatusIsConcise() {
   const bootstrap = read("bootstrap.js");
   assert.match(bootstrap, /setStatus\("Connected", "good"(?:, statusTicket)?\)/, "successful GitHub initialization should display only Connected");
   assert.doesNotMatch(bootstrap, /Connected — all shared league changes save directly to GitHub:/, "the detailed repository path should not appear in the connection banner");
-  assert.match(bootstrap, /await verifyGithubStatus\(\)/, "startup must verify GitHub itself before reporting Connected");
+  assert.match(bootstrap, /Promise\.allSettled\(\[\s*verifyGithubStatus\(\)/, "startup must verify GitHub itself before reporting Connected");
   assert.match(bootstrap, /await verifyGithubStatus\(target\)/, "season switching must verify the selected season file directly in GitHub");
   const server = read("server.js");
   assert.match(server, /status\.verified = !!status\.configured && !status\.error/, "the server status endpoint must expose the live GitHub verification result");
@@ -399,9 +399,13 @@ async function testDelayedConflictResponseCannotOverwriteNewerWrite() {
         state: { kaiserFantasyAthletes: [], kaiserFantasyTeams: [], kaiserFantasyScores: serverScores, kaiserFantasyTrades: [], kaiserFantasyDraftState: { picks: [] }, kaiserFantasyDraftSettings: {}, kaiserFantasySchedule: [] },
         keyUpdatedAt: { kaiserFantasyScores: 100 }, savedAt: 100, activeYear: 2027, seasonYear: year, storageLabel: "GitHub season files"
       };
-      if (stateReads === 1) return response(payload);
+      return response(payload);
+    }
+    if (parsed.pathname === "/api/state/kaiserFantasyScores" && !options.method) {
       signalConflictRead();
-      return await new Promise(resolve => { resolveConflictRead = () => resolve(response(payload)); });
+      return await new Promise(resolve => {
+        resolveConflictRead = () => resolve(response({ key: "kaiserFantasyScores", value: serverScores, exists: true, updatedAt: 100, savedAt: 100, seasonYear: year }));
+      });
     }
     if (parsed.pathname === "/api/state/kaiserFantasyScores" && options.method === "PUT") {
       const body = JSON.parse(options.body);
@@ -495,7 +499,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-rider-profile-image-20261227f-smx26");
+  assert.equal(body.lastScript.src, "app.js?v=kf-rider-profile-speed-20270101a");
 }
 
 function testNoServerSideDiskPersistence() {
