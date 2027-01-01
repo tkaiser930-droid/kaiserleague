@@ -13,7 +13,7 @@ function testConnectedStatusIsConcise() {
   const bootstrap = read("bootstrap.js");
   assert.match(bootstrap, /setStatus\("Connected", "good"(?:, statusTicket)?\)/, "successful GitHub initialization should display only Connected");
   assert.doesNotMatch(bootstrap, /Connected — all shared league changes save directly to GitHub:/, "the detailed repository path should not appear in the connection banner");
-  assert.match(bootstrap, /Promise\.allSettled\(\[\s*verifyGithubStatus\(\)/, "startup must verify GitHub itself before reporting Connected");
+  assert.match(bootstrap, /Promise\.allSettled\(\[\s*lease \? Promise\.resolve\(cachedStatus\) : verifyGithubStatus\(\)/, "a fresh startup verifies GitHub directly while same-tab navigation may reuse a recent successful verification");
   assert.match(bootstrap, /await verifyGithubStatus\(target\)/, "season switching must verify the selected season file directly in GitHub");
   const server = read("server.js");
   assert.match(server, /status\.verified = !!status\.configured && !status\.error/, "the server status endpoint must expose the live GitHub verification result");
@@ -499,7 +499,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-rider-profile-speed-20270101a");
+  assert.equal(body.lastScript.src, "app.js?v=kf-rider-profile-speed-20270101b");
 }
 
 function testNoServerSideDiskPersistence() {
@@ -522,7 +522,7 @@ function testNoServerSideDiskPersistence() {
   // Keep the local browser JSON export and the Restore-a-backup flow intact.
   assert.match(bootstrap, /async function exportState\(\)/);
   assert.match(bootstrap, /UNSYNCED_PREFIX/);
-  assert.match(bootstrap, /async function reconnect\(\)/, "the browser copy must be able to reconnect without a page reload");
+  assert.match(bootstrap, /async function reconnect\(options = \{\}\)/, "the browser copy must be able to reconnect without a page reload");
   assert.match(bootstrap, /if \(mode === "server"\) verifyLiveConnection\(\);\s*else reconnect\(\);/, "the heartbeat must verify GitHub while online and reconnect while offline");
   assert.match(app, /window\.KFStorage\.reconnect\(\)/, "Data & Backup refresh should offer a manual reconnect");
   assert.doesNotMatch(bootstrap, /localTs > remoteTs/, "local wall-clock timestamps must not override the GitHub canonical copy");

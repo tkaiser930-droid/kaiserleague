@@ -26,13 +26,16 @@ function testStaticStartupSpeedContracts() {
   assert.match(bootstrap, /const finalStatus = recoveredWriteCount > 0 \? await verifyGithubStatus\(seasonYear\) : liveStatus;/,
     "startup only re-verifies GitHub status after recovered offline writes");
   assert.match(bootstrap, /finalStatus\.autoSaveLastError/, "reconnect still preserves the final status write error");
+  assert.match(bootstrap, /CONNECTION_LEASE_TTL_MS = 5 \* 60 \* 1000/, "same-tab page navigation can reuse a recent live GitHub verification for up to five minutes");
+  assert.match(bootstrap, /reconnect\(\{ reuseRecentVerification: true \}\)/, "normal page startup reuses the tab-scoped verification lease");
+  assert.match(bootstrap, /window\.addEventListener\("focus", \(\) => \{ if \(mode !== "server"\) reconnect\(\); \}\)/, "switching back to a connected browser tab does not launch another GitHub connection probe");
 
   assert.match(server, /async function getSeasonRemote\(year, requestOptions = \{\}\)/, "season reads accept cache/refresh request options");
   assert.match(server, /async function applySeasonOverlays\(year, database, requestOptions = \{\}\)/, "overlay reads accept cache/refresh request options");
   assert.match(server, /const overlayWarmup = Promise\.allSettled\(\[/, "startup reads split overlays alongside the base season file");
   assert.match(server, /const requestOptions = \{ force: true \};/, "manual reloads bypass cached JSON reads");
-  assert.match(bootstrap, /Promise\.allSettled\(\[\s*verifyGithubStatus\(\),\s*apiState\(requestedYear, \{ excludeScores: true \}\)\s*\]\)/,
-    "GitHub verification and the compact active-season read run concurrently during startup");
+  assert.match(bootstrap, /Promise\.allSettled\(\[\s*lease \? Promise\.resolve\(cachedStatus\) : verifyGithubStatus\(\),\s*apiState\(requestedYear, \{ excludeScores: true \}\)\s*\]\)/,
+    "a fresh GitHub verification and the compact active-season read run concurrently; a recent tab lease avoids repeat verification");
   assert.match(server, /const staticAssetCache = new Map\(\)/, "static files are retained in memory after their first read");
   assert.match(server, /brotliCompressSync/, "compressible static files have cached Brotli variants");
   assert.match(server, /gzipSync\(contents, \{ level: 6 \}\)/, "compressible static files have cached gzip variants");
@@ -162,9 +165,10 @@ async function testGithubJsonReadCacheCoalescingAndInvalidation() {
   }
 }
 
-async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, setItem() {}, removeItem() {} }) {
+async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, setItem() {}, removeItem() {} }, session = { getItem() { return null; }, setItem() {}, removeItem() {} }) {
   const bootstrap = read("bootstrap.js");
   const nodes = [];
+  const windowListeners = new Map();
   const body = {
     prepend(node) { nodes.push(node); },
     appendChild(node) { nodes.push(node); if (String(node.src || "").startsWith("/runtime-config.js")) queueMicrotask(() => node.onload?.()); }
@@ -177,10 +181,11 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     getElementById() { return null; },
     addEventListener() {}
   };
-  const window = { addEventListener() {} };
+  const window = { addEventListener(name, callback) { if (!windowListeners.has(name)) windowListeners.set(name, []); windowListeners.get(name).push(callback); } };
   vm.runInNewContext(bootstrap, {
     window, document,
     localStorage: storage,
+    sessionStorage: session,
     fetch: fetchImpl,
     console: { warn() {}, error() {}, log() {} },
     Date, Promise, Set, JSON, Object, Number, String, URL,
@@ -190,7 +195,58 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
     clearInterval() {}
   }, { timeout: 2000 });
   for (let index = 0; index < 6; index++) await new Promise(resolve => setImmediate(resolve));
-  return { nodes, window };
+  return { nodes, window, windowListeners };
+}
+
+async function testSameTabNavigationReusesRecentConnection() {
+  const build = "kf-rider-profile-image-20261227f";
+  const json = value => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => value });
+  const values = new Map();
+  const session = {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key)
+  };
+  let statusCalls = 0;
+  let stateCalls = 0;
+  const fetch = async (url, options = {}) => {
+    const parsed = new URL(String(url), "https://league.example");
+    const method = String(options.method || "GET").toUpperCase();
+    if (parsed.pathname === "/api/github/status" && method === "GET") {
+      statusCalls++;
+      return json({ configured: true, verified: true, build, activeYear: 2027, statusYear: 2027 });
+    }
+    if (parsed.pathname === "/api/state" && method === "GET") {
+      stateCalls++;
+      return json({ state: {}, keyUpdatedAt: {}, savedAt: 0, activeYear: 2027, seasonYear: 2027 });
+    }
+    throw new Error(`Unexpected same-tab navigation request: ${method} ${parsed.pathname}`);
+  };
+
+  const firstPage = await runBootstrap(fetch, undefined, session);
+  assert.equal(firstPage.window.KFStorage?.mode, "server");
+  assert.equal(statusCalls, 1, "the first page performs a fresh live GitHub verification");
+  assert.equal(stateCalls, 1, "the first page loads the current season data");
+  assert.ok(values.has("__kf_github_connection_lease__"), "a successful connection is retained for this browser tab");
+
+  const secondPage = await runBootstrap(fetch, undefined, session);
+  assert.equal(secondPage.window.KFStorage?.mode, "server");
+  assert.equal(statusCalls, 1, "navigating to another site page does not re-run the GitHub connection probe");
+  assert.equal(stateCalls, 2, "each page still refreshes its current season data from the Node API");
+  assert.equal(secondPage.nodes.find(node => node.tagName === "div")?.textContent, "Connected", "a recent verified connection does not flash a Connecting banner");
+
+  for (const callback of secondPage.windowListeners.get("focus") || []) callback();
+  assert.equal(statusCalls, 1, "switching back to an already connected browser tab does not trigger another GitHub probe");
+
+  const staleValues = new Map([["__kf_github_connection_lease__", JSON.stringify({ build, verifiedAt: Date.now() - 6 * 60 * 1000, activeYear: 2027 })]]);
+  const staleSession = {
+    getItem: key => staleValues.has(key) ? staleValues.get(key) : null,
+    setItem: (key, value) => staleValues.set(key, String(value)),
+    removeItem: key => staleValues.delete(key)
+  };
+  await runBootstrap(fetch, undefined, staleSession);
+  assert.equal(statusCalls, 2, "an expired five-minute verification lease forces a fresh live GitHub check");
+  assert.equal(stateCalls, 3, "a page with an expired lease still refreshes the current season data");
 }
 
 async function testBootstrapSkipsRedundantStatusProbeWithoutRecoveredWrites() {
@@ -359,7 +415,8 @@ async function testLargeSeasonStatusSkipsBlobAndUsesRawDownload() {
   await testGithubJsonReadCacheCoalescingAndInvalidation();
   await testLargeSeasonStatusSkipsBlobAndUsesRawDownload();
   await testBootstrapSkipsRedundantStatusProbeWithoutRecoveredWrites();
-  console.log("Startup speed tests passed: short-lived JSON read coalescing/cache, live status probes, force bypass, write invalidation, single startup status probe, recovered-write recheck, overlays alongside base reads, and refresh cache clearing.");
+  await testSameTabNavigationReusesRecentConnection();
+  console.log("Startup speed tests passed: short-lived JSON read coalescing/cache, live status probes, force bypass, write invalidation, same-tab navigation connection reuse, focus-change suppression, single startup status probe, recovered-write recheck, overlays alongside base reads, and refresh cache clearing.");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

@@ -63,7 +63,7 @@ assert.match(historicalPanel, /records!==historicalSummarySource/,
 // Archiving a year should not transfer the new active season's score file.
 assert.match(bootstrap, /const remote = await apiState\(seasonYear, \{ excludeScores: true \}\);/);
 assert.match(bootstrap, /The multi-megabyte scoring ledger is intentionally not loaded when the/);
-assert.match(bootstrap, new RegExp(`status\\.build !== "${buildId}"`));
+assert.match(bootstrap, /status\.build !== STORAGE_BUILD_ID/);
 
 
 // Editing a 2026 athlete should persist all related profile/roster changes with one compact write.

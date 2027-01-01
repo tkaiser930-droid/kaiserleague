@@ -57,23 +57,24 @@ async function runBootstrap(fetchImpl, storage = { getItem() { return null; }, s
   for (const file of htmlFiles) {
     const html = fs.readFileSync(path.join(root, file), "utf8");
     if (/bootstrap\.js/.test(html)) {
-      assert.match(html, /bootstrap\.js\?v=kf-rider-profile-speed-20270101a/,
+      assert.match(html, /bootstrap\.js\?v=kf-rider-profile-speed-20270101b/,
         `${file} must request the cache-busted storage bootstrap`);
     }
   }
-  assert.match(bootstrap, /app\.js\?v=kf-rider-profile-speed-20270101a/,
+  assert.match(bootstrap, /app\.js\?v=kf-rider-profile-speed-20270101b/,
     "the dynamically loaded app must also be cache-busted");
   assert.match(bootstrap, /One authoritative status is reflected everywhere/, "header and Data & Backup storage status should not contradict each other");
   assert.match(bootstrap, /statusRevision/, "newer status operations must prevent stale async probes from overwriting the latest result");
   assert.match(bootstrap, /fetchJson\(yearUrl\("\/api\/state\/"/, "GitHub writes should use the bounded retry wrapper");
-  assert.match(bootstrap, /status.build !== "kf-rider-profile-image-20261227f"/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /status.build !== STORAGE_BUILD_ID/, "an older cached server deployment must not be accepted as connected");
+  assert.match(bootstrap, /const STORAGE_BUILD_ID = "kf-rider-profile-image-20261227f"/, "the cached verification lease is tied to the exact deployed server build");
   const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
   const server = fs.readFileSync(path.join(root, "server.js"), "utf8");
   const expectedBuild = "kf-rider-profile-image-20261227f";
   assert.match(server, new RegExp(`const BUILD_ID = "${expectedBuild}"`), "the Node server must report the current storage-status build");
-  assert.match(bootstrap, new RegExp(`status\\.build !== "${expectedBuild}"`), "the startup storage check must accept exactly the current Node server build");
+  assert.match(bootstrap, /status\.build !== STORAGE_BUILD_ID/, "the startup storage check must accept exactly the current Node server build");
   assert.match(app, new RegExp(`info\\.build!=="${expectedBuild}"`), "the Data & Backup storage check must accept exactly the same Node server build");
-  assert.match(bootstrap, new RegExp(`app\\.js\\?v=kf-rider-profile-speed-20270101a`), "the dynamically loaded app must use the current cache-busting version");
+  assert.match(bootstrap, new RegExp(`app\\.js\\?v=kf-rider-profile-speed-20270101b`), "the dynamically loaded app must use the current cache-busting version");
   assert.match(app, /reportStatus\(text,state,statusTicket\)/, "a failed live status probe must update the header through the authoritative status helper");
   assert.match(app, /!info\.writeReady\|\|!storageVerified/, "manual actions must be disabled when the active GitHub file cannot be verified");
   assert.match(app, /info\.autoSaveLastError/, "the status UI must surface a previous GitHub write failure instead of saying Connected");
