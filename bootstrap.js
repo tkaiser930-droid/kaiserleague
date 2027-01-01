@@ -10,6 +10,9 @@
   const SEASON_LOCAL_PREFIX = "__kf_season_local__";
   const MIRROR_OWNER_PREFIX = "__kf_mirror_year__";
   const LEGACY_LOCAL_BACKUP_KEY = "__kf_unassigned_legacy_browser_copy__";
+  const CONNECTION_LEASE_KEY = "__kf_github_connection_lease__";
+  const CONNECTION_LEASE_TTL_MS = 5 * 60 * 1000;
+  const STORAGE_BUILD_ID = "kf-rider-profile-image-20261227f";
   let mode = "browser";
   let pending = Promise.resolve();
   let lastError = null;
@@ -86,6 +89,29 @@
   }
   function beginStatusCheck() { return ++statusRevision; }
   function isCurrentStatusCheck(ticket) { return ticket === statusRevision; }
+  // Top-level navigation uses separate HTML pages. Keep a short-lived, tab-
+  // scoped proof of the last successful GitHub verification so moving between
+  // Home, Teams, Athletes, Draft, and other pages does not repeat the GitHub
+  // round trip on every navigation. Each page still reloads its live season
+  // state from the Node API; the normal 30-second heartbeat re-verifies GitHub.
+  function readConnectionLease() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(CONNECTION_LEASE_KEY) || "null");
+      const verifiedAt = Number(saved?.verifiedAt || 0);
+      const age = Date.now() - verifiedAt;
+      const cachedYear = Number(saved?.activeYear || 0);
+      if (saved?.build !== STORAGE_BUILD_ID || !Number.isFinite(verifiedAt) || age < 0 || age > CONNECTION_LEASE_TTL_MS || !Number.isInteger(cachedYear) || cachedYear < 2000) return null;
+      return { build: saved.build, verifiedAt, activeYear: cachedYear };
+    } catch { return null; }
+  }
+  function writeConnectionLease(activeYear, verifiedAt = Date.now()) {
+    try {
+      sessionStorage.setItem(CONNECTION_LEASE_KEY, JSON.stringify({ build: STORAGE_BUILD_ID, verifiedAt: Number(verifiedAt) || Date.now(), activeYear: Number(activeYear) || Number(seasonYear) || 2027 }));
+    } catch { /* Session storage can be unavailable in restricted browsers. */ }
+  }
+  function clearConnectionLease() {
+    try { sessionStorage.removeItem(CONNECTION_LEASE_KEY); } catch {}
+  }
   function setStatus(text, state, ticket) {
     if (ticket !== undefined) {
       if (!isCurrentStatusCheck(ticket)) return false;
@@ -202,7 +228,7 @@
   async function verifyGithubStatus(year) {
     const url = year == null ? "/api/github/status" : yearUrl("/api/github/status", year);
     const status = await fetchJson(url, { credentials: "same-origin" }, "Could not verify live GitHub storage");
-    if (status.build !== "kf-rider-profile-image-20261227f") {
+    if (status.build !== STORAGE_BUILD_ID) {
       throw new Error("The deployed server is running an older storage-status build. Deploy the latest GitHub live-status project ZIP and reopen the site.");
     }
     if (!status.configured) throw new Error(status.error || "GitHub token or repository configuration is missing on the server.");
@@ -1023,15 +1049,16 @@
 
   let reconnecting = false;
   let reconnectTimer = null;
-  async function connectToServer(statusTicket = beginStatusCheck()) {
+  async function connectToServer(statusTicket = beginStatusCheck(), reuseRecentVerification = false) {
     // The live GitHub verification and compact season-state response are
-    // independent requests. Run them together so startup pays for one network
-    // round trip rather than waiting for status before requesting the season.
-    // Start with the current default season while the live status request
-    // determines whether the server has moved to a different active year.
-    const requestedYear = Number(activeYear || 2027);
+    // independent requests. On a fresh tab session, run them together. On
+    // same-tab navigation, reuse a recent successful GitHub verification and
+    // only reload the live season state from this site's Node API.
+    const lease = reuseRecentVerification ? readConnectionLease() : null;
+    const requestedYear = Number(lease?.activeYear || activeYear || 2027);
+    const cachedStatus = lease ? { cachedVerification: true, activeYear: lease.activeYear, autoSaveLastError: "" } : null;
     const [statusResult, stateResult] = await Promise.allSettled([
-      verifyGithubStatus(),
+      lease ? Promise.resolve(cachedStatus) : verifyGithubStatus(),
       apiState(requestedYear, { excludeScores: true })
     ]);
     // Prefer the direct GitHub verification error when both startup requests
@@ -1040,7 +1067,9 @@
     if (stateResult.status !== "fulfilled") throw stateResult.reason;
     const liveStatus = statusResult.value;
     let remote = stateResult.value;
-    activeYear = Number(liveStatus.activeYear || liveStatus.statusYear || remote.activeYear || remote.seasonYear || 2027);
+    // The state API reports the active season too, so it can immediately
+    // reflect a commissioner year rollover even while reusing the short lease.
+    activeYear = Number((liveStatus.cachedVerification ? remote.activeYear : liveStatus.activeYear || liveStatus.statusYear) || remote.activeYear || remote.seasonYear || 2027);
     // The active season can advance independently of this cached page's
     // default year. Only pay for a corrective read when the two disagree.
     if (Number(remote.seasonYear || requestedYear) !== activeYear) {
@@ -1083,23 +1112,28 @@
     clearDirtyYear(seasonYear);
     if (finalStatus.autoSaveLastError) {
       lastError = new Error(finalStatus.autoSaveLastError);
+      clearConnectionLease();
       setStatus("GitHub save unavailable: " + finalStatus.autoSaveLastError, "warn", statusTicket);
       return false;
     }
     lastError = null;
+    // A cached verification keeps its original timestamp; page navigation
+    // must not extend the lease indefinitely without a fresh GitHub probe.
+    writeConnectionLease(seasonYear, liveStatus.cachedVerification && recoveredWriteCount === 0 ? lease.verifiedAt : Date.now());
     setStatus("Connected", "good", statusTicket);
     return true;
   }
-  async function reconnect() {
+  async function reconnect(options = {}) {
     if (reconnecting) return false;
     const statusTicket = beginStatusCheck();
     reconnecting = true;
     try {
-      return await connectToServer(statusTicket);
+      return await connectToServer(statusTicket, options.reuseRecentVerification === true);
     } catch (err) {
       if (!isCurrentStatusCheck(statusTicket)) return mode === "server";
       mode = "browser";
       lastError = err;
+      clearConnectionLease();
       setStatus("Unavailable: " + err.message + ". The browser copy remains available for download; reconnecting automatically.", "warn", statusTicket);
       return false;
     } finally {
@@ -1115,6 +1149,7 @@
       if (!isCurrentStatusCheck(statusTicket)) return mode === "server";
       if (liveStatus.autoSaveLastError) {
         lastError = new Error(liveStatus.autoSaveLastError);
+        clearConnectionLease();
         setStatus("Unavailable: " + liveStatus.autoSaveLastError, "warn", statusTicket);
         return false;
       }
@@ -1123,12 +1158,14 @@
         return false;
       }
       lastError = null;
+      writeConnectionLease(seasonYear, Date.now());
       setStatus("Connected", "good", statusTicket);
       return true;
     } catch (err) {
       if (!isCurrentStatusCheck(statusTicket)) return mode === "server";
       mode = "browser";
       lastError = err;
+      clearConnectionLease();
       setStatus("Unavailable: " + err.message + ". The browser copy remains available for download; reconnecting automatically.", "warn", statusTicket);
       return false;
     }
@@ -1143,28 +1180,35 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-rider-profile-speed-20270101a";
+      script.src = "/runtime-config.js?v=kf-rider-profile-speed-20270101b";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
     });
   }
   async function start() {
-    ensureBanner(); setStatus("Connecting to the GitHub league database…", "info");
+    ensureBanner();
+    // Avoid showing a fresh connection banner when this is simply another
+    // page in the same browser tab and GitHub was verified moments ago.
+    if (readConnectionLease()) setStatus("Connected", "good");
+    else setStatus("Connecting to the GitHub league database…", "info");
     // Fetch the Render-provided public links before loading app.js. Every
     // athlete entry point (including Draft -> View Rider Stats) uses the same
     // archive URL helper, so all links follow this one server setting.
-    await Promise.all([loadRuntimeConfig(), reconnect()]);
+    await Promise.all([loadRuntimeConfig(), reconnect({ reuseRecentVerification: true })]);
     ensureReconnectLoop();
     if (typeof window.addEventListener === "function") {
       window.addEventListener("online", () => { if (mode !== "server") reconnect(); else verifyLiveConnection(); });
-      window.addEventListener("focus", () => { if (mode !== "server") reconnect(); else verifyLiveConnection(); });
+      // A browser-tab focus change is not a connection failure. The periodic
+      // heartbeat verifies live GitHub status; only retry immediately on focus
+      // when this page is currently disconnected.
+      window.addEventListener("focus", () => { if (mode !== "server") reconnect(); });
     }
     // The multi-megabyte scoring ledger is intentionally not loaded when the
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-rider-profile-speed-20270101a";
+    script.src = "app.js?v=kf-rider-profile-speed-20270101b";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }
