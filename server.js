@@ -65,6 +65,10 @@ let githubAutoLastAt = "";
 let githubLastSync = { source: "not checked", at: "", message: "" };
 const publicHistoryCache = new Map();
 const scoreSummaryCache = new Map();
+// Static files do not change during a running deployment. Keep their bytes and
+// pre-compressed variants in memory so repeat page loads avoid disk reads and
+// compression work.
+const staticAssetCache = new Map();
 // Cross-season batch matching only needs athlete profiles, not the large score
 // ledger. Keep a small per-year profile cache and coalesce simultaneous lookups.
 const batchAthleteProfileCache = new Map();
@@ -2494,25 +2498,76 @@ async function serve(req, res) {
   const file = path.resolve(ROOT, "." + pathname);
   if (!file.startsWith(ROOT + path.sep)) return send(res, 403, "Forbidden", "text/plain; charset=utf-8");
   try {
-    const stat = await fs.promises.stat(file);
-    if (!stat.isFile()) return send(res, 404, "Not found", "text/plain; charset=utf-8");
-    const contents = await fs.promises.readFile(file);
-    res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+    let asset = staticAssetCache.get(file);
+    if (!asset) {
+      const stat = await fs.promises.stat(file);
+      if (!stat.isFile()) return send(res, 404, "Not found", "text/plain; charset=utf-8");
+      const contents = await fs.promises.readFile(file);
+      const extension = path.extname(file).toLowerCase();
+      const compressible = new Set([".html", ".css", ".js", ".json", ".svg", ".txt"]).has(extension);
+      asset = {
+        body: contents,
+        brotli: compressible && contents.length >= 512
+          ? zlib.brotliCompressSync(contents, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
+          : null,
+        gzip: compressible && contents.length >= 512 ? zlib.gzipSync(contents, { level: 6 }) : null,
+        contentType: MIME[extension] || "application/octet-stream",
+        etag: `W/"${crypto.createHash("sha1").update(contents).digest("hex")}"`,
+        lastModified: stat.mtime.toUTCString()
+      };
+      staticAssetCache.set(file, asset);
+    }
+
+    const extension = path.extname(file).toLowerCase();
+    const versionedScriptOrStyle = [".js", ".css"].includes(extension) && url.searchParams.has("v");
+    const isAsset = url.pathname.startsWith("/assets/");
+    const cacheControl = versionedScriptOrStyle
+      ? "public, max-age=31536000, immutable"
+      : isAsset
+        ? "public, max-age=3600, stale-while-revalidate=86400"
+        : "no-cache";
+    const headers = {
+      "Content-Type": asset.contentType,
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
+      "ETag": asset.etag,
+      "Last-Modified": asset.lastModified
+    };
+
+    const ifNoneMatch = String(req.headers["if-none-match"] || "").trim();
+    const ifModifiedSince = String(req.headers["if-modified-since"] || "").trim();
+    const notModified = ifNoneMatch
+      ? ifNoneMatch === "*" || ifNoneMatch.split(",").some(value => value.trim() === asset.etag)
+      : Boolean(ifModifiedSince && Date.parse(ifModifiedSince) >= Date.parse(asset.lastModified));
+    if (notModified) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+
+    const encodings = String(req.headers["accept-encoding"] || "").toLowerCase().split(",").map(value => {
+      const [name, ...parameters] = value.trim().split(";");
+      const quality = parameters.map(part => part.trim()).find(part => part.startsWith("q="));
+      return { name, quality: quality ? Number(quality.slice(2)) : 1 };
+    });
+    const accepts = name => encodings.some(item => (item.name === name || item.name === "*") && item.quality > 0);
+    let contents = asset.body;
+    if (asset.brotli && accepts("br")) {
+      contents = asset.brotli;
+      headers["Content-Encoding"] = "br";
+      headers.Vary = "Accept-Encoding";
+    } else if (asset.gzip && accepts("gzip")) {
+      contents = asset.gzip;
+      headers["Content-Encoding"] = "gzip";
+      headers.Vary = "Accept-Encoding";
+    }
+    headers["Content-Length"] = contents.length;
+    res.writeHead(200, headers);
+    if (req.method === "HEAD") return res.end();
     res.end(contents);
   } catch { return send(res, 404, "Not found", "text/plain; charset=utf-8"); }
 }
 
 async function main() {
-  if (githubBackup.configured()) {
-    try {
-      await ensureGithubReady();
-      console.log(`Loaded active ${activeYear} season from GitHub (${seasonPath(activeYear)}).`);
-    } catch (error) {
-      console.error("Could not load GitHub season data. Shared saving is unavailable until GitHub is reachable:", error.message);
-    }
-  } else {
-    console.warn("GITHUB_TOKEN is not configured. Shared data requires GitHub; local JSON download remains available in the browser.");
-  }
   const server = http.createServer((req, res) => { serve(req, res); });
   server.on("error", error => {
     if (error.code === "EADDRINUSE") console.error(`Port ${PORT} is already in use. Stop the other server, then run npm start again.`);
@@ -2521,6 +2576,18 @@ async function main() {
   });
   server.listen(PORT, HOST, () => {
     console.log(`Kaiser Family Fantasy SMX is listening on ${HOST}:${PORT}/\nLeague-data persistence: GitHub only (${githubBackup.configured() ? "configured" : "not configured"})\nSeason files: ${SEASON_DIRECTORY}/YYYY.json.gz (gzip-compressed JSON)\nNo Render persistent disk is used for league data.\nPress Ctrl+C to stop the server.`);
+    // Bind the port first so hosting health checks and static assets load
+    // immediately. The active season (which may contain many profile images) is
+    // warmed in the background and shared with the first API requests instead
+    // of delaying server startup and Render's port detection.
+    if (githubBackup.configured()) {
+      ensureGithubReady().then(
+        () => console.log(`Loaded active ${activeYear} season from GitHub (${seasonPath(activeYear)}).`),
+        error => console.error("Could not load GitHub season data. Shared saving is unavailable until GitHub is reachable:", error.message)
+      );
+    } else {
+      console.warn("GITHUB_TOKEN is not configured. Shared data requires GitHub; local JSON download remains available in the browser.");
+    }
   });
 }
 

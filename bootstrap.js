@@ -1024,11 +1024,28 @@
   let reconnecting = false;
   let reconnectTimer = null;
   async function connectToServer(statusTicket = beginStatusCheck()) {
-    // /api/state may be served from the Node process cache. Probe GitHub itself
-    // first so a warm cache cannot produce a false Connected indication.
-    const liveStatus = await verifyGithubStatus();
-    activeYear = Number(liveStatus.activeYear || liveStatus.statusYear || 2027);
-    const remote = await apiState(activeYear, { excludeScores: true });
+    // The live GitHub verification and compact season-state response are
+    // independent requests. Run them together so startup pays for one network
+    // round trip rather than waiting for status before requesting the season.
+    // Start with the current default season while the live status request
+    // determines whether the server has moved to a different active year.
+    const requestedYear = Number(activeYear || 2027);
+    const [statusResult, stateResult] = await Promise.allSettled([
+      verifyGithubStatus(),
+      apiState(requestedYear, { excludeScores: true })
+    ]);
+    // Prefer the direct GitHub verification error when both startup requests
+    // fail, while still waiting for both concurrent operations to settle.
+    if (statusResult.status !== "fulfilled") throw statusResult.reason;
+    if (stateResult.status !== "fulfilled") throw stateResult.reason;
+    const liveStatus = statusResult.value;
+    let remote = stateResult.value;
+    activeYear = Number(liveStatus.activeYear || liveStatus.statusYear || remote.activeYear || remote.seasonYear || 2027);
+    // The active season can advance independently of this cached page's
+    // default year. Only pay for a corrective read when the two disagree.
+    if (Number(remote.seasonYear || requestedYear) !== activeYear) {
+      remote = await apiState(activeYear, { excludeScores: true });
+    }
     preserveUnassignedLegacyCopy();
     mode = "server";
     activeYear = Number(remote.activeYear || remote.seasonYear || activeYear);
@@ -1126,7 +1143,7 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-rider-profile-image-20261227f";
+      script.src = "/runtime-config.js?v=kf-rider-profile-speed-20270101a";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -1147,7 +1164,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-rider-profile-image-20261227f-smx26";
+    script.src = "app.js?v=kf-rider-profile-speed-20270101a";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }

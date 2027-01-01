@@ -51,8 +51,11 @@ LARGE-SEASON PERFORMANCE
 - Ordinary public pages load athlete, team, trade, draft, and schedule data plus compact pre-aggregated team/athlete point summaries. They do not download the full scoring ledger on initial page load.
 - The complete scoring ledger is loaded only for Commissioner scoring/history and on demand when a team owner opens detailed scoring.
 - Public standings and athlete point totals use compact summaries; the server caches those summaries and invalidates them when scoring data changes.
-- Startup GitHub reads use a short five-second in-memory JSON read cache and coalesce simultaneous reads of the same file, so the live status probe's season file is reused by the immediately following state request. Writes invalidate the affected cached path. Set GITHUB_JSON_READ_CACHE_MS to change the window (0 disables the read cache).
-- The live /api/github/status probe always reads GitHub directly and refreshes that short cache; browser startup skips a redundant final status recheck unless it recovered an offline browser edit into GitHub.
+- Startup GitHub reads use a short five-second in-memory JSON read cache and coalesce simultaneous reads of the same file. Writes invalidate the affected cached path. Set GITHUB_JSON_READ_CACHE_MS to change the window (0 disables the read cache).
+- The live /api/github/status probe always checks GitHub metadata/commit directly, but for season files larger than GitHub's 1 MB inline limit it does not download the multi-megabyte blob just to verify availability (large season files often contain profile images). Small files still populate the short cache for the immediately following state request.
+- Large season and overlay files use GitHub's raw media type instead of base64 JSON blobs when reading content, cutting download size by about 25%.
+- The server binds its port before warming the active season in the background, so static pages and health checks respond immediately instead of waiting for GitHub downloads.
+- Browser startup skips a redundant final status recheck unless it recovered an offline browser edit into GitHub.
 - Split state and scoring overlays are read alongside the base season file instead of waiting for the base file to finish first. Manual reloads and explicit refresh/force reads bypass cached JSON reads.
 - Loaded scoring views check the summary version during refresh and fetch full history only when new scoring data exists. Large JSON API responses use gzip when supported.
 - Every scoring record, historical result, and backup remains complete. The next successful save upgrades an older plain JSON season path to its compressed `.json.gz` version; the original plain file is retained as a fallback and is not deleted.

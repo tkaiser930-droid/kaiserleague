@@ -756,3 +756,15 @@ Startup and GitHub connection speed (2026-12-27)
 - Browser startup no longer performs a redundant final live status check when no offline writes were recovered. It still performs the final check after recovered offline writes commit and still surfaces finalStatus.autoSaveLastError; the initial live status error remains authoritative when no writes occurred.
 - Split state and scoring overlay reads start alongside the base season file instead of waiting for the base file to finish downloading first. Overlay load promises are coalesced and removed safely.
 - Added tests for JSON read coalescing/freshness, live status probes, force bypass, write invalidation, single normal-startup status probing, recovered-write rechecks, and refreshed overlay loading. Full `npm run check` passes.
+- Large profile-image-bearing season files (12+ MB compressed) caused a full forced season download on every page load in /api/github/status. Status verification now performs a live GitHub metadata read for oversized files (encoding=none) without downloading/parsing the blob, and reports the live commit timestamp/sha. Small inline files retain the parsed savedAt and short-cache reuse behavior.
+- Large file content reads now try GitHub raw media type first, avoiding base64 blob overhead (~25% less transfer), with automatic fallback to the Git Blobs API when raw is unavailable.
+- Fantasy server startup now binds the port first and warms the active season in the background; health checks/static assets no longer wait on the large GitHub downloads.
+- Added regression coverage for oversized-file status metadata reads and raw content downloads. Full `npm run check` passes.
+
+Static delivery and page-startup speed (2027-01-01)
+- Browser startup now requests live GitHub connection status and lightweight active-season state concurrently. If the live status identifies a different active season, the page performs one corrective state read for that season.
+- Static files are cached in server memory after the first read. Text assets are pre-compressed once with Brotli and gzip, then served using the best encoding supported by the browser.
+- Static responses now include ETags and Last-Modified validators and return 304 Not Modified when the browser already has the current version. Versioned JavaScript and CSS receive one-year immutable browser caching; other assets receive a shorter revalidation window.
+- Replaced the small header mark's 783 KB PNG download with a visually equivalent 14 KB WebP sized for its display density. The original PNG remains in the package for compatibility.
+- Updated asset query versions so browsers fetch the optimized scripts and styles after deployment.
+- Added regression tests for concurrent startup requests, compression, static caching, and conditional responses. Full `npm run check` passes (the MotoGP live-PDF integration test is skipped when the optional local `pdfjs-dist` package is not installed).
