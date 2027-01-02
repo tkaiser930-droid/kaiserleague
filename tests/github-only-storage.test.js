@@ -499,7 +499,7 @@ async function testBootstrapRetriesTemporaryServerFailure() {
   assert.equal(window.KFStorage.mode, "server", "a temporary 503 must not leave the site stuck in browser-only mode");
   assert.ok(requests >= 2, "the browser should retry the API request");
   assert.deepEqual(JSON.parse(values.get("kaiserFantasyAthletes")), remote.state.kaiserFantasyAthletes);
-  assert.equal(body.lastScript.src, "app.js?v=kf-rider-profile-speed-20270101b");
+  assert.equal(body.lastScript.src, "app.js?v=kf-manufacturer-logos-20270101a");
 }
 
 function testNoServerSideDiskPersistence() {
