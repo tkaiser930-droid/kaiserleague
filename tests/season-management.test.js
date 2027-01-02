@@ -31,8 +31,9 @@ assert.match(DRAFT_HTML, /id="draftProjectionTimeline"/, "projected picks provid
 assert.match(DRAFT_HTML, /Last 1 Year[\s\S]*Last 2 Years[\s\S]*Last 5 Years[\s\S]*All Time/, "projection timeline offers one-year, two-year, five-year, and all-time options");
 assert.match(APP_SOURCE, /draftProjectionTimeline\(\)/, "projected picks refresh using the selected scoring timeline");
 assert.match(APP_SOURCE, /timeline=\$\{encodeURIComponent\(timeline\)\}/, "projection requests send the selected timeline to the server");
-assert.match(SERVER_SOURCE, /timelineYears = timeline === "all"[\s\S]*projectionYear - Number\(timeline\) \+ 1/, "projection windows use the last N calendar seasons ending in the current Vancouver year");
-assert.match(SERVER_SOURCE, /timeZone: "America\/Vancouver"/, "projection reference year follows the league's Vancouver timezone");
+assert.match(SERVER_SOURCE, /const projectionYear = activeYear > MIN_SEASON_YEAR \? activeYear - 1 : null/, "projection reference year is always the latest archived season, excluding the active year");
+assert.match(SERVER_SOURCE, /timelineYears = timeline === "all"[\s\S]*projectionYear - Number\(timeline\) \+ 1/, "projection windows use the last N seasons ending in the latest archived year");
+assert.doesNotMatch(SERVER_SOURCE, /KF_PROJECTION_REFERENCE_YEAR|currentVancouverYear/, "projection reference year never depends on the current calendar year or an override");
 assert.match(DRAFT_HTML, /<option value="2" selected>Last 2 Years<\/option>/, "two-year projection is the default timeline");
 assert.match(APP_SOURCE, /draftProjectionTimeline\(\)\{return \$(?:\("draftProjectionTimeline"\)|\("draftProjectionTimeline"\))\?\.value\|\|"2"\}/, "two-year projection is the client-side fallback");
 assert.match(DRAFT_HTML, /rounds entered divided by rounds run/i, "projection view explains the attendance adjustment");
@@ -253,7 +254,7 @@ async function api(baseUrl, route, options = {}, cookie = "") {
       GITHUB_DATA_PATH: "league-data/league-data.json", GITHUB_SEASON_DIRECTORY: "league-data/seasons",
       GITHUB_SEASON_INDEX_PATH: "league-data/season-index.json", GITHUB_BACKUP_PASSWORD: "manual-backup-password",
       COMMISSIONER_PASSWORD: "commissioner-test-password", COMMISSIONER_SESSION_SECRET: "integration-test-session-secret",
-      KF_ACTIVE_SEASON: "2027", KF_PROJECTION_REFERENCE_YEAR: "2026"
+      KF_ACTIVE_SEASON: "2027"
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -618,15 +619,15 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX");
     assert.equal(result.response.status, 200, result.body.error || "public draft projections should load without exposing archived workspaces");
     assert.equal(result.body.room, "SMX");
-    assert.equal(result.body.projectionYear, 2026, "projection history never uses the active 2027 workspace when the current calendar year is 2026");
+    assert.equal(result.body.projectionYear, 2026, "projection history starts with the most recent archived 2026 season and excludes active 2027");
     assert.equal(result.body.athletes[0].id, "rider-6", "the East 250 rider ranks first because their points are weighted against 10 eligible regional rounds");
     const projectedRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
     assert.ok(projectedRider, "current SMX riders appear in the projection table");
     assert.equal(projectedRider.averageClass, "450", "draft projection uses the rider's primary class within the selected draft room");
     assert.deepEqual(projectedRider.secondaryNumbers, { "250": "109" }, "SMX draft projection exposes its secondary 250 number and excludes numbers for other series");
-    assert.equal(projectedRider.totalPoints, 18, "projection points exclude future active-season 2027 results");
+    assert.equal(projectedRider.totalPoints, 18, "projection points exclude active-season 2027 results until that season is archived");
     assert.equal(projectedRider.rounds, 1, "projection counts one round per event and includes only the 2026 scored round");
-    assert.equal(projectedRider.average, 18, "projected average is based on the last completed/current calendar season 2026, not 2027");
+    assert.equal(projectedRider.average, 18, "projected average is based on archived 2026, not active 2027");
     assert.equal(projectedRider.totalRoundsRun, 17, "a full 450 Supercross calendar has 17 rounds available");
     assert.ok(Math.abs(projectedRider.projectedScore - (18 * 1 / 17)) < 1e-9, "adjusted 450 score is average points multiplied by 1/17 rounds entered");
     const attendance450Rider = result.body.athletes.find(athlete => athlete.id === "rider-4");
@@ -643,20 +644,20 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=1");
     assert.equal(result.response.status, 200, result.body.error || "one-year projections should load");
     let timelineRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
-    assert.deepEqual(result.body.includedYears, [2026], "one-year projection includes the 2026 calendar year, not the future 2027 league workspace");
-    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "one-year projection uses only 2026 scoring rounds");
+    assert.deepEqual(result.body.includedYears, [2026], "one-year projection includes only the most recent archived year, 2026");
+    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "one-year projection uses only archived 2026 scoring rounds");
 
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=2");
     assert.equal(result.response.status, 200, result.body.error || "two-year projections should load");
     timelineRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
-    assert.deepEqual(result.body.includedYears, [2026, 2025], "two-year projection uses the last two calendar seasons ending in 2026");
-    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "future 2027 scoring is excluded and a season with no 450 points is not counted as zero");
+    assert.deepEqual(result.body.includedYears, [2026, 2025], "two-year projection starts with the latest archived year and includes the prior archive");
+    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "active 2027 scoring is excluded and a season with no 450 points is not counted as zero");
 
     result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=5");
     assert.equal(result.response.status, 200, result.body.error || "five-year projections should load");
     timelineRider = result.body.athletes.find(athlete => athlete.id === "rider-1");
-    assert.deepEqual(result.body.includedYears, [2026, 2025, 2024], "five-year projection includes available seasons within the 2022-2026 calendar window");
-    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "five-year projection excludes future 2027 results and missing 450 seasons do not count as zero");
+    assert.deepEqual(result.body.includedYears, [2026, 2025, 2024], "five-year projection includes available archived seasons in the window ending at 2026");
+    assert.deepEqual([timelineRider.totalPoints, timelineRider.rounds, timelineRider.average], [18, 1, 18], "five-year projection excludes active 2027 results and missing 450 seasons do not count as zero");
     const longCareerRider = result.body.athletes.find(athlete => athlete.id === "rider-3");
     assert.deepEqual([longCareerRider.totalPoints, longCareerRider.rounds, longCareerRider.average], [0, 0, 0], "five-year projection excludes a rider's only results from 2021 because it falls outside the 2022-2026 window");
 
@@ -752,12 +753,18 @@ async function api(baseUrl, route, options = {}, cookie = "") {
     assert.equal(result.body.career.rounds, 5);
     assert.equal(result.body.career.average, 26.6);
     assert.equal(result.body.career.currentSeasonPoints, 0, "archived points do not carry into the new active season total");
-    result = await api(baseUrl, "/api/public/draft-projections?room=SMX");
+    result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=1");
     assert.equal(result.response.status, 200);
+    assert.equal(result.body.projectionYear, 2027, "after 2027 is archived and 2028 becomes active, projections start with archived 2027 rather than the wall-clock year");
+    assert.deepEqual(result.body.includedYears, [2027], "one-year projections switch to the newly archived 2027 season after the archive transition");
     const projectionAfterArchive = result.body.athletes.find(athlete => athlete.id === "rider-1");
-    assert.equal(projectionAfterArchive.average, 18, "projection reference year remains the actual 2026 calendar year after the 2027 season is archived");
-    assert.equal(projectionAfterArchive.rounds, 1, "projected round counts exclude the future 2027 season after archive");
-    assert.equal(result.body.athletes[0].id, "rider-6", "projection ranking remains attendance-adjusted using only 2026-and-earlier scoring after the active season is archived");
+    assert.equal(projectionAfterArchive.totalPoints, 35, "the full saved 2027 archive is included after the active year advances to 2028");
+    assert.equal(projectionAfterArchive.average, 35, "the newest archived season supplies the first-year average");
+    assert.equal(projectionAfterArchive.rounds, 1, "two sessions from one archived event count as one projection round");
+    result = await api(baseUrl, "/api/public/draft-projections?room=SMX&timeline=2");
+    assert.deepEqual(result.body.includedYears, [2027, 2026], "two-year projections start with 2027 and then include 2026 after the archive transition");
+    const twoYearProjectionAfterArchive = result.body.athletes.find(athlete => athlete.id === "rider-1");
+    assert.deepEqual([twoYearProjectionAfterArchive.totalPoints, twoYearProjectionAfterArchive.rounds, twoYearProjectionAfterArchive.average], [53, 2, 26.5], "two-year draft averages include both latest archived seasons and continue excluding the new active year");
     assert.equal(Object.prototype.hasOwnProperty.call(historic.records[0], "teamKey"), false, "public history omits internal team keys");
     assert.equal(Object.prototype.hasOwnProperty.call(historic.athlete, "passwordHash"), false);
 

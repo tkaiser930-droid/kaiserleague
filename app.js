@@ -490,7 +490,7 @@ function manufacturerLogoHTML(value,className="historical-race-selected-brand-lo
  const image=brand?.image||(brand?.logo?`https://cdn.simpleicons.org/${brand.logo}/${(brand.color||MANUFACTURER_PURPLE).slice(1)}`:"");
  const fit=brand?.fit==="wide"?" wide":brand?.fit==="square"?" square":"";
  const monogram=raw.split(/\s+/).map(part=>part.replace(/[^a-z0-9]/gi,"")[0]||"").filter(Boolean).slice(0,3).join("").toUpperCase()||"?";
- return image?`<img class="${className}${fit}" src="${esc(image)}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:`<span class="${className} historical-race-selected-brand-fallback" role="img" aria-label="${esc(raw)} logo">${esc(monogram)}</span>`;
+ return image?`<img class="${className} manufacturer-logo${fit}" src="${esc(image)}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:`<span class="${className} historical-race-selected-brand-fallback" role="img" aria-label="${esc(raw)} logo">${esc(monogram)}</span>`;
 }
 function isHistoricalTeamColorSeries(record){
  // The API carries both the canonical series and a scoring division. Inspect
@@ -684,27 +684,27 @@ function scoreIndex(){
 }
 function scoreSummaryAthlete(a){const summary=window.KFStorage?.getScoreSummary?.();if(!summary)return {points:0,count:0};const idValue=String(id(a)||""),nameValue=norm(name(a)),byName=summary.athletesByName?.[nameValue]||{points:0,count:0},byId=summary.athletesById?.[idValue]||{points:0,count:0};return {points:Number(byName.points||0)+Number(byId.points||0),count:Number(byName.count||0)+Number(byId.count||0)}}
 const BRAND={
-Honda:{color:"#E60012",logo:"honda",image:"https://global.honda/en/wingmark/assets/img/2dlogo/7.webp",fit:"wide"},
-Yamaha:{color:"#003399",logo:"yamaha",image:"https://3.bp.blogspot.com/-Y_Pw6SK7wM8/VtbvwDNlfwI/AAAAAAAAOhY/n99f-418EnE/s1600/logo-yamaha-tuning_forks.jpg",fit:"square"},
-Kawasaki:{color:"#006B3F",logo:"kawasaki",image:"https://servicehomologation.com/cdn/shop/files/KAWASAKI_LOGO.png?v=1744300377&width=2000",fit:"square"},KTM:{color:"#FF6600",logo:"ktm"},
+Honda:{color:"#E60012",logo:"honda",image:"assets/logos/manufacturers/honda.png",fit:"wide"},
+Yamaha:{color:"#003399",logo:"yamaha",image:"assets/logos/manufacturers/yamaha.webp",fit:"square"},
+Kawasaki:{color:"#006B3F",logo:"kawasaki",image:"assets/logos/manufacturers/kawasaki.png",fit:"square"},KTM:{color:"#FF6600",logo:"ktm",image:"assets/logos/manufacturers/ktm.webp"},
 Kove:{color:"#22A7A7",logo:"kove",image:"https://static.wixstatic.com/media/2280eb_e897db89dbf44cb481126b5750fd8e18~mv2.png",fit:"square"},
 Fantic:{color:"#FFFFFF",logo:"fantic",image:"https://fantic.com/Content/img/logo.svg",fit:"wide"},
-ZXMoto:{color:"#477DBB",logo:"zxmoto",image:"https://pbs.twimg.com/profile_images/2038585392216113152/R3eIOSVy.jpg",fit:"square"},
+ZXMoto:{color:"#477DBB",logo:"zxmoto",image:"assets/logos/manufacturers/zxmoto.png",fit:"square"},
 JHL:{color:"#D71920",logo:"jhl",image:"assets/logos/jhl-wordmark.svg",fit:"wide"},
-Husqvarna:{color:"#FFFFFF",logo:"husqvarna",image:"https://cdn.simpleicons.org/husqvarna/002550"},GasGas:{color:"#E4002B",logo:"gasgas",image:"https://upload.wikimedia.org/wikipedia/commons/0/03/GASGAS_Logo.svg",fit:"wide"},Suzuki:{color:"#FFD400",logo:"suzuki",image:"https://cdn.simpleicons.org/suzuki/111111"},
-Triumph:{color:"#111111",logo:"triumph",image:"https://lirp.cdn-website.com/072a18a0/dms3rep/multi/opt/triumph-logo-640w.jpg",fit:"square"},
-Beta:{color:"#D71920",logo:"beta",image:"https://media.cdnws.com/_i/46016/6385/1693/88/stickers-beta-ref8beta-autocollant-beta-moto-sticker-pour-moto-sport.jpeg",fit:"square"},Ducati:{color:"#800020",logo:"ducati"},
-Aprilia:{color:"#5D3A9B",logo:"aprilia",image:"https://poptuning.fr/8726-large_default/aprilia-lion-sticker-autocollant.jpg",fit:"square"},
-Ford:{color:"#00095B",logo:"ford",fit:"wide"},
+Husqvarna:{color:"#FFFFFF",logo:"husqvarna",image:"assets/logos/manufacturers/husqvarna.webp"},GasGas:{color:"#E4002B",logo:"gasgas",image:"assets/logos/manufacturers/gasgas.png",fit:"wide"},Suzuki:{color:"#FFD400",logo:"suzuki",image:"assets/logos/manufacturers/suzuki.png"},
+Triumph:{color:"#111111",logo:"triumph",image:"assets/logos/manufacturers/triumph.png",fit:"square"},
+Beta:{color:"#D71920",logo:"beta",image:"assets/logos/manufacturers/beta.png",fit:"square"},Ducati:{color:"#800020",logo:"ducati",image:"assets/logos/manufacturers/ducati.webp"},
+Aprilia:{color:"#5D3A9B",logo:"aprilia",image:"assets/logos/manufacturers/aprilia.png",fit:"square"},
+Ford:{color:"#00095B",logo:"ford",image:"assets/logos/manufacturers/ford.png",fit:"wide"},
 Renault:{color:"#F6D500",image:"assets/logos/race-teams/renault.svg",fit:"square"},
-"Honda Engines":{color:"#CC0000",logo:"honda",fit:"square"},
+"Honda Engines":{color:"#CC0000",logo:"honda",image:"assets/logos/manufacturers/honda-engines.png",fit:"square"},
 "Red Bull Racing":{color:"#001E62",logo:"redbull",image:"https://cdn.simpleicons.org/redbull/001E62"},
 "Racing Bulls":{color:"#65C7F7",logo:"redbull",image:"https://cdn.simpleicons.org/redbull/001E62"},
-McLaren:{color:"#D95B00",logo:"mclaren"},Ferrari:{color:"#DC0000",logo:"ferrari"},
-Mercedes:{color:"#00A19B",logo:"mercedes",image:"https://upload.wikimedia.org/wikipedia/commons/9/98/Mercedes-Benz_Star_%281969-1986%2C_2025-%29.svg",fit:"square"},
+McLaren:{color:"#D95B00",logo:"mclaren"},Ferrari:{color:"#DC0000",logo:"ferrari",image:"assets/logos/manufacturers/ferrari.png"},
+Mercedes:{color:"#00A19B",logo:"mercedes",image:"assets/logos/manufacturers/mercedes.webp",fit:"square"},
 Cadillac:{color:"#C7A96B",logo:"cadillac",image:"https://cdn.simpleicons.org/cadillac/C7A96B",fit:"square"},
 "Aston Martin":{color:"#004225",logo:"astonmartin",image:"https://cdn.simpleicons.org/astonmartin/004225"},
-Audi:{color:"#444444",logo:"audi",image:"https://cdn.simpleicons.org/audi/444444"},
+Audi:{color:"#444444",logo:"audi",image:"assets/logos/manufacturers/audi.png"},
 Haas:{color:"#FFFFFF",logo:"haas",image:"https://f1store4.formula1.com/content/ws/all/686828d2-e6e4-4e2f-9056-412cd5fffbaf__1179X1179.jpg",fit:"square"},
 Williams:{color:"#00AEEF",image:"assets/logos/williams-w.svg",fit:"square"},
 Alpine:{color:"#F08ACB",logo:"alpine",image:"assets/logos/alpine-pink-a.png",fit:"wide"}
@@ -819,7 +819,7 @@ function manufacturerBannerHTML(value,displayValue=value,kicker="MANUFACTURER",v
  const brightness=(rgb[0]*299+rgb[1]*587+rgb[2]*114)/1000;
  const ink=brightness>160?"#111318":"#FFFFFF";
  const logoClass=b?.fit==="wide"?"wide":b?.fit==="square"?"square":"standard";
- return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo ${logoClass}" src="${image}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
+ return `<div class="athlete-manufacturer-banner${variant==="directory"?" directory-brand-banner":""}" style="--athlete-mfr-color:${color};--athlete-mfr-ink:${ink}" aria-label="${bannerLabel}: ${label}"><div class="athlete-manufacturer-banner-brand">${image?`<img class="athlete-manufacturer-logo manufacturer-logo ${logoClass}" src="${image}" alt="${esc(raw)} logo" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.hidden=true">`:""}<div class="athlete-manufacturer-banner-copy"><span>${bannerLabel}</span><strong>${label}</strong></div></div></div>`;
 }
 function snapshotStatusEnabled(value){
  if(value===true||value===1)return true;
