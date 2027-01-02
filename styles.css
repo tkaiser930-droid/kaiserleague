@@ -559,3 +559,10 @@ body[data-page="home"] #topUndraftedAthletes {
 .athlete-profile-content{grid-area:1/1;position:relative;z-index:2;min-width:0;padding:20px 22px 22px}
 .athlete-profile-body .athlete-detail-header,.athlete-profile-body .athlete-detail-meta{text-shadow:0 2px 10px rgba(0,0,0,.9)}
 @media(max-width:680px){.athlete-profile-body{margin:-20px -14px -14px}.athlete-profile-content{padding:20px 14px 14px}}
+
+/* Manufacturer logos use the supplied local artwork at one uniform logo size per display context; the banner backgrounds keep their existing dimensions. */
+.athlete-manufacturer-logo.manufacturer-logo{flex:0 0 auto;width:190px;height:66px;max-width:190px;padding:8px 12px;object-fit:contain}
+.directory-choice .athlete-manufacturer-logo.manufacturer-logo{width:142px;height:54px;max-width:142px;padding:6px 8px}
+.historical-race-selected-brand-logo.manufacturer-logo{width:156px;height:92px;max-width:156px;max-height:92px;padding:0;object-fit:contain}
+@media(max-width:680px){.athlete-manufacturer-logo.manufacturer-logo{width:130px;height:52px;max-width:130px;padding:6px 8px}.historical-race-selected-brand-logo.manufacturer-logo{width:72px;height:54px;max-width:100%;max-height:54px}}
+@media(max-width:700px){.directory-choice .athlete-manufacturer-logo.manufacturer-logo{width:125px;height:48px;max-width:125px;padding:6px 8px}}

@@ -1933,13 +1933,12 @@ async function handleApi(req, res, url) {
     const room = url.searchParams.get("room") || "SMX";
     const roomClasses = DRAFT_PROJECTION_ROOMS[room];
     if (!roomClasses) return send(res, 400, { error: "Choose a valid draft room." });
-    // Projection history must never jump ahead into a future league workspace.
-    // Use the current calendar year (or an explicit test override), capped at
-    // the configured active season so a league cannot project from a future year.
-    const currentVancouverYear = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric" }).format(new Date()));
-    const requestedProjectionYear = Number(process.env.KF_PROJECTION_REFERENCE_YEAR || currentVancouverYear);
-    const projectionYear = Math.min(validYear(requestedProjectionYear) ? requestedProjectionYear : currentVancouverYear, activeYear);
-    // Timeline values are calendar-season windows ending in projectionYear.
+    // Draft projections must start with the newest archived season, never the
+    // active season or the current calendar year. Every season before activeYear
+    // is archived in this league's season lifecycle, so activeYear - 1 is the
+    // most recent archived year even during an early pre-season calendar rollover.
+    const projectionYear = activeYear > MIN_SEASON_YEAR ? activeYear - 1 : null;
+    // Timeline values are calendar-season windows ending in the latest archived year.
     // Keep the API default at all-time for compatibility with existing clients.
     const timeline = String(url.searchParams.get("timeline") || "all").toLowerCase();
     if (!["1", "2", "5", "all"].includes(timeline)) {
@@ -1955,11 +1954,11 @@ async function handleApi(req, res, url) {
     const currentAthletes = Array.isArray(activeDatabase.state.kaiserFantasyAthletes)
       ? activeDatabase.state.kaiserFantasyAthletes : [];
     const years = [...new Set([
-      projectionYear,
-      ...Object.keys(seasonIndex.seasons || {}).map(Number).filter(year => validYear(year) && year <= projectionYear)
+      ...(projectionYear ? [projectionYear] : []),
+      ...Object.keys(seasonIndex.seasons || {}).map(Number).filter(year => validYear(year) && projectionYear !== null && year <= projectionYear)
     ])].sort((a, b) => b - a);
-    const timelineYears = timeline === "all"
-      ? years
+    const timelineYears = timeline === "all" || projectionYear === null
+      ? (projectionYear === null ? [] : years)
       : years.filter(year => year >= projectionYear - Number(timeline) + 1 && year <= projectionYear);
     const databases = [];
     for (const year of timelineYears) {
@@ -1967,13 +1966,15 @@ async function handleApi(req, res, url) {
       catch (error) { console.warn(`Could not read ${year} for public draft projections: ${error.message}`); }
     }
 
-    const projectionToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     const isOverallSmx = room === "SMX" && smxEventType === "Overall SMX";
     const projectionTypes = isOverallSmx ? ["Supercross", "SMX", "Motocross"] : [smxEventType];
     const roundIndexesByType = new Map(projectionTypes.map(type => [
       type,
+      // These are archived seasons, so use their complete saved schedules.
+      // A current-date cutoff could incorrectly discard archived events if the
+      // active league year has already rolled forward independently of the clock.
       new Map(databases.map(({ year, database }) => [
-        year, buildDraftProjectionRoundIndex(database, room, type, year, projectionToday)
+        year, buildDraftProjectionRoundIndex(database, room, type, year, "")
       ]))
     ]));
     const projections = [];
