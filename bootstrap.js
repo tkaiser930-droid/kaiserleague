@@ -1180,7 +1180,7 @@
   function loadRuntimeConfig() {
     return new Promise(resolve => {
       const script = document.createElement("script");
-      script.src = "/runtime-config.js?v=kf-rider-profile-speed-20270101b";
+      script.src = "/runtime-config.js?v=kf-manufacturer-logos-20270101a";
       script.onload = () => resolve(true);
       script.onerror = () => resolve(false);
       document.body.appendChild(script);
@@ -1208,7 +1208,7 @@
     // Commissioner dashboard opens. The Scoring and Historical Results tabs
     // request it on demand; athlete, schedule, draft and data tools stay light.
     const script = document.createElement("script");
-    script.src = "app.js?v=kf-rider-profile-speed-20270101b";
+    script.src = "app.js?v=kf-manufacturer-logos-20270101a";
     script.onerror = () => setStatus("Could not load app.js. Make sure this page is opened from the project folder.", "error");
     document.body.appendChild(script);
   }
